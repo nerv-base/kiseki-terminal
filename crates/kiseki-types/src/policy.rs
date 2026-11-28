@@ -36,6 +36,125 @@ pub enum Durability {
     None,
 }
 
+/// Primary usage category of a theme pack (RFC-0007).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeCategory {
+    /// Classic terminal / shell theme (wallpaper, shaders, prompt, fastfetch).
+    #[default]
+    Terminal,
+    /// Dedicated coding agent TUI theme (Markdown, Diff, thinking/tool cards).
+    Agent,
+    /// Dual-purpose theme tuned for both terminal shells and coding agents.
+    Universal,
+}
+
+impl ThemeCategory {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Terminal => "terminal",
+            Self::Agent => "agent",
+            Self::Universal => "universal",
+        }
+    }
+
+    pub const fn short_badge(self) -> &'static str {
+        match self {
+            Self::Terminal => "TERM",
+            Self::Agent => "AGENT",
+            Self::Universal => "BOTH",
+        }
+    }
+
+    /// True when this category matches a filter bucket.
+    pub const fn matches_filter(self, filter: Option<Self>) -> bool {
+        match filter {
+            None => true,
+            Some(Self::Terminal) => matches!(self, Self::Terminal | Self::Universal),
+            Some(Self::Agent) => matches!(self, Self::Agent | Self::Universal),
+            Some(Self::Universal) => matches!(self, Self::Universal),
+        }
+    }
+}
+
+impl std::fmt::Display for ThemeCategory {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for ThemeCategory {
+    type Err = KisekiError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "terminal" | "term" | "shell" => Ok(Self::Terminal),
+            "agent" | "coding-agent" | "tui" => Ok(Self::Agent),
+            "universal" | "both" | "all" => Ok(Self::Universal),
+            other => Err(KisekiError::other(format!(
+                "invalid theme category {other:?}: expected terminal|agent|universal"
+            ))),
+        }
+    }
+}
+
+/// How compiled Coding Agent themes handle canvas background cells (RFC-0007 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentSurfaceMode {
+    /// Follow the theme's `agent.surfaceMode` (defaults to `transparent` when the
+    /// theme ships wallpaper/shader, otherwise `solid`).
+    #[default]
+    Auto,
+    /// Emit transparent / terminal-default canvas backgrounds so terminal
+    /// wallpapers and layered shaders show through.
+    Transparent,
+    /// Emit solid surface colors for maximal TUI layering separation.
+    Solid,
+}
+
+impl AgentSurfaceMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Transparent => "transparent",
+            Self::Solid => "solid",
+        }
+    }
+}
+
+impl std::fmt::Display for AgentSurfaceMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for AgentSurfaceMode {
+    type Err = KisekiError;
+
+    fn from_str(s: &str) -> Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "transparent" | "clear" | "none" => Ok(Self::Transparent),
+            "solid" | "opaque" => Ok(Self::Solid),
+            other => Err(KisekiError::other(format!(
+                "invalid agent surface mode {other:?}: expected auto|transparent|solid"
+            ))),
+        }
+    }
+}
+
+/// Canonical whitelist of coding agent IDs recognized in `manifest.tunedFor` (RFC-0007 §2).
+pub const KNOWN_CODING_AGENTS: &[&str] = &[
+    "opencode",
+    "claude-code",
+    "codex",
+    "pi",
+    "gemini-cli",
+    "crush",
+    "agy",
+];
+
 impl Durability {
     pub const fn as_str(self) -> &'static str {
         match self {

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use kiseki_platform::{KisekiPaths, Platform};
-use kiseki_types::{Appearance, KisekiError, Lang, LocalizedText, Result, ThemeId};
+use kiseki_types::{Appearance, KisekiError, Lang, LocalizedText, Result, ThemeCategory, ThemeId};
 use serde::{Deserialize, Serialize};
 
 /// Schema version of `gallery/index.json` and `gallery-origins.json`.
@@ -69,6 +69,10 @@ pub struct GalleryTheme {
     #[serde(default)]
     pub appearance: Appearance,
     #[serde(default)]
+    pub category: ThemeCategory,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tuned_for: Vec<String>,
+    #[serde(default)]
     pub tags: Vec<String>,
     #[serde(default)]
     pub authors: Vec<GalleryAuthor>,
@@ -128,6 +132,8 @@ pub struct GalleryCapabilities {
     pub shader_profiles: Vec<String>,
     #[serde(default)]
     pub wcag_grade: String,
+    #[serde(default)]
+    pub supports_transparent: bool,
 }
 
 /// Objective ranking metrics (no manual `verified` badge).
@@ -276,6 +282,8 @@ impl FromStr for GallerySort {
 pub struct GalleryFilter {
     pub query: Option<String>,
     pub appearance: Option<Appearance>,
+    pub category: Option<ThemeCategory>,
+    pub tuned_for: Option<String>,
     pub has_shader: bool,
     pub has_wallpaper: bool,
     pub tag: Option<String>,
@@ -311,12 +319,25 @@ pub fn filter_and_sort<'a>(
         .as_deref()
         .map(|t| t.trim().to_ascii_lowercase())
         .filter(|t| !t.is_empty());
+    let tuned_needle = filter
+        .tuned_for
+        .as_deref()
+        .map(|a| a.trim().to_ascii_lowercase())
+        .filter(|a| !a.is_empty());
 
     let mut matched: Vec<&'a GalleryTheme> = themes
         .iter()
         .filter(|theme| {
             if let Some(app) = filter.appearance {
                 if theme.appearance != app {
+                    return false;
+                }
+            }
+            if !theme.category.matches_filter(filter.category) {
+                return false;
+            }
+            if let Some(agent) = tuned_needle.as_deref() {
+                if !theme.tuned_for.iter().any(|t| t.eq_ignore_ascii_case(agent)) {
                     return false;
                 }
             }
@@ -341,11 +362,23 @@ pub fn filter_and_sort<'a>(
                     .tags
                     .iter()
                     .any(|t| t.to_lowercase().contains(q));
+                let in_tuned = theme
+                    .tuned_for
+                    .iter()
+                    .any(|t| t.to_lowercase().contains(q));
                 let in_authors = theme
                     .authors
                     .iter()
                     .any(|a| a.name.to_lowercase().contains(q));
-                if !(in_id || in_name || in_sub || in_desc || in_repo || in_tags || in_authors) {
+                if !(in_id
+                    || in_name
+                    || in_sub
+                    || in_desc
+                    || in_repo
+                    || in_tags
+                    || in_tuned
+                    || in_authors)
+                {
                     return false;
                 }
             }

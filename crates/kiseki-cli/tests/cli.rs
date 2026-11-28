@@ -1423,6 +1423,7 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
         top_keys,
         [
             "adapters",
+            "agentTheme",
             "artifacts",
             "config",
             "deps",
@@ -1442,6 +1443,8 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
     assert_eq!(
         cfg_keys,
         [
+            "agentTargets",
+            "agentTerminalProfile",
             "aliases",
             "autoUpdateCheck",
             "fontLocked",
@@ -1460,6 +1463,16 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
     assert_eq!(
         plain_json["artifacts"],
         serde_json::json!([
+            "agents/claude-code.json",
+            "agents/codex.tmTheme",
+            "agents/crush.json",
+            "agents/gemini-cli.json",
+            "agents/iterm2-profile.json",
+            "agents/kitty.conf",
+            "agents/opencode.json",
+            "agents/pi.json",
+            "agents/wezterm.lua",
+            "agents/wt-profile.json",
             "alacritty.toml",
             "apple-terminal.applescript",
             "bat/Kiseki.tmTheme",
@@ -2292,4 +2305,340 @@ fn declared_shader_profiles_enforce_selection_and_fallback_across_themes() {
     let after = sandbox.json(&["status", "--json"]);
     assert_eq!(after["state"]["activeTheme"], "nerv-eva");
     assert_eq!(after["state"]["rendering"]["profile"], "balanced");
+}
+
+#[test]
+fn coding_agent_theme_dual_slot_surface_and_targets_end_to_end() {
+    let sandbox = Sandbox::new();
+    let opencode_file = sandbox.path("opencode/themes/kiseki.json");
+    let claude_file = sandbox.path("claude/themes/kiseki.json");
+    let codex_file = sandbox.path("codex/themes/kiseki.tmTheme");
+
+    let run_with_agents = |args: &[&str]| -> Output {
+        let output = sandbox
+            .command()
+            .env("KISEKI_OPENCODE_THEME_FILE", &opencode_file)
+            .env("KISEKI_CLAUDE_CODE_THEME_FILE", &claude_file)
+            .env("KISEKI_CODEX_THEME_FILE", &codex_file)
+            .args(args)
+            .output()
+            .expect("kiseki binary runs");
+        assert!(
+            output.status.success(),
+            "kiseki {args:?} failed ({}):\nstdout={}\nstderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+    let json_with_agents = |args: &[&str]| -> Value {
+        let out = run_with_agents(args);
+        serde_json::from_slice(&out.stdout).expect("valid json output")
+    };
+
+    // 1. Activate a normal terminal theme and snapshot ghostty config.
+    run_with_agents(&["use", "nerv-eva", "--only", "ghostty", "--quiet"]);
+    let ghostty_before = fs::read_to_string(sandbox.path("ghostty-config")).unwrap();
+    assert!(!opencode_file.exists());
+    assert!(!claude_file.exists());
+    assert!(!codex_file.exists());
+
+    // 2. Scaffold, validate, and install a Coding Agent theme pack (without specifying any agent on install).
+    let agent_dir = sandbox.dir.path().join("neon-agent");
+    run_with_agents(&[
+        "theme",
+        "init",
+        "neon-agent",
+        "--dir",
+        agent_dir.to_str().unwrap(),
+        "--category",
+        "agent",
+        "--tuned-for",
+        "claude-code,opencode,codex",
+        "--quiet",
+    ]);
+    let val = json_with_agents(&["theme", "validate", agent_dir.to_str().unwrap(), "--json"]);
+    assert_eq!(val["valid"], true, "{val}");
+    assert!(
+        val["contrast"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "markdown.heading"),
+        "expected agent/markdown contrast checks in:\n{val}"
+    );
+    run_with_agents(&[
+        "theme",
+        "install",
+        agent_dir.to_str().unwrap(),
+        "--quiet",
+    ]);
+
+    // 3. Switching to the agent theme routes to the agent slot only; terminal slot & ghostty stay untouched.
+    let switched = json_with_agents(&[
+        "use",
+        "neon-agent",
+        "--only",
+        "claude-code,opencode,codex",
+        "--json",
+    ]);
+    assert_eq!(switched["slot"], "agent");
+    assert_eq!(switched["agentTheme"]["id"], "neon-agent");
+    assert_eq!(switched["agentTheme"]["category"], "agent");
+
+    let ghostty_after = fs::read_to_string(sandbox.path("ghostty-config")).unwrap();
+    assert_eq!(ghostty_before, ghostty_after);
+
+    let status = json_with_agents(&["status", "--json"]);
+    assert_eq!(status["state"]["activeTheme"], "nerv-eva");
+    assert_eq!(status["state"]["agent"]["mode"], "independent");
+    assert_eq!(status["state"]["agent"]["activeTheme"], "neon-agent");
+    assert_eq!(status["agentTheme"]["id"], "neon-agent");
+
+    // All three agent drop-ins were written with solid surfaces by default.
+    let oc_solid: Value =
+        serde_json::from_str(&fs::read_to_string(&opencode_file).unwrap()).unwrap();
+    assert_eq!(oc_solid["theme"]["background"], "base");
+    assert_eq!(oc_solid["defs"]["base"], "#131722");
+    assert!(oc_solid["theme"]["markdownHeading"].is_string());
+    assert!(oc_solid["theme"]["diffAddedBg"].is_string());
+
+    let cc_solid: Value =
+        serde_json::from_str(&fs::read_to_string(&claude_file).unwrap()).unwrap();
+    assert_eq!(cc_solid["base"], "dark");
+    assert!(cc_solid["overrides"]["claude"].is_string());
+
+    let codex_solid = fs::read_to_string(&codex_file).unwrap();
+    assert!(codex_solid.contains("<key>background</key>"));
+
+    // 4. Configure persistent targets and verify unchecking unhooks the removed agent cleanly.
+    let set_two = json_with_agents(&["agent", "targets", "--set", "claude-code,opencode", "--json"]);
+    assert_eq!(set_two["agentTargets"], serde_json::json!(["claude-code", "opencode"]));
+
+    let set_one = json_with_agents(&["agent", "targets", "--set", "claude-code", "--json"]);
+    assert_eq!(set_one["unhooked"], serde_json::json!(["opencode"]));
+    assert!(!opencode_file.exists(), "unchecking opencode must remove its drop-in");
+    assert!(claude_file.exists());
+
+    // 5. Re-enable all three and toggle `agent surface transparent` vs `solid`.
+    run_with_agents(&[
+        "agent",
+        "targets",
+        "--set",
+        "claude-code,opencode,codex",
+        "--quiet",
+    ]);
+    let trans = json_with_agents(&["agent", "surface", "transparent", "--json"]);
+    assert_eq!(trans["effectiveSurface"], "transparent");
+
+    let oc_trans: Value =
+        serde_json::from_str(&fs::read_to_string(&opencode_file).unwrap()).unwrap();
+    assert_eq!(oc_trans["theme"]["background"], "none");
+    assert_eq!(oc_trans["theme"]["backgroundPanel"], "none");
+    assert_eq!(oc_trans["theme"]["backgroundElement"], "none");
+
+    let cc_trans: Value =
+        serde_json::from_str(&fs::read_to_string(&claude_file).unwrap()).unwrap();
+    assert_eq!(cc_trans["base"], "dark-ansi");
+
+    let codex_trans = fs::read_to_string(&codex_file).unwrap();
+    assert!(
+        !codex_trans.contains("<key>background</key>"),
+        "transparent Codex theme must omit forced background:\n{codex_trans}"
+    );
+
+    let solid = json_with_agents(&["agent", "surface", "solid", "--json"]);
+    assert_eq!(solid["effectiveSurface"], "solid");
+    let oc_back: Value =
+        serde_json::from_str(&fs::read_to_string(&opencode_file).unwrap()).unwrap();
+    assert_eq!(oc_back["theme"]["background"], "base");
+
+    // 6. `kiseki agent follow` returns agent slot to follow `nerv-eva`.
+    let followed = json_with_agents(&["agent", "follow", "--json"]);
+    assert_eq!(followed["mode"], "follow");
+    assert_eq!(followed["activeTheme"], "nerv-eva");
+    let oc_follow: Value =
+        serde_json::from_str(&fs::read_to_string(&opencode_file).unwrap()).unwrap();
+    assert_eq!(oc_follow["defs"]["base"], "#0B090A");
+
+    // 7. `theme list --json` exposes category + tunedFor metadata.
+    let list = json_with_agents(&["theme", "list", "--json"]);
+    let agent_entry = list["themes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == "neon-agent")
+        .expect("neon-agent listed");
+    assert_eq!(agent_entry["category"], "agent");
+    assert_eq!(
+        agent_entry["tunedFor"],
+        serde_json::json!(["claude-code", "opencode", "codex"])
+    );
+}
+
+#[test]
+fn coding_agent_phase2_pi_gemini_crush_agy_profile_and_phase3_import_end_to_end() {
+    let sandbox = Sandbox::new();
+    let pi_file = sandbox.path("pi/themes/kiseki.json");
+    let gemini_settings = sandbox.path("gemini/settings.json");
+    let crush_file = sandbox.path("crush/themes/kiseki.json");
+    let agy_settings = sandbox.path("agy/settings.json");
+
+    fs::create_dir_all(gemini_settings.parent().unwrap()).unwrap();
+    fs::write(
+        &gemini_settings,
+        "{\n  // preserve user comment\n  \"selectedAuthType\": \"oauth-personal\",\n  \"ui\": {\n    \"customThemes\": {\n      \"MyOwn\": { \"name\": \"MyOwn\" }\n    }\n  }\n}\n",
+    )
+    .unwrap();
+    fs::create_dir_all(agy_settings.parent().unwrap()).unwrap();
+    fs::write(&agy_settings, "{\n  \"colorScheme\": \"dark\"\n}\n").unwrap();
+
+    let run_env = |args: &[&str]| -> Output {
+        let output = sandbox
+            .command()
+            .env("KISEKI_PI_THEME_FILE", &pi_file)
+            .env("KISEKI_GEMINI_CLI_SETTINGS", &gemini_settings)
+            .env("KISEKI_CRUSH_THEME_FILE", &crush_file)
+            .env("KISEKI_AGY_SETTINGS", &agy_settings)
+            .args(args)
+            .output()
+            .expect("kiseki binary runs");
+        assert!(
+            output.status.success(),
+            "kiseki {args:?} failed ({}):\nstdout={}\nstderr={}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+    let json_env = |args: &[&str]| -> Value {
+        let out = run_env(args);
+        serde_json::from_slice(&out.stdout).expect("valid json output")
+    };
+
+    // 1. Initialize terminal with nerv-eva + create an agent theme.
+    run_env(&["use", "nerv-eva", "--only", "windows-terminal", "--quiet"]);
+    let agent_dir = sandbox.dir.path().join("midnight-agent");
+    run_env(&[
+        "theme",
+        "init",
+        "midnight-agent",
+        "--dir",
+        agent_dir.to_str().unwrap(),
+        "--category",
+        "agent",
+        "--tuned-for",
+        "pi,gemini-cli,crush",
+        "--quiet",
+    ]);
+    run_env(&["theme", "install", agent_dir.to_str().unwrap(), "--quiet"]);
+
+    // 2. Opt into Pi, Gemini CLI, and Crush, switch to midnight-agent, then enable transparent mode.
+    run_env(&[
+        "agent",
+        "targets",
+        "--set",
+        "pi,gemini-cli,crush",
+        "--quiet",
+    ]);
+    run_env(&["use", "midnight-agent", "--quiet"]);
+    let trans = json_env(&["agent", "surface", "transparent", "--json"]);
+    assert_eq!(trans["effectiveSurface"], "transparent");
+
+    let pi_json: Value = serde_json::from_str(&fs::read_to_string(&pi_file).unwrap()).unwrap();
+    assert_eq!(pi_json["colors"]["userMessageBg"], "");
+    assert_eq!(pi_json["colors"]["toolPendingBg"], "");
+
+    let crush_json: Value =
+        serde_json::from_str(&fs::read_to_string(&crush_file).unwrap()).unwrap();
+    assert_eq!(crush_json["theme"]["background"], "none");
+
+    let gemini_raw = fs::read_to_string(&gemini_settings).unwrap();
+    assert!(gemini_raw.contains("// preserve user comment"), "{gemini_raw}");
+    assert!(gemini_raw.contains("\"selectedAuthType\""), "{gemini_raw}");
+    assert!(gemini_raw.contains("\"MyOwn\""), "{gemini_raw}");
+    assert!(gemini_raw.contains("\"Kiseki\""), "{gemini_raw}");
+    assert!(gemini_raw.contains("\"Background\": \"none\""), "{gemini_raw}");
+
+    // 3. Unchecking gemini-cli removes only Kiseki's entries while preserving user keys & comments.
+    let unhooked = json_env(&["agent", "targets", "--set", "pi", "--json"]);
+    assert_eq!(unhooked["unhooked"], serde_json::json!(["gemini-cli", "crush"]));
+    assert!(!crush_file.exists());
+    let gemini_after = fs::read_to_string(&gemini_settings).unwrap();
+    assert!(gemini_after.contains("// preserve user comment"), "{gemini_after}");
+    assert!(gemini_after.contains("\"selectedAuthType\""), "{gemini_after}");
+    assert!(gemini_after.contains("\"MyOwn\""), "{gemini_after}");
+    assert!(!gemini_after.contains("\"Kiseki\""), "{gemini_after}");
+
+    // 4. Doctor detects agy without colorScheme=terminal and emits actionable hint.
+    let doc = json_env(&["doctor", "--json"]);
+    assert!(
+        doc["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["name"] == "agent.agy.color-scheme"),
+        "expected agy check in doctor output:\n{doc}"
+    );
+
+    // 5. Optional side-by-side `Kiseki Agent` Windows Terminal profile (`agent profile on` / `off`).
+    let prof_on = json_env(&["agent", "profile", "on", "--json"]);
+    assert_eq!(prof_on["enabled"], true);
+    let wt_on = fs::read_to_string(sandbox.path("wt-settings.json")).unwrap();
+    assert!(wt_on.contains("// keep this comment"), "{wt_on}");
+    assert!(wt_on.contains("Kiseki Agent: Midnight Agent"), "{wt_on}");
+    assert!(wt_on.contains("{b4f7c2a1-9e6d-4b3a-8c1e-5d2f7a8b9c0e}"), "{wt_on}");
+
+    let prof_off = json_env(&["agent", "profile", "off", "--json"]);
+    assert_eq!(prof_off["enabled"], false);
+    let wt_off = fs::read_to_string(sandbox.path("wt-settings.json")).unwrap();
+    assert!(wt_off.contains("// keep this comment"), "{wt_off}");
+    assert!(!wt_off.contains("Kiseki Agent: Midnight Agent"), "{wt_off}");
+    assert!(!wt_off.contains("{b4f7c2a1-9e6d-4b3a-8c1e-5d2f7a8b9c0e}"), "{wt_off}");
+
+    // 6. Phase 3: `kiseki theme import --from opencode|claude-code|tmtheme` -> validate -> install.
+    let oc_src = sandbox.dir.path().join("sample-opencode.json");
+    fs::write(
+        &oc_src,
+        r##"{"defs":{"bg":"#181A24","fg":"#E5EAF5","acc":"#74C7EC"},"theme":{"background":"none","text":"fg","primary":"acc"}}"##,
+    )
+    .unwrap();
+    let oc_out = sandbox.dir.path().join("imported-oc");
+    let imported = json_env(&[
+        "theme",
+        "import",
+        "--from",
+        "opencode",
+        oc_src.to_str().unwrap(),
+        "--dir",
+        oc_out.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(imported["valid"], true, "{imported}");
+    assert_eq!(imported["surfaceMode"], "transparent");
+    run_env(&["theme", "install", oc_out.to_str().unwrap(), "--quiet"]);
+    run_env(&["use", "sample-opencode", "--quiet"]);
+
+    let cc_src = sandbox.dir.path().join("sample-claude.json");
+    fs::write(
+        &cc_src,
+        r##"{"name":"Amber Dusk","base":"dark-ansi","overrides":{"claude":"#F0A04B","text":"#F2ECE4"}}"##,
+    )
+    .unwrap();
+    let cc_out = sandbox.dir.path().join("imported-cc");
+    let imported_cc = json_env(&[
+        "theme",
+        "import",
+        "--from",
+        "claude-code",
+        cc_src.to_str().unwrap(),
+        "--dir",
+        cc_out.to_str().unwrap(),
+        "--json",
+    ]);
+    assert_eq!(imported_cc["valid"], true, "{imported_cc}");
+    assert_eq!(imported_cc["id"], "amber-dusk");
+    assert_eq!(imported_cc["surfaceMode"], "transparent");
 }

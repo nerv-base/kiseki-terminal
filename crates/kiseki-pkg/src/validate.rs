@@ -16,9 +16,10 @@ use std::path::{Path, PathBuf};
 
 use kiseki_platform::{Platform, SyncMode};
 use kiseki_schema::{
-    lint_contrast, security, validate_pack, ContrastReport, PackAssets, ResolvedTheme, ThemePack, ThemeTokens,
+    lint_agent_contrast, lint_contrast, security, validate_pack, ContrastReport, PackAssets,
+    ResolvedTheme, ThemePack, ThemeTokens,
 };
-use kiseki_types::{Diagnostic, DiagnosticReport, KisekiError, RenderingProfile, Result};
+use kiseki_types::{Diagnostic, DiagnosticReport, KisekiError, RenderingProfile, Result, ThemeCategory};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -37,7 +38,7 @@ pub const MAX_IMAGE_HEADER_BYTES: usize = 64 * 1024;
 /// Largest width or height a pack image may declare.
 pub const MAX_IMAGE_DIMENSION: u32 = 8192;
 /// Bump whenever validation rules or cache serialization change.
-const VALIDATION_CACHE_VERSION: u32 = 3;
+const VALIDATION_CACHE_VERSION: u32 = 4;
 
 /// Which rendering profiles `naga` should validate during a pack check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -640,7 +641,15 @@ pub(crate) fn validate_theme_dir_with_assets(
     }
 
     // --- 7. Contrast -------------------------------------------------------
-    let contrast = lint_contrast(&balanced.palette, Some(&balanced.syntax));
+    let mut contrast = lint_contrast(&balanced.palette, Some(&balanced.syntax));
+    if pack.manifest.category != ThemeCategory::Terminal
+        || pack.tokens.markdown.is_some()
+        || pack.tokens.agent.is_some()
+    {
+        let agent_contrast =
+            lint_agent_contrast(&balanced.palette, &balanced.markdown, &balanced.agent);
+        contrast.checks.extend(agent_contrast.checks);
+    }
     validation
         .diagnostics
         .extend(contrast.to_diagnostics().items);

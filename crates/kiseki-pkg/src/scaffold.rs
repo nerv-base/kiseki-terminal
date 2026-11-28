@@ -6,7 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
-use kiseki_types::{Appearance, KisekiError, Result, ThemeId};
+use kiseki_types::{Appearance, KisekiError, Result, ThemeCategory, ThemeId, KNOWN_CODING_AGENTS};
 use serde_json::json;
 
 /// Options for scaffolding a new theme pack.
@@ -16,6 +16,8 @@ pub struct ScaffoldOptions {
     pub name: String,
     pub author: String,
     pub appearance: Appearance,
+    pub category: ThemeCategory,
+    pub tuned_for: Vec<String>,
     pub with_shader: bool,
     pub force: bool,
 }
@@ -48,6 +50,14 @@ pub fn scaffold_theme_pack(
     target_dir: &Path,
     options: &ScaffoldOptions,
 ) -> Result<ScaffoldResult> {
+    for agent in &options.tuned_for {
+        if !KNOWN_CODING_AGENTS.contains(&agent.as_str()) {
+            return Err(KisekiError::other(format!(
+                "unknown --tuned-for agent {agent:?}; expected one of: {}",
+                KNOWN_CODING_AGENTS.join(", ")
+            )));
+        }
+    }
     if target_dir.exists() {
         if !target_dir.is_dir() {
             return Err(KisekiError::unsafe_path(
@@ -97,26 +107,50 @@ pub fn scaffold_theme_pack(
 }
 
 fn render_manifest(options: &ScaffoldOptions) -> String {
-    let mut layers = vec!["palette", "syntax", "ui", "typography", "overrides"];
+    let mut layers = vec!["palette", "syntax", "ui"];
+    if options.category != ThemeCategory::Terminal {
+        layers.push("markdown");
+        layers.push("agent");
+    }
     let mut tags = vec![options.appearance.as_str(), "community"];
+    if options.category != ThemeCategory::Terminal {
+        tags.push("coding-agent");
+    }
     let shader_origin = if options.with_shader {
-        layers.insert(3, "atmosphere");
+        layers.push("atmosphere");
         tags.push("live-shader");
         "original"
     } else {
         "none"
     };
-    let manifest = json!({
+    layers.push("typography");
+    layers.push("overrides");
+    let (subtitle_en, subtitle_zh) = match options.category {
+        ThemeCategory::Agent => (
+            format!("{} — Coding Agent TUI theme for Kiseki Terminal v2", options.name),
+            format!("{} — Kiseki Terminal v2 Coding Agent 社区主题", options.name),
+        ),
+        ThemeCategory::Universal => (
+            format!("{} — Universal terminal & Coding Agent theme for Kiseki v2", options.name),
+            format!("{} — Kiseki Terminal v2 通用终端与 Agent 主题", options.name),
+        ),
+        ThemeCategory::Terminal => (
+            format!("{} — Community theme for Kiseki Terminal v2", options.name),
+            format!("{} — Kiseki Terminal v2 社区主题", options.name),
+        ),
+    };
+    let mut manifest = json!({
         "schemaVersion": 1,
         "id": options.id.as_str(),
         "name": options.name,
-        "subtitle": format!("{} — Community theme for Kiseki Terminal v2", options.name),
+        "subtitle": subtitle_en,
         "subtitleI18n": {
-            "en": format!("{} — Community theme for Kiseki Terminal v2", options.name),
-            "zh": format!("{} — Kiseki Terminal v2 社区主题", options.name)
+            "en": subtitle_en,
+            "zh": subtitle_zh
         },
         "version": "0.1.0",
         "appearance": options.appearance.as_str(),
+        "category": options.category.as_str(),
         "pairedTheme": null,
         "tags": tags,
         "authors": [{ "name": options.author }],
@@ -129,6 +163,9 @@ fn render_manifest(options: &ScaffoldOptions) -> String {
             "shaderOrigin": shader_origin
         }
     });
+    if !options.tuned_for.is_empty() {
+        manifest["tunedFor"] = json!(options.tuned_for);
+    }
     serde_json::to_string_pretty(&manifest).unwrap_or_else(|_| "{}".to_string()) + "\n"
 }
 
@@ -389,6 +426,92 @@ fn render_tokens(options: &ScaffoldOptions) -> String {
         }
     });
 
+    if options.category != ThemeCategory::Terminal {
+        let (diff, markdown, agent) = match options.appearance {
+            Appearance::Dark => (
+                json!({
+                    "addFg": "#A6E3A1",
+                    "addBg": "#1A3028",
+                    "deleteFg": "#F38BA8",
+                    "deleteBg": "#341A24",
+                    "changeFg": "#F9E2AF",
+                    "changeBg": "#2E2A1C",
+                    "inlineAddBg": "#254A3A",
+                    "inlineDeleteBg": "#4D2230",
+                    "contextFg": "#93A0BF",
+                    "hunkHeaderFg": "#89B4FA"
+                }),
+                json!({
+                    "text": "#E9EEF8",
+                    "heading": "#74C7EC",
+                    "code": "#F5A9B8",
+                    "codeBlockBg": "#1D2333",
+                    "blockquote": "#C9D3E6",
+                    "link": "#89B4FA",
+                    "strong": "#F2F6FF",
+                    "emph": "#B4BEFE",
+                    "hr": "#3B4664"
+                }),
+                json!({
+                    "surfaceMode": "solid",
+                    "assistantAccent": "#74C7EC",
+                    "userMessageBg": "#1D2333",
+                    "userMessageFg": "#E9EEF8",
+                    "thinkingFg": "#93A0BF",
+                    "permissionAccent": "#F9E2AF",
+                    "promptBorder": "#74C7EC",
+                    "shellBorder": "#F5A9B8",
+                    "toolPendingBg": "#1D2333",
+                    "toolSuccessBg": "#1A3028",
+                    "toolErrorBg": "#341A24",
+                    "toolTitleFg": "#E9EEF8"
+                }),
+            ),
+            Appearance::Light => (
+                json!({
+                    "addFg": "#145A32",
+                    "addBg": "#DDF3E4",
+                    "deleteFg": "#9B1C31",
+                    "deleteBg": "#FADCE2",
+                    "changeFg": "#7A4700",
+                    "changeBg": "#F9ECC8",
+                    "inlineAddBg": "#BCE7CA",
+                    "inlineDeleteBg": "#F3BAC6",
+                    "contextFg": "#4B566E",
+                    "hunkHeaderFg": "#1D5FD1"
+                }),
+                json!({
+                    "text": "#1A2030",
+                    "heading": "#1D5FD1",
+                    "code": "#9E1F56",
+                    "codeBlockBg": "#E9EEF6",
+                    "blockquote": "#323D54",
+                    "link": "#1565A8",
+                    "strong": "#121826",
+                    "emph": "#6B38B8",
+                    "hr": "#C4CFE0"
+                }),
+                json!({
+                    "surfaceMode": "solid",
+                    "assistantAccent": "#1D5FD1",
+                    "userMessageBg": "#E9EEF6",
+                    "userMessageFg": "#1A2030",
+                    "thinkingFg": "#4B566E",
+                    "permissionAccent": "#945B00",
+                    "promptBorder": "#1D5FD1",
+                    "shellBorder": "#B52B65",
+                    "toolPendingBg": "#E9EEF6",
+                    "toolSuccessBg": "#DDF3E4",
+                    "toolErrorBg": "#FADCE2",
+                    "toolTitleFg": "#1A2030"
+                }),
+            ),
+        };
+        root["diff"] = diff;
+        root["markdown"] = markdown;
+        root["agent"] = agent;
+    }
+
     if options.with_shader {
         root["atmosphere"] = json!({
             "window": {
@@ -536,11 +659,25 @@ mod tests {
 
     #[test]
     fn scaffolded_packs_pass_full_validation_in_all_modes() {
-        for (id, appearance, with_shader) in [
-            ("starter-dark", Appearance::Dark, false),
-            ("starter-light", Appearance::Light, false),
-            ("starter-dark-live", Appearance::Dark, true),
-            ("starter-light-live", Appearance::Light, true),
+        for (id, appearance, category, tuned_for, with_shader) in [
+            ("starter-dark", Appearance::Dark, ThemeCategory::Terminal, vec![], false),
+            ("starter-light", Appearance::Light, ThemeCategory::Terminal, vec![], false),
+            ("starter-dark-live", Appearance::Dark, ThemeCategory::Terminal, vec![], true),
+            ("starter-light-live", Appearance::Light, ThemeCategory::Terminal, vec![], true),
+            (
+                "starter-agent-dark",
+                Appearance::Dark,
+                ThemeCategory::Agent,
+                vec!["claude-code".to_string(), "opencode".to_string()],
+                false,
+            ),
+            (
+                "starter-agent-light",
+                Appearance::Light,
+                ThemeCategory::Agent,
+                vec!["codex".to_string()],
+                false,
+            ),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let target = dir.path().join(id);
@@ -549,6 +686,8 @@ mod tests {
                 name: title_case_id(id),
                 author: "Community Author".to_string(),
                 appearance,
+                category,
+                tuned_for,
                 with_shader,
                 force: false,
             };
@@ -578,6 +717,8 @@ mod tests {
             name: "Sample Pack".to_string(),
             author: "Tester".to_string(),
             appearance: Appearance::Dark,
+            category: ThemeCategory::Terminal,
+            tuned_for: Vec::new(),
             with_shader: false,
             force: false,
         };

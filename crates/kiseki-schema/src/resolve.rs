@@ -10,12 +10,16 @@
 //! The result is a fully concrete value with no optional L2 fields, so the
 //! compiler never needs to know about authoring-time optionality.
 
-use kiseki_types::{Appearance, Color, Oklch, RenderingProfile, ThemeId};
+use kiseki_types::{
+    AgentSurfaceMode, Appearance, Color, Oklch, RenderingProfile, ThemeCategory, ThemeId,
+};
 
-use crate::derive::{derive_diff, derive_syntax, derive_ui};
-use crate::lint::{lint_contrast, ContrastReport};
+use crate::derive::{derive_agent, derive_diff, derive_markdown, derive_syntax, derive_ui};
+use crate::lint::{lint_agent_contrast, lint_contrast, ContrastReport};
 use crate::tokens::{
-    AtmosphereTokens, DiffTokens, OverrideTokens, PaletteTokens, SyntaxTokens, ThemePack, TypographyTokens, UiTokens,
+    AgentTokenSurfaceMode, AgentTokens, AtmosphereTokens, DiffTokens, MarkdownTokens,
+    OverrideTokens, PaletteTokens, PartialAgentTokens, PartialDiffTokens, PartialMarkdownTokens,
+    PartialSyntaxTokens, PartialUiTokens, SyntaxTokens, ThemePack, TypographyTokens, UiTokens,
 };
 
 /// Accessibility lightness target, per RFC-0002 §4.
@@ -74,14 +78,18 @@ pub struct UserOverrides {
     pub font_style: Option<String>,
     /// `kiseki font <style> <size>`.
     pub font_size_pt: Option<f64>,
+    /// `kiseki agent surface <auto|transparent|solid>`.
+    pub agent_surface_mode: Option<AgentSurfaceMode>,
 }
 
 /// Authoring-time L1/L2 bundle passed to the internal builder.
 type AuthoredLayers = (
     PaletteTokens,
-    Option<crate::tokens::PartialSyntaxTokens>,
-    Option<crate::tokens::PartialDiffTokens>,
-    Option<crate::tokens::PartialUiTokens>,
+    Option<PartialSyntaxTokens>,
+    Option<PartialDiffTokens>,
+    Option<PartialUiTokens>,
+    Option<PartialMarkdownTokens>,
+    Option<PartialAgentTokens>,
 );
 
 /// A fully resolved theme: every layer concrete, ready for the compiler.
@@ -90,6 +98,8 @@ pub struct ResolvedTheme {
     pub id: ThemeId,
     pub name: String,
     pub appearance: Appearance,
+    pub category: ThemeCategory,
+    pub tuned_for: Vec<String>,
     /// Effective rendering profile applied after matching against the theme's
     /// declared shader profiles.
     pub profile: RenderingProfile,
@@ -104,6 +114,11 @@ pub struct ResolvedTheme {
     pub syntax: SyntaxTokens,
     pub diff: DiffTokens,
     pub ui: UiTokens,
+    pub markdown: MarkdownTokens,
+    pub agent: AgentTokens,
+    /// Effective canvas mode for coding agent compilers after user override and
+    /// accessibility transforms.
+    pub effective_agent_surface: AgentTokenSurfaceMode,
     pub atmosphere: AtmosphereTokens,
     pub typography: TypographyTokens,
     /// `None` when the theme authors no L5 overrides.
@@ -191,6 +206,16 @@ impl ResolvedTheme {
         } else {
             syntax_pack.tokens.ui.as_ref()
         };
+        let authored_markdown = if composition.syntax.is_none() && composition.palette.is_some() {
+            palette_pack.tokens.markdown.as_ref()
+        } else {
+            syntax_pack.tokens.markdown.as_ref()
+        };
+        let authored_agent = if composition.syntax.is_none() && composition.palette.is_some() {
+            palette_pack.tokens.agent.as_ref()
+        } else {
+            syntax_pack.tokens.agent.as_ref()
+        };
 
         let atmosphere = atmosphere_pack.tokens.atmosphere.clone().unwrap_or_default();
         let typography = typography_pack
@@ -208,7 +233,14 @@ impl ResolvedTheme {
             profile,
             composition,
             user,
-            Some((palette, authored_syntax.cloned(), authored_diff.cloned(), authored_ui.cloned())),
+            Some((
+                palette,
+                authored_syntax.cloned(),
+                authored_diff.cloned(),
+                authored_ui.cloned(),
+                authored_markdown.cloned(),
+                authored_agent.cloned(),
+            )),
             Some(atmosphere),
             Some((typography, overrides)),
         ))
@@ -225,12 +257,21 @@ impl ResolvedTheme {
         atmosphere: Option<AtmosphereTokens>,
         extras: Option<(TypographyTokens, Option<OverrideTokens>)>,
     ) -> Self {
-        let (palette, authored_syntax, authored_diff, authored_ui) = layers.unwrap_or_else(|| {
+        let (
+            palette,
+            authored_syntax,
+            authored_diff,
+            authored_ui,
+            authored_markdown,
+            authored_agent,
+        ) = layers.unwrap_or_else(|| {
             (
                 pack.tokens.palette.clone(),
                 pack.tokens.syntax.clone(),
                 pack.tokens.diff.clone(),
                 pack.tokens.ui.clone(),
+                pack.tokens.markdown.clone(),
+                pack.tokens.agent.clone(),
             )
         });
         let atmosphere = atmosphere.unwrap_or_else(|| pack.tokens.atmosphere.clone().unwrap_or_default());
@@ -241,9 +282,17 @@ impl ResolvedTheme {
             )
         });
 
+        let has_atmosphere_bg = atmosphere.wallpaper.is_some()
+            || atmosphere
+                .shader
+                .as_ref()
+                .is_some_and(|shader| shader.has_shader());
+
         let mut syntax = derive_syntax(&palette, authored_syntax.as_ref());
         let mut diff = derive_diff(&palette, authored_diff.as_ref());
         let mut ui = derive_ui(&palette, authored_ui.as_ref());
+        let mut markdown = derive_markdown(&palette, &syntax, &ui, authored_markdown.as_ref());
+        let mut agent = derive_agent(&palette, &ui, has_atmosphere_bg, authored_agent.as_ref());
         let mut palette = palette;
         let mut atmosphere = atmosphere;
         let mut typography = typography;
@@ -285,9 +334,18 @@ impl ResolvedTheme {
             syntax = derive_syntax(&palette, authored_syntax.as_ref());
             diff = derive_diff(&palette, authored_diff.as_ref());
             ui = derive_ui(&palette, authored_ui.as_ref());
+            markdown = derive_markdown(&palette, &syntax, &ui, authored_markdown.as_ref());
+            agent = derive_agent(&palette, &ui, false, authored_agent.as_ref());
             // Authored L2 colors are repaired too: a theme's hand-picked
             // syntax color must not be the one thing that stays illegible.
-            accessibility_adjusted |= repair_layer_colors(&palette, &mut syntax, &mut diff, &mut ui);
+            accessibility_adjusted |= repair_layer_colors(
+                &palette,
+                &mut syntax,
+                &mut diff,
+                &mut ui,
+                &mut markdown,
+                &mut agent,
+            );
             shader_enabled = false;
             // No wallpaper, blur or transparency at all.
             atmosphere.wallpaper = None;
@@ -302,6 +360,14 @@ impl ResolvedTheme {
             // `static` (or a shaderless theme): keep the wallpaper, drop the shader.
             atmosphere.shader = None;
         }
+
+        let effective_agent_surface = if effective_profile.is_accessibility() {
+            AgentTokenSurfaceMode::Solid
+        } else {
+            agent
+                .surface_mode
+                .resolve(user.agent_surface_mode.unwrap_or(AgentSurfaceMode::Auto))
+        };
 
         // --- 4. Explicit user overrides -------------------------------------
         let mut wallpaper_opacity = atmosphere
@@ -338,6 +404,8 @@ impl ResolvedTheme {
             id: pack.manifest.id.clone(),
             name: pack.manifest.name.clone(),
             appearance,
+            category: pack.manifest.category,
+            tuned_for: pack.manifest.tuned_for.clone(),
             profile: effective_profile,
             requested_profile,
             declared_shader_profiles,
@@ -346,6 +414,9 @@ impl ResolvedTheme {
             syntax,
             diff,
             ui,
+            markdown,
+            agent,
+            effective_agent_surface,
             atmosphere,
             typography,
             overrides,
@@ -402,6 +473,11 @@ impl ResolvedTheme {
         lint_contrast(&self.palette, Some(&self.syntax))
     }
 
+    /// WCAG report for coding agent TUI semantic pairs (RFC-0007 §3.2).
+    pub fn agent_contrast_report(&self) -> ContrastReport {
+        lint_agent_contrast(&self.palette, &self.markdown, &self.agent)
+    }
+
     /// True when every WCAG error threshold is met.
     pub fn meets_wcag(&self) -> bool {
         self.contrast_report().is_compliant()
@@ -445,6 +521,8 @@ fn repair_layer_colors(
     syntax: &mut SyntaxTokens,
     diff: &mut DiffTokens,
     ui: &mut UiTokens,
+    markdown: &mut MarkdownTokens,
+    agent: &mut AgentTokens,
 ) -> bool {
     let base = palette.surfaces.base;
     let mut changed = false;
@@ -479,7 +557,13 @@ fn repair_layer_colors(
     ] {
         lift(color);
     }
-    for color in [&mut diff.add_fg, &mut diff.delete_fg, &mut diff.change_fg] {
+    for color in [
+        &mut diff.add_fg,
+        &mut diff.delete_fg,
+        &mut diff.change_fg,
+        &mut diff.context_fg,
+        &mut diff.hunk_header_fg,
+    ] {
         lift(color);
     }
     for color in [
@@ -491,6 +575,36 @@ fn repair_layer_colors(
         &mut ui.statusline_fg,
     ] {
         lift(color);
+    }
+    for color in [
+        &mut markdown.text,
+        &mut markdown.heading,
+        &mut markdown.code,
+        &mut markdown.blockquote,
+        &mut markdown.link,
+        &mut markdown.strong,
+        &mut markdown.emph,
+    ] {
+        lift(color);
+    }
+    for color in [
+        &mut agent.assistant_accent,
+        &mut agent.thinking_fg,
+        &mut agent.permission_accent,
+        &mut agent.prompt_border,
+        &mut agent.shell_border,
+    ] {
+        lift(color);
+    }
+    let user_fg = repair_pair(agent.user_message_fg, agent.user_message_bg, ACCESSIBILITY_CONTRAST);
+    if user_fg != agent.user_message_fg {
+        agent.user_message_fg = user_fg;
+        changed = true;
+    }
+    let tool_fg = repair_pair(agent.tool_title_fg, agent.tool_pending_bg, ACCESSIBILITY_CONTRAST);
+    if tool_fg != agent.tool_title_fg {
+        agent.tool_title_fg = tool_fg;
+        changed = true;
     }
     changed
 }

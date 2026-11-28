@@ -150,6 +150,18 @@ pub mod names {
     pub const DELTA_GITCONFIG: &str = "delta.gitconfig";
     pub const LAZYGIT_YML: &str = "lazygit.yml";
     pub const BTOP_THEME: &str = "btop/kiseki.theme";
+    // Coding Agent TUI artefacts (RFC-0007 §7)
+    pub const AGENTS_OPENCODE_JSON: &str = "agents/opencode.json";
+    pub const AGENTS_CLAUDE_CODE_JSON: &str = "agents/claude-code.json";
+    pub const AGENTS_CODEX_TMTHEME: &str = "agents/codex.tmTheme";
+    pub const AGENTS_PI_JSON: &str = "agents/pi.json";
+    pub const AGENTS_GEMINI_CLI_JSON: &str = "agents/gemini-cli.json";
+    pub const AGENTS_CRUSH_JSON: &str = "agents/crush.json";
+    // Optional same-screen `Kiseki Agent` terminal profile artefacts (RFC-0007 §5.3)
+    pub const AGENTS_WT_PROFILE_JSON: &str = "agents/wt-profile.json";
+    pub const AGENTS_ITERM2_PROFILE_JSON: &str = "agents/iterm2-profile.json";
+    pub const AGENTS_WEZTERM_LUA: &str = "agents/wezterm.lua";
+    pub const AGENTS_KITTY_CONF: &str = "agents/kitty.conf";
 }
 
 #[cfg(test)]

@@ -49,6 +49,8 @@ fn distinct_dark_pack() -> ThemePack {
         subtitle_i18n: None,
         version: "1.0.0".to_string(),
         appearance: Appearance::Dark,
+        category: Default::default(),
+        tuned_for: Vec::new(),
         paired_theme: Some(ThemeId::new("parity-light").unwrap()),
         tags: vec!["dark".to_string()],
         authors: vec![Author {
@@ -67,6 +69,7 @@ fn distinct_dark_pack() -> ThemePack {
         ],
         min_engine_version: None,
         preview: None,
+        previews: None,
         provenance: None,
     };
 
@@ -166,6 +169,8 @@ fn distinct_dark_pack() -> ThemePack {
             change_bg: Some(hex("#2E2612")),
             inline_add_bg: Some(hex("#1A4A33")),
             inline_delete_bg: Some(hex("#521D27")),
+            context_fg: None,
+            hunk_header_fg: None,
         }),
         ui: Some(PartialUiTokens {
             window_frame: Some(hex("#3A4357")),
@@ -183,6 +188,8 @@ fn distinct_dark_pack() -> ThemePack {
             border_focused: Some(hex("#F57A33")),
             panel_bg: Some(hex("#131721")),
         }),
+        markdown: None,
+        agent: None,
         atmosphere: Some(AtmosphereTokens {
             window: Some(WindowAtmosphere {
                 opacity: 0.92,
@@ -265,6 +272,9 @@ fn distinct_dark_pack() -> ThemePack {
                     uptime: Some("UP".to_string()),
                 }),
             }),
+            claude_code: None,
+            opencode: None,
+            pi: None,
         }),
     };
 

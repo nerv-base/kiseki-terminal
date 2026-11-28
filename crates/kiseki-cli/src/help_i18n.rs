@@ -65,8 +65,17 @@ fn localize_root_zh(cmd: Command) -> Command {
             a.help("界面语言（auto | zh | en；也可通过 KISEKI_LANG 设置）")
         })
         .mut_subcommand("use", |sc| {
-            sc.about("切换当前主题")
+            sc.about("切换当前主题（按主题分类自动路由至终端槽或 Coding Agent 槽）")
                 .mut_arg("theme", |a| a.help("主题 ID（例如 `nerv-eva`）"))
+                .mut_arg("target", |a| {
+                    a.help("显式覆盖目标槽位：`terminal`、`agent` 或 `all`（默认按 manifest.category 自动路由）")
+                })
+                .mut_arg("select", |a| {
+                    a.help("切换 Agent 主题前重新打开交互式多选勾选框（空格勾选目标 Agent）")
+                })
+                .mut_arg("surface", |a| {
+                    a.help("覆盖 Coding Agent 表面透底模式：`auto`、`transparent` 或 `solid`")
+                })
                 .mut_arg("profile", |a| {
                     a.help("覆盖渲染档位（static / eco / balanced / ultra / accessibility）")
                 })
@@ -78,7 +87,35 @@ fn localize_root_zh(cmd: Command) -> Command {
                 })
                 .mut_arg("only", |a| a.help("仅挂载逗号分隔的适配器 ID"))
         })
-        .mut_subcommand("pick", |sc| sc.about("打开交互式主题选择器与社区市场（TUI）"))
+        .mut_subcommand("pick", |sc| {
+            sc.about("打开交互式主题选择器与社区市场（TUI）")
+                .mut_arg("terminal", |a| a.help("默认仅筛选普通终端主题（含 universal）"))
+                .mut_arg("agent", |a| a.help("默认仅筛选 Coding Agent 主题（含 universal）"))
+        })
+        .mut_subcommand("agent", |sc| {
+            sc.about("管理 Coding Agent TUI 主题槽位、写入目标与表面透底模式")
+                .mut_subcommand("targets", |c| {
+                    c.about("探测本机已安装的 Coding Agent 并用空格多选要同步的目标")
+                        .mut_arg("set", |a| {
+                            a.help("非交互直接设置逗号分隔的目标 Agent ID（例如 `claude-code,opencode,codex`，或 `none` 清空）")
+                        })
+                })
+                .mut_subcommand("surface", |c| {
+                    c.about("设置 Coding Agent 表面模式（transparent 透出壁纸/Shader 或 solid 实心护眼）")
+                        .mut_arg("mode", |a| {
+                            a.help("表面模式：`auto`、`transparent` 或 `solid`")
+                        })
+                })
+                .mut_subcommand("follow", |c| {
+                    c.about("解除独立 Agent 主题，恢复自动跟随当前终端主题")
+                })
+                .mut_subcommand("profile", |c| {
+                    c.about("开关同屏独立的 `Kiseki Agent` 终端 Profile（WT / iTerm2 / WezTerm / Kitty）")
+                        .mut_arg("action", |a| {
+                            a.help("操作：`on` 开启、`off` 关闭或 `status` 查看状态与产物路径（默认 status）")
+                        })
+                })
+        })
         .mut_subcommand("status", |sc| sc.about("查看当前主题、环境与适配器状态"))
         .mut_subcommand("compose", |sc| {
             sc.about("按层混搭多个主题的配色、氛围、字体或覆盖项")
@@ -160,8 +197,31 @@ fn localize_root_zh(cmd: Command) -> Command {
                             a.help("写入 manifest.json / LICENSE / CREDITS.md 的作者名")
                         })
                         .mut_arg("appearance", |a| a.help("明暗外观（`dark` 或 `light`）"))
+                        .mut_arg("category", |a| {
+                            a.help("主题分类（`terminal`、`agent` 或 `universal`）")
+                        })
+                        .mut_arg("tuned_for", |a| {
+                            a.help("逗号分隔的专项调优 Coding Agent ID（例如 `claude-code,opencode,codex`）")
+                        })
                         .mut_arg("with_shader", |a| {
                             a.help("包含 GLSL + HLSL 动态 Shader 起步模板")
+                        })
+                        .mut_arg("force", |a| a.help("覆盖已有非空目录"))
+                })
+                .mut_subcommand("import", |c| {
+                    c.about("从单 Agent 主题文件（Claude Code / OpenCode / .tmTheme）一键升维导入为标准 Kiseki 主题包")
+                        .mut_arg("from", |a| {
+                            a.help("源格式：`claude-code`、`opencode` 或 `tmtheme`")
+                        })
+                        .mut_arg("path", |a| a.help("源主题文件路径"))
+                        .mut_arg("id", |a| a.help("自定义生成主题 ID（kebab-case，默认取自源名称）"))
+                        .mut_arg("dir", |a| a.help("输出目录（默认为 `./<id>`）"))
+                        .mut_arg("name", |a| a.help("自定义主题显示名称"))
+                        .mut_arg("author", |a| {
+                            a.help("写入 manifest.json / LICENSE / CREDITS.md 的作者名")
+                        })
+                        .mut_arg("category", |a| {
+                            a.help("目标主题分类（`agent`、`universal` 或 `terminal`，默认 `agent`）")
                         })
                         .mut_arg("force", |a| a.help("覆盖已有非空目录"))
                 })
@@ -203,6 +263,12 @@ fn localize_root_zh(cmd: Command) -> Command {
                         })
                         .mut_arg("dark", |a| a.help("仅显示暗色主题"))
                         .mut_arg("light", |a| a.help("仅显示浅色主题"))
+                        .mut_arg("category", |a| {
+                            a.help("按主题分类筛选：`terminal`、`agent` 或 `universal`")
+                        })
+                        .mut_arg("tuned_for", |a| {
+                            a.help("按专项调优的 Coding Agent 筛选（例如 `claude-code`、`opencode`、`codex`）")
+                        })
                         .mut_arg("shader", |a| a.help("仅显示包含动态 Shader 的主题"))
                         .mut_arg("wallpaper", |a| a.help("仅显示包含壁纸的主题"))
                         .mut_arg("tag", |a| a.help("按精确标签筛选"))

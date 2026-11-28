@@ -42,6 +42,8 @@ export const OFFICIAL_GALLERY_THEMES: GalleryThemeEntry[] = THEME_ORDER.map((id,
     },
     version: pack.manifest.version,
     appearance: 'dark',
+    category: 'terminal',
+    tunedFor: [],
     tags: ['official', 'built-in', 'live-shader', meta.shortEn.toLowerCase()],
     authors: [{ name: 'Kiseki Core', url: 'https://github.com/nerv-base/kiseki-terminal' }],
     license: 'MIT',
@@ -151,6 +153,7 @@ export async function fetchGalleryUpdates(sourceUrl: string | null): Promise<Gal
 
 export interface GalleryQueryOptions {
   scope: 'all' | 'community' | 'official';
+  category: 'all' | 'terminal' | 'agent';
   query: string;
   appearance: 'all' | 'dark' | 'light';
   onlyShader: boolean;
@@ -166,6 +169,9 @@ export function filterAndSortGallery(
   const filtered = entries.filter((item) => {
     if (opts.scope === 'community' && item.builtin) return false;
     if (opts.scope === 'official' && !item.builtin) return false;
+    const itemCategory = item.category ?? 'terminal';
+    if (opts.category === 'terminal' && itemCategory === 'agent') return false;
+    if (opts.category === 'agent' && itemCategory === 'terminal') return false;
     if (opts.appearance !== 'all' && item.appearance !== opts.appearance) return false;
     if (opts.onlyShader && !item.capabilities.hasShader) return false;
     if (opts.onlyWallpaper && !item.capabilities.hasWallpaper) return false;
@@ -177,6 +183,8 @@ export function filterAndSortGallery(
         item.description?.en ?? '',
         item.description?.zh ?? '',
         item.repo,
+        itemCategory,
+        ...(item.tunedFor ?? []),
         ...item.tags,
         ...item.authors.map((a) => a.name),
       ]

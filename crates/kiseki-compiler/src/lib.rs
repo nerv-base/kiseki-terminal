@@ -31,7 +31,7 @@ use kiseki_types::{Diagnostic, DiagnosticReport, KisekiError, PromptPolicy, Resu
 pub use artifact::{ArtifactMap, ArtifactPath};
 pub use artifact::names as artifact_names;
 pub use shell::ShellKind;
-pub use windows_terminal::WtVisualPayload;
+pub use windows_terminal::{WtAgentProfilePayload, WtVisualPayload};
 
 /// Everything outside the theme that affects the compiled bytes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +142,9 @@ impl CompileOptions {
 #[derive(Debug, Clone)]
 pub struct CompileInput<'a> {
     pub theme: &'a ResolvedTheme,
+    /// Optional independent resolved theme for Coding Agent TUI artefacts (RFC-0007).
+    /// Defaults to `theme` when `None`.
+    pub agent_theme: Option<&'a ResolvedTheme>,
     pub options: CompileOptions,
     /// Contents of `shaders/live.glsl`, when the theme ships one.
     pub glsl_template: Option<&'a str>,
@@ -155,11 +158,17 @@ impl<'a> CompileInput<'a> {
     pub fn new(theme: &'a ResolvedTheme, options: CompileOptions) -> Self {
         Self {
             theme,
+            agent_theme: None,
             options,
             glsl_template: None,
             hlsl_template: None,
             logo_text: None,
         }
+    }
+
+    pub fn with_agent_theme(mut self, agent_theme: Option<&'a ResolvedTheme>) -> Self {
+        self.agent_theme = agent_theme;
+        self
     }
 
     pub fn with_glsl(mut self, template: Option<&'a str>) -> Self {
@@ -392,11 +401,84 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
     artifacts.insert(artifact::names::HELIX_TOML, tier2::render_helix(theme))?;
     artifacts.insert(artifact::names::TMUX_CONF, tier2::render_tmux(theme))?;
     artifacts.insert(artifact::names::ZELLIJ_KDL, tier2::render_zellij(theme))?;
-    artifacts.insert(artifact::names::OPENCODE_JSON, tier2::render_opencode(theme))?;
     artifacts.insert(artifact::names::BAT_TMTHEME, tier2::render_bat_tmtheme(theme))?;
     artifacts.insert(artifact::names::DELTA_GITCONFIG, tier2::render_delta(theme))?;
     artifacts.insert(artifact::names::LAZYGIT_YML, tier2::render_lazygit(theme))?;
     artifacts.insert(artifact::names::BTOP_THEME, tier2::render_btop(theme))?;
+
+    // --- Coding Agent TUI artefacts (RFC-0007 §7) ------------------------
+    let agent_theme = input.agent_theme.unwrap_or(theme);
+    let opencode_json = tier2::render_opencode(agent_theme);
+    artifacts.insert(artifact::names::OPENCODE_JSON, opencode_json.clone())?;
+    artifacts.insert(artifact::names::AGENTS_OPENCODE_JSON, opencode_json)?;
+    artifacts.insert(
+        artifact::names::AGENTS_CLAUDE_CODE_JSON,
+        tier2::render_claude_code(agent_theme),
+    )?;
+    artifacts.insert(
+        artifact::names::AGENTS_CODEX_TMTHEME,
+        tier2::render_codex_tmtheme(agent_theme),
+    )?;
+    artifacts.insert(
+        artifact::names::AGENTS_PI_JSON,
+        tier2::render_pi(agent_theme),
+    )?;
+    artifacts.insert(
+        artifact::names::AGENTS_GEMINI_CLI_JSON,
+        tier2::render_gemini_cli(agent_theme),
+    )?;
+    artifacts.insert(
+        artifact::names::AGENTS_CRUSH_JSON,
+        tier2::render_crush(agent_theme),
+    )?;
+
+    // --- Optional side-by-side `Kiseki Agent` terminal profile artefacts (RFC-0007 §5.3) ---
+    let agent_families = options.effective_families(agent_theme);
+    let agent_wallpaper = if std::ptr::eq(agent_theme, theme) {
+        wallpaper.clone()
+    } else {
+        agent_theme
+            .wallpaper_path()
+            .map(|path| join_relative(options.atmosphere_root(), path))
+    };
+    let agent_hlsl = if std::ptr::eq(agent_theme, theme) {
+        hlsl_artifact.clone()
+    } else {
+        None
+    };
+    let wt_agent_payload = windows_terminal::build_agent_profile(
+        agent_theme,
+        &agent_families,
+        agent_wallpaper.as_deref(),
+        agent_hlsl.as_deref(),
+    );
+    artifacts.insert(
+        artifact::names::AGENTS_WT_PROFILE_JSON,
+        serde_json::to_string_pretty(&wt_agent_payload)
+            .map_err(|error| KisekiError::Json(error.to_string()))?,
+    )?;
+    let iterm2_agent = iterm2::render_agent_profile(
+        agent_theme,
+        &agent_families,
+        agent_wallpaper.as_deref(),
+        options.macos_font_scale,
+        None,
+    )?;
+    artifacts.insert(artifact::names::AGENTS_ITERM2_PROFILE_JSON, iterm2_agent)?;
+    let wezterm_agent = wezterm::render(
+        agent_theme,
+        &agent_families,
+        agent_wallpaper.as_deref(),
+        options.macos_font_scale,
+    );
+    artifacts.insert(artifact::names::AGENTS_WEZTERM_LUA, wezterm_agent)?;
+    let kitty_agent = kitty::render_with_scale(
+        agent_theme,
+        &agent_families,
+        agent_wallpaper.as_deref(),
+        options.macos_font_scale,
+    )?;
+    artifacts.insert(artifact::names::AGENTS_KITTY_CONF, kitty_agent)?;
 
     Ok(CompileOutput {
         artifacts,

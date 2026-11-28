@@ -14,6 +14,12 @@ use serde_json::{json, Map, Value};
 
 /// Every Windows Terminal scheme name Kiseki owns starts with this prefix.
 pub const OWNED_PREFIX: &str = "Kiseki: ";
+/// Dedicated color scheme prefix for the optional `Kiseki Agent` terminal profile (RFC-0007 §5.3).
+pub const AGENT_SCHEME_PREFIX: &str = "Kiseki Agent: ";
+/// Display name of the optional side-by-side Coding Agent profile in Windows Terminal.
+pub const AGENT_PROFILE_NAME: &str = "Kiseki Agent";
+/// Deterministic GUID for the Kiseki-owned Coding Agent profile so updates & uninstall are exact.
+pub const AGENT_PROFILE_GUID: &str = "{b4f7c2a1-9e6d-4b3a-8c1e-5d2f7a8b9c0e}";
 
 /// Keys under `profiles.defaults` that Kiseki is allowed to manage.
 ///
@@ -66,6 +72,26 @@ pub const FORBIDDEN_KEYS: &[&str] = &[
     "suppressApplicationTitle",
 ];
 
+/// Optional dedicated Coding Agent profile payload (`generated/agents/wt-profile.json`,
+/// RFC-0007 §5.3).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WtAgentProfilePayload {
+    pub schema_version: u32,
+    pub theme_id: String,
+    /// Dedicated `schemes[]` entry prefixed with [`AGENT_SCHEME_PREFIX`].
+    pub scheme: Value,
+    /// Dedicated `profiles.list[]` entry identified by [`AGENT_PROFILE_GUID`].
+    pub profile: Value,
+}
+
+impl WtAgentProfilePayload {
+    pub fn from_json(raw: &str) -> Result<Self> {
+        serde_json::from_str(raw)
+            .map_err(|error| kiseki_types::KisekiError::Json(error.to_string()))
+    }
+}
+
 /// The declarative patch payload, serialized to `generated/wt-visual.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,6 +111,9 @@ pub struct WtVisualPayload {
     /// Value for the top-level `useMica` key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_level_use_mica: Option<bool>,
+    /// Optional side-by-side `Kiseki Agent` profile (only set when `config.agentTerminalProfile` is enabled).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_profile: Option<WtAgentProfilePayload>,
 }
 
 impl WtVisualPayload {
@@ -296,6 +325,39 @@ pub fn build(
         defaults,
         top_level_theme: Some(scheme_name),
         top_level_use_mica,
+        agent_profile: None,
+    }
+}
+
+/// Builds the dedicated `Kiseki Agent` Windows Terminal profile payload from the
+/// active Coding Agent theme (RFC-0007 §5.3).
+pub fn build_agent_profile(
+    theme: &ResolvedTheme,
+    font_families: &[String],
+    wallpaper: Option<&Path>,
+    shader: Option<&Path>,
+) -> WtAgentProfilePayload {
+    let base = build(theme, font_families, wallpaper, shader);
+    let scheme_name = format!("{AGENT_SCHEME_PREFIX}{}", theme.name);
+    let mut scheme = base.scheme;
+    if let Some(obj) = scheme.as_object_mut() {
+        obj.insert("name".to_string(), Value::String(scheme_name.clone()));
+    }
+    let mut profile = base.defaults;
+    profile.insert(
+        "guid".to_string(),
+        Value::String(AGENT_PROFILE_GUID.to_string()),
+    );
+    profile.insert(
+        "name".to_string(),
+        Value::String(AGENT_PROFILE_NAME.to_string()),
+    );
+    profile.insert("colorScheme".to_string(), Value::String(scheme_name));
+    WtAgentProfilePayload {
+        schema_version: 1,
+        theme_id: theme.id.to_string(),
+        scheme,
+        profile: Value::Object(profile),
     }
 }
 

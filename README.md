@@ -141,7 +141,7 @@ Homebrew 会安装 Oh My Posh、Fastfetch、Zsh 语法高亮和 Zsh 自动建议
 
 - **外部贡献指南**：[CONTRIBUTING.md](./CONTRIBUTING.md)（开发环境、13-Crate 架构、如何新增终端/工具适配器与 PR 清单）
 - **社区主题包开发指南**：[docs/COMMUNITY_THEMES.md](./docs/COMMUNITY_THEMES.md)（`kiseki theme init` 脚手架、5 层 Token、参数化 Shader 与安全/版权规范）
-- **架构 RFC**：[docs/rfc/README.md](./docs/rfc/README.md) · [0001-architecture-and-workspace.md](./docs/rfc/0001-architecture-and-workspace.md) · [0002-theme-schema-and-tokens.md](./docs/rfc/0002-theme-schema-and-tokens.md) · [0003-adapter-contract-and-capabilities.md](./docs/rfc/0003-adapter-contract-and-capabilities.md) · [0004-shader-pipeline-and-security.md](./docs/rfc/0004-shader-pipeline-and-security.md) · [0005-dependency-and-asset-policy.md](./docs/rfc/0005-dependency-and-asset-policy.md) · [0006-community-theme-gallery.md](./docs/rfc/0006-community-theme-gallery.md)
+- **架构 RFC**：[docs/rfc/README.md](./docs/rfc/README.md) · [0001-architecture-and-workspace.md](./docs/rfc/0001-architecture-and-workspace.md) · [0002-theme-schema-and-tokens.md](./docs/rfc/0002-theme-schema-and-tokens.md) · [0003-adapter-contract-and-capabilities.md](./docs/rfc/0003-adapter-contract-and-capabilities.md) · [0004-shader-pipeline-and-security.md](./docs/rfc/0004-shader-pipeline-and-security.md) · [0005-dependency-and-asset-policy.md](./docs/rfc/0005-dependency-and-asset-policy.md) · [0006-community-theme-gallery.md](./docs/rfc/0006-community-theme-gallery.md) · [0007-coding-agent-themes.md](./docs/rfc/0007-coding-agent-themes.md)
 - **JSON Schemas**：[schemas/manifest.v1.schema.json](./schemas/manifest.v1.schema.json) · [schemas/tokens.v1.schema.json](./schemas/tokens.v1.schema.json)
 
 ---

@@ -17,12 +17,13 @@ use kiseki_platform::{
     deps::{Summary, ToolProbe, ToolStatus},
     FontStatus, KisekiPaths,
 };
-use kiseki_schema::{ContrastReport, ResolvedTheme};
-use kiseki_state::{Config, State, UpdateChannel};
+use kiseki_schema::{AgentTokenSurfaceMode, ContrastReport, ResolvedTheme};
+use kiseki_state::{AgentSlotMode, Config, State, UpdateChannel};
 use kiseki_tui::{render_mini_cli_logo, ThemeSwatch};
 use kiseki_tx::{DoctorCheckStatus, DoctorReport, RollbackReport, TargetStatus, TransactionReport};
 use kiseki_types::{
-    Diagnostic, DiagnosticSeverity, EnvContext, Lang, PromptPolicy, RenderingProfile,
+    AgentSurfaceMode, Diagnostic, DiagnosticSeverity, EnvContext, Lang, PromptPolicy,
+    RenderingProfile, ThemeCategory,
 };
 
 /// CLI presentation renderer.
@@ -295,6 +296,126 @@ impl Ui {
         }
     }
 
+    /// Report for switching the Coding Agent theme slot (`kiseki use <agent-theme>`).
+    pub fn agent_use_report(
+        &self,
+        report: &TransactionReport,
+        theme: &ResolvedTheme,
+        targets: &[String],
+        dry_run: bool,
+    ) {
+        if self.quiet {
+            return;
+        }
+        let lang = self.lang;
+        let swatch = swatch_from_resolved(theme);
+        let verb = if dry_run {
+            lang.pick(
+                "预览 Coding Agent 主题变更（未写入）",
+                "Dry-run Coding Agent preview (not written)",
+            )
+        } else {
+            lang.pick("已切换 Coding Agent 主题至", "Switched Coding Agent theme to")
+        };
+        println!();
+        println!(
+            "{} {} {} {}  {}",
+            self.green("✓"),
+            verb,
+            self.paint_rgb(swatch.accent, &theme.name, true),
+            self.dim(&format!(
+                "({} · {} · surface={} · gen {})",
+                theme.id,
+                theme.category.short_badge(),
+                theme.effective_agent_surface.as_str(),
+                report.state.generation
+            )),
+            self.swatch_strip(&swatch)
+        );
+        if targets.is_empty() {
+            self.info(lang.pick(
+                "当前未勾选宿主 Agent，已仅更新 generated/agents/*（运行 `kiseki agent targets` 选择目标 Agent）",
+                "No host Coding Agents selected — updated generated/agents/* only (run `kiseki agent targets` to pick targets)",
+            ));
+        }
+        self.print_targets(report, None);
+        self.print_reloads(report);
+        if !dry_run {
+            let snapshot_path = report.journal_dir.join(&report.tx_id);
+            let line = match lang {
+                Lang::Zh => format!(
+                    "回滚快照: {}（随时可 `kiseki rollback`）",
+                    shorten_home(&snapshot_path)
+                ),
+                Lang::En => format!(
+                    "Rollback snapshot: {} (run `kiseki rollback` anytime)",
+                    shorten_home(&snapshot_path)
+                ),
+            };
+            println!("  {}", self.dim(&line));
+        }
+    }
+
+    /// Displays configured & detected Coding Agent targets (`kiseki agent targets`).
+    pub fn agent_targets_status(
+        &self,
+        configured: Option<&[String]>,
+        detected: &[(String, DetectionReport)],
+        updated: bool,
+    ) {
+        if self.quiet {
+            return;
+        }
+        let lang = self.lang;
+        self.header(lang.pick("Coding Agent 目标管理", "Coding Agent Targets"));
+        let configured_set: BTreeSet<&str> = configured
+            .unwrap_or(&[])
+            .iter()
+            .map(String::as_str)
+            .collect();
+        for (id, report) in detected {
+            let checked = configured_set.contains(id.as_str());
+            let box_mark = if checked {
+                self.green("[✓]")
+            } else {
+                self.dim("[ ]")
+            };
+            let detect_label = if report.installed {
+                self.green(lang.pick("已探测", "detected"))
+            } else {
+                self.dim(lang.pick("未安装", "not detected"))
+            };
+            let path = report
+                .config_path
+                .as_deref()
+                .map(shorten_home)
+                .unwrap_or_else(|| "—".to_string());
+            println!(
+                "  {box_mark} {:<14} {}  {}",
+                id,
+                pad_display_width(&detect_label, 12),
+                self.dim(&path)
+            );
+        }
+        println!();
+        if updated {
+            let list = configured
+                .filter(|items| !items.is_empty())
+                .map(|items| items.join(", "))
+                .unwrap_or_else(|| lang.pick("无（仅输出 generated/agents/*）", "none (generated/agents/* only)").to_string());
+            let msg = match lang {
+                Lang::Zh => format!("已保存目标 Coding Agent：{list}"),
+                Lang::En => format!("Saved Coding Agent targets: {list}"),
+            };
+            self.success(&msg);
+        } else {
+            self.info(lang.pick(
+                "运行 `kiseki agent targets`（交互终端）或 `kiseki agent targets --set claude-code,opencode,codex` 调整目标",
+                "Run `kiseki agent targets` in a TTY or `kiseki agent targets --set claude-code,opencode,codex` to update targets",
+            ));
+        }
+    }
+
     // ------------------------------------------------------------- status
     #[allow(clippy::too_many_arguments)]
     pub fn status(
@@ -303,6 +424,7 @@ impl Ui {
         config: &Config,
         env: &EnvContext,
         theme: Option<&ResolvedTheme>,
+        agent_theme: Option<&ResolvedTheme>,
         artifacts: Option<&ArtifactMap>,
         adapters: &[(String, DetectionReport)],
         paths: &KisekiPaths,
@@ -406,6 +528,70 @@ impl Ui {
                                 .map(|id| id.as_str())
                                 .unwrap_or("base"),
                         ),
+                    );
+                }
+                // Coding Agent slot summary (RFC-0007)
+                let agent_id = state.agent.effective_theme(&state.active_theme);
+                let agent_theme_line = match state.agent.mode {
+                    AgentSlotMode::Follow => match lang {
+                        Lang::Zh => format!(
+                            "{} {}",
+                            lang.pick("跟随终端主题", "following terminal"),
+                            self.dim(&format!("({agent_id})"))
+                        ),
+                        Lang::En => format!("following terminal {}", self.dim(&format!("({agent_id})"))),
+                    },
+                    AgentSlotMode::Independent => {
+                        if let Some(resolved) = agent_theme {
+                            format!(
+                                "{} {}",
+                                self.accent(&resolved.name),
+                                self.dim(&format!(
+                                    "({}, {}, {})",
+                                    resolved.id,
+                                    appearance_label_for(resolved.appearance, lang),
+                                    lang.pick("独立", "independent")
+                                ))
+                            )
+                        } else {
+                            format!(
+                                "{} {}",
+                                agent_id,
+                                self.dim(lang.pick("(独立)", "(independent)"))
+                            )
+                        }
+                    }
+                };
+                self.kv(lang.pick("Agent 主题", "Agent Theme"), &agent_theme_line);
+                let surface_line = match agent_theme {
+                    Some(resolved) if state.agent.surface_mode == AgentSurfaceMode::Auto => {
+                        format!(
+                            "auto → {}",
+                            effective_surface_label_for(resolved.effective_agent_surface, lang)
+                        )
+                    }
+                    _ => surface_mode_label_for(state.agent.surface_mode, lang).to_string(),
+                };
+                self.kv(lang.pick("Agent 表面", "Agent Surface"), &surface_line);
+                let targets_line = match config.agent_targets.as_deref() {
+                    Some([]) => lang
+                        .pick(
+                            "无（仅生成 generated/agents/*）",
+                            "none (generated/agents/* only)",
+                        )
+                        .to_string(),
+                    Some(list) => list.join(", "),
+                    None => self
+                        .dim(lang.pick(
+                            "未配置 — 运行 `kiseki agent targets` 选择",
+                            "not configured — run `kiseki agent targets`",
+                        )),
+                };
+                self.kv(lang.pick("目标 Agent", "Agent Targets"), &targets_line);
+                if config.agent_terminal_profile {
+                    self.kv(
+                        lang.pick("Agent 终端配置", "Agent Profile"),
+                        lang.pick("已开启 (Kiseki Agent)", "enabled (Kiseki Agent)"),
                     );
                 }
             }
@@ -808,7 +994,12 @@ impl Ui {
     }
 
     // -------------------------------------------------------------- themes
-    pub fn theme_list(&self, entries: &[ThemeEntry], active: Option<&str>) {
+    pub fn theme_list(
+        &self,
+        entries: &[ThemeEntry],
+        active: Option<&str>,
+        active_agent: Option<&str>,
+    ) {
         let lang = self.lang;
         self.header(lang.pick("已安装主题", "Installed Themes"));
         if entries.is_empty() {
@@ -816,9 +1007,12 @@ impl Ui {
             return;
         }
         for entry in entries {
-            let is_active = active == Some(entry.id.as_str());
-            let marker = if is_active {
+            let is_active_term = active == Some(entry.id.as_str());
+            let is_active_agent = active_agent == Some(entry.id.as_str());
+            let marker = if is_active_term {
                 self.green("●")
+            } else if is_active_agent {
+                self.accent("◆")
             } else {
                 self.dim("○")
             };
@@ -832,19 +1026,36 @@ impl Ui {
                 (ThemeSource::UserDirectory, Lang::Zh) => "本地目录",
                 (ThemeSource::UserDirectory, Lang::En) => "user dir",
             };
+            let cat_badge = match entry.category {
+                ThemeCategory::Agent => self.accent("[AGENT]"),
+                ThemeCategory::Universal => self.green("[BOTH] "),
+                ThemeCategory::Terminal => self.dim("[TERM] "),
+            };
             let padded_id = format!("{:<20}", entry.id.as_str());
-            let id_col = if is_active {
+            let id_col = if is_active_term {
                 self.brand(&padded_id)
+            } else if is_active_agent {
+                self.accent(&padded_id)
             } else {
                 padded_id
             };
+            let slot_note = if is_active_agent && !is_active_term {
+                format!(" {}", self.accent(lang.pick("(Agent 当前)", "(active agent)")))
+            } else {
+                String::new()
+            };
             println!(
-                "  {marker} {id_col} {:<10} {}",
+                "  {marker} {cat_badge} {id_col} {:<10} {}{slot_note}",
                 entry.version,
                 self.dim(source)
             );
+            let tuned = if entry.tuned_for.is_empty() {
+                String::new()
+            } else {
+                format!("  {}", self.dim(&format!("tuned: {}", entry.tuned_for.join(", "))))
+            };
             println!(
-                "      {}  {}",
+                "      {}  {}{tuned}",
                 entry.name,
                 self.dim(entry.tagline_for(lang).unwrap_or(""))
             );
@@ -1040,6 +1251,22 @@ impl Ui {
             None => appearance_label_for(theme.appearance, lang).to_string(),
         };
         self.kv(lang.pick("明暗外观", "Appearance"), &appearance_str);
+        self.kv(
+            lang.pick("主题分类", "Category"),
+            category_label_for(manifest.category, lang),
+        );
+        if !manifest.tuned_for.is_empty() {
+            self.kv(
+                lang.pick("专项调优", "Tuned For"),
+                &manifest.tuned_for.join(" · "),
+            );
+        }
+        if manifest.category != ThemeCategory::Terminal || pack.tokens.agent.is_some() {
+            self.kv(
+                lang.pick("Agent 表面", "Agent Surface"),
+                effective_surface_label_for(theme.effective_agent_surface, lang),
+            );
+        }
         if !manifest.tags.is_empty() {
             self.kv(lang.pick("标签", "Tags"), &manifest.tags.join(" · "));
         }
@@ -1869,8 +2096,13 @@ impl Ui {
             } else {
                 format!(" [{}]", caps.join("/"))
             };
+            let cat_badge = match theme.category {
+                ThemeCategory::Agent => format!("{} ", self.accent("[AGENT]")),
+                ThemeCategory::Universal => format!("{} ", self.green("[BOTH]")),
+                ThemeCategory::Terminal => String::new(),
+            };
             println!(
-                "  {status_mark} {strip}{:<20} {:<20} ★{:<5} ↓{:<6} {}",
+                "  {status_mark} {strip}{cat_badge}{:<20} {:<20} ★{:<5} ↓{:<6} {}",
                 self.accent(&theme.id),
                 theme.name,
                 theme.metrics.stars,
@@ -1905,6 +2137,16 @@ impl Ui {
             lang.pick("明暗属性", "Appearance"),
             appearance_label_for(theme.appearance, lang),
         );
+        self.kv(
+            lang.pick("主题分类", "Category"),
+            category_label_for(theme.category, lang),
+        );
+        if !theme.tuned_for.is_empty() {
+            self.kv(
+                lang.pick("专项调优", "Tuned For"),
+                &theme.tuned_for.join(", "),
+            );
+        }
         let sub = theme.subtitle_for(lang);
         if !sub.is_empty() {
             self.kv(lang.pick("简介", "Description"), sub);
@@ -2194,6 +2436,42 @@ pub fn prompt_policy_label_for(policy: PromptPolicy, lang: Lang) -> &'static str
         (PromptPolicy::PaletteOnly, Lang::En) => "Palette only (keep layout)",
         (PromptPolicy::Disabled, Lang::Zh) => "关闭",
         (PromptPolicy::Disabled, Lang::En) => "Disabled",
+    }
+}
+
+/// Localized label for a theme category.
+pub fn category_label_for(category: ThemeCategory, lang: Lang) -> &'static str {
+    match (category, lang) {
+        (ThemeCategory::Terminal, Lang::Zh) => "普通终端 (terminal)",
+        (ThemeCategory::Terminal, Lang::En) => "terminal",
+        (ThemeCategory::Agent, Lang::Zh) => "Coding Agent (agent)",
+        (ThemeCategory::Agent, Lang::En) => "agent (Coding Agent TUI)",
+        (ThemeCategory::Universal, Lang::Zh) => "通用：终端 + Agent (universal)",
+        (ThemeCategory::Universal, Lang::En) => "universal (terminal + agent)",
+    }
+}
+
+/// Localized label for a Coding Agent surface transparency mode.
+pub fn surface_mode_label_for(mode: AgentSurfaceMode, lang: Lang) -> &'static str {
+    match (mode, lang) {
+        (AgentSurfaceMode::Auto, Lang::Zh) => "auto（按主题默认）",
+        (AgentSurfaceMode::Auto, Lang::En) => "auto (theme default)",
+        (AgentSurfaceMode::Transparent, Lang::Zh) => "transparent（透出终端壁纸与 Shader）",
+        (AgentSurfaceMode::Transparent, Lang::En) => "transparent (show terminal wallpaper & shader)",
+        (AgentSurfaceMode::Solid, Lang::Zh) => "solid（实心护眼底色）",
+        (AgentSurfaceMode::Solid, Lang::En) => "solid (opaque readability canvas)",
+    }
+}
+
+/// Localized label for an effective (resolved) Coding Agent surface mode.
+pub fn effective_surface_label_for(mode: AgentTokenSurfaceMode, lang: Lang) -> &'static str {
+    match (mode, lang) {
+        (AgentTokenSurfaceMode::Transparent, Lang::Zh) => "transparent（透出终端壁纸与 Shader）",
+        (AgentTokenSurfaceMode::Transparent, Lang::En) => {
+            "transparent (show terminal wallpaper & shader)"
+        }
+        (AgentTokenSurfaceMode::Solid, Lang::Zh) => "solid（实心护眼底色）",
+        (AgentTokenSurfaceMode::Solid, Lang::En) => "solid (opaque readability canvas)",
     }
 }
 

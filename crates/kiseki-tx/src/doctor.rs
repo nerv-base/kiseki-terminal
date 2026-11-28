@@ -148,6 +148,7 @@ pub fn doctor_for_lang(
     }
 
     // --- config ----------------------------------------------------------
+    let loaded_config = config.as_ref().ok().cloned();
     match config {
         Ok(config) => {
             if config.render_only {
@@ -384,6 +385,69 @@ pub fn doctor_for_lang(
                     "report this at https://github.com/nerv-base/kiseki-terminal/issues",
                 )),
             ),
+        }
+    }
+
+    // --- coding agent diagnostics (RFC-0007 §4.2 & §7) ------------------
+    if let Some(agy_settings) = kiseki_adapters::AgyAdapter::settings_path(platform) {
+        let agy_present = platform.which("agy").is_some() || platform.exists(&agy_settings);
+        if agy_present {
+            let mut is_terminal_scheme = false;
+            if let Ok(Some(raw)) = platform.read_to_string(&agy_settings) {
+                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                    is_terminal_scheme = val
+                        .get("colorScheme")
+                        .and_then(|v| v.as_str())
+                        .is_some_and(|s| s == "terminal");
+                }
+            }
+            if is_terminal_scheme {
+                report.push(DoctorCheck::new(
+                    "agent.agy.color-scheme",
+                    DoctorCheckStatus::Ok,
+                    lang.pick(
+                        "Antigravity CLI (agy) 已配置 colorScheme = \"terminal\"，可自动透传终端色板与 Shader",
+                        "Antigravity CLI (agy) uses colorScheme = \"terminal\" and inherits Kiseki palette & shaders",
+                    ),
+                ));
+            } else {
+                report.push(
+                    DoctorCheck::new(
+                        "agent.agy.color-scheme",
+                        DoctorCheckStatus::Info,
+                        lang.pick(
+                            "检测到 Antigravity CLI (agy)，但未启用 colorScheme = \"terminal\"",
+                            "Antigravity CLI (agy) detected without colorScheme = \"terminal\"",
+                        ),
+                    )
+                    .with_hint(match lang {
+                        Lang::Zh => format!(
+                            "在 {} 中设置 `\"colorScheme\": \"terminal\"`（或运行 `kiseki agent profile on`）以继承终端主题与壁纸",
+                            agy_settings.display()
+                        ),
+                        Lang::En => format!(
+                            "set `\"colorScheme\": \"terminal\"` in {} (or run `kiseki agent profile on`) to inherit terminal theme & wallpaper",
+                            agy_settings.display()
+                        ),
+                    }),
+                );
+            }
+        }
+    }
+    if let (Some(state), Some(cfg)) = (state, loaded_config.as_ref()) {
+        let has_opencode = cfg
+            .agent_targets
+            .as_deref()
+            .is_some_and(|list| list.iter().any(|id| id == "opencode"));
+        if has_opencode && state.agent.surface_mode == kiseki_types::AgentSurfaceMode::Transparent {
+            report.push(DoctorCheck::new(
+                "agent.opencode.transparent-modal",
+                DoctorCheckStatus::Info,
+                lang.pick(
+                    "OpenCode 已启用 transparent 透底模式（主画布透明；部分上游版本弹窗遮罩层仍可能显示实心底色）",
+                    "OpenCode is using transparent surface mode (main canvas transparent; some upstream versions still render modal backdrops opaque)",
+                ),
+            ));
         }
     }
 

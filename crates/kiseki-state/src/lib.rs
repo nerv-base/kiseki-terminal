@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 
 use kiseki_platform::{KisekiPaths, Platform, SyncMode, WriteOutcome};
 use kiseki_types::{
-    Durability, KisekiError, LangPreference, PromptPolicy, RenderingProfile, Result, ThemeId,
+    AgentSurfaceMode, Durability, KisekiError, LangPreference, PromptPolicy, RenderingProfile,
+    Result, ThemeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -124,6 +125,82 @@ pub struct TypographyState {
     pub size_override_pt: Option<f64>,
 }
 
+/// Whether the Coding Agent slot tracks the terminal theme or holds its own theme (RFC-0007 §5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentSlotMode {
+    /// Follow the main terminal `activeTheme` (default, zero extra friction).
+    #[default]
+    Follow,
+    /// Maintain an independent Coding Agent theme, rendering profile, and composition.
+    Independent,
+}
+
+impl AgentSlotMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Follow => "follow",
+            Self::Independent => "independent",
+        }
+    }
+}
+
+/// Independent Coding Agent TUI theme slot persisted inside `state.json` (RFC-0007 §5.1).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentSlotState {
+    #[serde(default)]
+    pub mode: AgentSlotMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_theme: Option<ThemeId>,
+    #[serde(default)]
+    pub surface_mode: AgentSurfaceMode,
+    #[serde(default)]
+    pub rendering: RenderingState,
+    #[serde(default)]
+    pub composition: CompositionState,
+}
+
+impl Default for AgentSlotState {
+    fn default() -> Self {
+        Self {
+            mode: AgentSlotMode::Follow,
+            active_theme: None,
+            surface_mode: AgentSurfaceMode::Auto,
+            rendering: RenderingState::default(),
+            composition: CompositionState::default(),
+        }
+    }
+}
+
+impl AgentSlotState {
+    /// True when the agent slot is completely untouched (default Follow mode).
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Resolves the effective active theme ID for Coding Agents.
+    pub fn effective_theme<'a>(&'a self, terminal_theme: &'a ThemeId) -> &'a ThemeId {
+        match self.mode {
+            AgentSlotMode::Independent => self.active_theme.as_ref().unwrap_or(terminal_theme),
+            AgentSlotMode::Follow => terminal_theme,
+        }
+    }
+
+    /// Switches the agent slot to independent mode with the given theme.
+    pub fn set_independent(&mut self, theme: ThemeId) {
+        self.mode = AgentSlotMode::Independent;
+        self.active_theme = Some(theme);
+    }
+
+    /// Resets the agent slot back to following the main terminal theme.
+    pub fn set_follow(&mut self) {
+        self.mode = AgentSlotMode::Follow;
+        self.active_theme = None;
+        self.composition.clear();
+    }
+}
+
 /// The complete `state.json` document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -141,6 +218,8 @@ pub struct State {
     pub rendering: RenderingState,
     #[serde(default)]
     pub typography: TypographyState,
+    #[serde(default, skip_serializing_if = "AgentSlotState::is_default")]
+    pub agent: AgentSlotState,
     pub updated_at: String,
 }
 
@@ -156,6 +235,7 @@ impl State {
             composition: CompositionState::default(),
             rendering: RenderingState::default(),
             typography: TypographyState::default(),
+            agent: AgentSlotState::default(),
             updated_at: now.to_string(),
         }
     }
@@ -378,6 +458,10 @@ pub struct Config {
     pub prompt_policy: PromptPolicy,
     /// Adapter allow-list. `None` means "auto-detect everything installed".
     pub enabled_adapters: Option<Vec<String>>,
+    /// Coding Agent adapters explicitly selected by the user via Space multi-select (RFC-0007 §5.2).
+    /// `None` means the user has not chosen agent targets yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_targets: Option<Vec<String>>,
     /// Global artifacts-only mode.
     pub render_only: bool,
     /// Opt-in `theme` / `themes` aliases.
@@ -403,6 +487,13 @@ pub struct Config {
     /// Community theme gallery index sources, cache TTL and optional GitHub proxy.
     #[serde(default)]
     pub gallery: GalleryConfig,
+    /// Opt-in dedicated `Kiseki Agent` terminal profile for side-by-side dual theming (RFC-0007 §5.3).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub agent_terminal_profile: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Default for Config {
@@ -410,6 +501,7 @@ impl Default for Config {
         Self {
             prompt_policy: PromptPolicy::ManagedTemplate,
             enabled_adapters: None,
+            agent_targets: None,
             render_only: false,
             shell_aliases: false,
             font_locked: false,
@@ -420,6 +512,7 @@ impl Default for Config {
             durability: Durability::Batch,
             lang: LangPreference::Auto,
             gallery: GalleryConfig::default(),
+            agent_terminal_profile: false,
         }
     }
 }
@@ -674,6 +767,8 @@ mod tests {
         let config = Config {
             prompt_policy: PromptPolicy::PaletteOnly,
             enabled_adapters: Some(vec!["ghostty".to_string()]),
+            agent_targets: Some(vec!["claude-code".to_string(), "opencode".to_string()]),
+            agent_terminal_profile: true,
             render_only: true,
             shell_aliases: true,
             font_locked: true,
@@ -881,5 +976,33 @@ mod tests {
         // `state.gen` was never advanced, so shells never see a half-commit.
         assert_eq!(State::read_gen(&platform, &paths).unwrap(), None);
         make_writable(&paths.state_file());
+    }
+
+    #[test]
+    fn agent_slot_state_omits_when_default_and_roundtrips_independent() {
+        let mut state = State::new(theme("nerv-eva"), "2026-11-28T16:00:00Z");
+        let default_json = serde_json::to_string(&state).unwrap();
+        assert!(
+            !default_json.contains("\"agent\""),
+            "default follow state should omit agent field for v1/v2 backward compat: {default_json}"
+        );
+
+        state.agent.set_independent(theme("neon-agent"));
+        state.agent.surface_mode = AgentSurfaceMode::Transparent;
+        let encoded = serde_json::to_string(&state).unwrap();
+        assert!(encoded.contains("\"agent\""));
+        let decoded: State = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded.agent.mode, AgentSlotMode::Independent);
+        assert_eq!(
+            decoded.agent.effective_theme(&decoded.active_theme).as_str(),
+            "neon-agent"
+        );
+        assert_eq!(decoded.agent.surface_mode, AgentSurfaceMode::Transparent);
+
+        state.agent.set_follow();
+        assert_eq!(
+            state.agent.effective_theme(&state.active_theme).as_str(),
+            "nerv-eva"
+        );
     }
 }

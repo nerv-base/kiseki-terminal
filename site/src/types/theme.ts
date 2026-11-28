@@ -10,6 +10,8 @@ export type ViewMode = 'landing' | 'gallery' | 'docs';
 
 export type GallerySortKey = 'trending' | 'downloads' | 'stars' | 'updated' | 'newest';
 
+export type ThemeCategory = 'terminal' | 'agent' | 'universal';
+
 export interface LocalizedText {
   en?: string;
   zh?: string;
@@ -22,6 +24,10 @@ export interface GalleryThemeEntry {
   description?: LocalizedText;
   version: string;
   appearance: 'dark' | 'light';
+  /** Primary theme classification (RFC-0007): defaults to `'terminal'` when omitted. */
+  category?: ThemeCategory;
+  /** Coding Agents the author explicitly tuned and verified this theme on. */
+  tunedFor?: string[];
   tags: string[];
   authors: Array<{ name: string; url?: string }>;
   license: string;
@@ -36,6 +42,7 @@ export interface GalleryThemeEntry {
     hasShader: boolean;
     shaderProfiles: string[];
     wcagGrade: string;
+    supportsTransparent?: boolean;
   };
   metrics: {
     stars: number;
@@ -52,6 +59,11 @@ export interface GalleryThemeEntry {
   };
   preview: {
     thumbUrl?: string | null;
+    /** Optional dual-slot screenshots (RFC-0007 §2.1) for universal or agent themes. */
+    previews?: {
+      terminal?: string | null;
+      agent?: string | null;
+    };
     /** Optional wallpaper asset URL used by built-in theme live terminal previews. */
     wallpaperUrl?: string | null;
     /** Optional opacity tuning (0..1) for realistic wallpaper blending inside previews. */

@@ -145,7 +145,47 @@
         "changeFg": { "$ref": "#/$defs/hexColor" },
         "changeBg": { "$ref": "#/$defs/hexColor" },
         "inlineAddBg": { "$ref": "#/$defs/hexColor" },
-        "inlineDeleteBg": { "$ref": "#/$defs/hexColor" }
+        "inlineDeleteBg": { "$ref": "#/$defs/hexColor" },
+        "contextFg": { "$ref": "#/$defs/hexColor" },
+        "hunkHeaderFg": { "$ref": "#/$defs/hexColor" }
+      }
+    },
+    "markdown": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional Markdown rendering tokens for coding agent TUIs (RFC-0007); omitted slots derive from L1/L2.",
+      "properties": {
+        "text": { "$ref": "#/$defs/hexColor" },
+        "heading": { "$ref": "#/$defs/hexColor" },
+        "code": { "$ref": "#/$defs/hexColor" },
+        "codeBlockBg": { "$ref": "#/$defs/hexColor" },
+        "blockquote": { "$ref": "#/$defs/hexColor" },
+        "link": { "$ref": "#/$defs/hexColor" },
+        "strong": { "$ref": "#/$defs/hexColor" },
+        "emph": { "$ref": "#/$defs/hexColor" },
+        "hr": { "$ref": "#/$defs/hexColor" }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional cross-agent TUI semantic tokens (RFC-0007); omitted slots derive from L1/L2.",
+      "properties": {
+        "surfaceMode": {
+          "type": "string",
+          "enum": ["solid", "transparent"]
+        },
+        "assistantAccent": { "$ref": "#/$defs/hexColor" },
+        "userMessageBg": { "$ref": "#/$defs/hexColor" },
+        "userMessageFg": { "$ref": "#/$defs/hexColor" },
+        "thinkingFg": { "$ref": "#/$defs/hexColor" },
+        "permissionAccent": { "$ref": "#/$defs/hexColor" },
+        "promptBorder": { "$ref": "#/$defs/hexColor" },
+        "shellBorder": { "$ref": "#/$defs/hexColor" },
+        "toolPendingBg": { "$ref": "#/$defs/hexColor" },
+        "toolSuccessBg": { "$ref": "#/$defs/hexColor" },
+        "toolErrorBg": { "$ref": "#/$defs/hexColor" },
+        "toolTitleFg": { "$ref": "#/$defs/hexColor" }
       }
     },
     "ui": {
@@ -374,6 +414,47 @@
                 "uptime": { "$ref": "#/$defs/safeShortLabel" }
               }
             }
+          }
+        },
+        "claudeCode": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional declarative color overrides for Claude Code (~/.claude/themes/kiseki.json).",
+          "properties": {
+            "base": {
+              "type": "string",
+              "enum": ["dark", "light", "dark-ansi", "light-ansi", "dark-daltonized", "light-daltonized"]
+            },
+            "claude": { "$ref": "#/$defs/hexColor" },
+            "promptBorder": { "$ref": "#/$defs/hexColor" },
+            "bashBorder": { "$ref": "#/$defs/hexColor" },
+            "permission": { "$ref": "#/$defs/hexColor" },
+            "thinking": { "$ref": "#/$defs/hexColor" },
+            "diffAddedWord": { "$ref": "#/$defs/hexColor" },
+            "diffRemovedWord": { "$ref": "#/$defs/hexColor" },
+            "success": { "$ref": "#/$defs/hexColor" },
+            "error": { "$ref": "#/$defs/hexColor" }
+          }
+        },
+        "opencode": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional declarative color overrides for OpenCode (~/.config/opencode/themes/kiseki.json).",
+          "properties": {
+            "diffAddedLineNumberBg": { "$ref": "#/$defs/hexColor" },
+            "diffRemovedLineNumberBg": { "$ref": "#/$defs/hexColor" },
+            "backgroundMenu": { "$ref": "#/$defs/hexColor" },
+            "borderSubtle": { "$ref": "#/$defs/hexColor" }
+          }
+        },
+        "pi": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional declarative color overrides for Pi Coding Agent.",
+          "properties": {
+            "customMessageBg": { "$ref": "#/$defs/hexColor" },
+            "customMessageLabel": { "$ref": "#/$defs/hexColor" },
+            "thinkingBorder": { "$ref": "#/$defs/hexColor" }
           }
         }
       }

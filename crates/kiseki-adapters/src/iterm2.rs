@@ -228,6 +228,28 @@ impl Adapter for ITerm2Adapter {
             target: target.clone(),
             content: profile_content,
         });
+
+        // Optional side-by-side `Kiseki Agent` Dynamic Profile (RFC-0007 §5.3).
+        let agent_target = target.with_file_name("kiseki-agent.json");
+        if ctx.options.agent_terminal_profile {
+            if let Some(raw_agent) = ctx
+                .artifacts
+                .get(kiseki_compiler::artifact_names::AGENTS_ITERM2_PROFILE_JSON)
+            {
+                let agent_content = match parent {
+                    Some(parent_name) => with_parent_name(raw_agent, parent_name)?,
+                    None => raw_agent.to_string(),
+                };
+                plan.push(FileOperation::WriteHostFile {
+                    target: agent_target,
+                    content: agent_content,
+                });
+            }
+        } else {
+            plan.push(FileOperation::RemoveHostFile {
+                target: agent_target,
+            });
+        }
         Ok(plan)
     }
 
@@ -273,6 +295,9 @@ impl Adapter for ITerm2Adapter {
         if let Some(target) = detection.config_path.as_ref() {
             plan.push(FileOperation::RemoveHostFile {
                 target: target.clone(),
+            });
+            plan.push(FileOperation::RemoveHostFile {
+                target: target.with_file_name("kiseki-agent.json"),
             });
         }
         Ok(plan)

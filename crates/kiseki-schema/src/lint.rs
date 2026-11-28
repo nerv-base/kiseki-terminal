@@ -6,7 +6,7 @@
 use kiseki_types::{Color, Diagnostic, DiagnosticReport, DiagnosticSeverity};
 use serde::{Deserialize, Serialize};
 
-use crate::tokens::{PaletteTokens, SyntaxTokens};
+use crate::tokens::{AgentTokens, MarkdownTokens, PaletteTokens, SyntaxTokens};
 
 /// Minimum ratios from the RFC-0002 table.
 pub mod threshold {
@@ -167,6 +167,92 @@ pub fn lint_contrast(palette: &PaletteTokens, syntax: Option<&SyntaxTokens>) -> 
         palette.interaction.cursor_text,
         palette.interaction.cursor,
         threshold::CURSOR,
+        None,
+    );
+
+    ContrastReport { checks }
+}
+
+/// Measures RFC-0007 §3.2 contrast pairs for coding agent TUI themes.
+pub fn lint_agent_contrast(
+    palette: &PaletteTokens,
+    markdown: &MarkdownTokens,
+    agent: &AgentTokens,
+) -> ContrastReport {
+    let base = palette.surfaces.base;
+    let mut checks = Vec::new();
+    let mut push = |name: &str, foreground: Color, background: Color, minimum: f64, recommended: Option<f64>| {
+        checks.push(ContrastCheck {
+            name: name.to_string(),
+            foreground,
+            background,
+            ratio: foreground.contrast_ratio(background),
+            minimum,
+            recommended,
+        });
+    };
+
+    push(
+        "agent.thinkingFg",
+        agent.thinking_fg,
+        base,
+        threshold::TEXT_MUTED,
+        Some(threshold::TEXT_MUTED_RECOMMENDED),
+    );
+    push(
+        "agent.userMessageFg",
+        agent.user_message_fg,
+        agent.user_message_bg,
+        threshold::TEXT_SECONDARY,
+        None,
+    );
+    push(
+        "agent.assistantAccent",
+        agent.assistant_accent,
+        base,
+        threshold::ANSI,
+        Some(threshold::ANSI_RECOMMENDED),
+    );
+    push(
+        "agent.permissionAccent",
+        agent.permission_accent,
+        base,
+        threshold::ANSI,
+        Some(threshold::ANSI_RECOMMENDED),
+    );
+    push(
+        "agent.toolTitleFg",
+        agent.tool_title_fg,
+        agent.tool_pending_bg,
+        threshold::TEXT_SECONDARY,
+        None,
+    );
+    push(
+        "markdown.heading",
+        markdown.heading,
+        base,
+        threshold::TEXT_SECONDARY,
+        None,
+    );
+    push(
+        "markdown.code",
+        markdown.code,
+        markdown.code_block_bg,
+        threshold::TEXT_SECONDARY,
+        None,
+    );
+    push(
+        "markdown.blockquote",
+        markdown.blockquote,
+        base,
+        threshold::TEXT_MUTED,
+        Some(threshold::TEXT_MUTED_RECOMMENDED),
+    );
+    push(
+        "markdown.link",
+        markdown.link,
+        base,
+        threshold::TEXT_SECONDARY,
         None,
     );
 

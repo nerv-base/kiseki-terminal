@@ -23,7 +23,8 @@ use kiseki_adapters::{
 };
 use kiseki_compiler::marker;
 use kiseki_adapters::{
-    capture_baseline, patch_settings, restore_settings, WtBaseline,
+    capture_baseline, patch_gemini_cli_settings, patch_settings, restore_settings,
+    unhook_gemini_cli_settings, WtBaseline,
 };
 use kiseki_compiler::ArtifactMap;
 use kiseki_platform::{PathKind, Platform, ReloadOutcome, SyncMode, WriteOutcome, LOCK_TIMEOUT};
@@ -49,6 +50,10 @@ pub struct TransactionOptions {
     /// True when `only` is authoritative (an explicit `--only` or a configured
     /// `enabledAdapters` list), so an empty list runs zero adapters.
     pub explicit_only: bool,
+    /// Coding Agent adapters explicitly opted in by the user (`config.toml#agentTargets`).
+    pub agent_targets: Vec<String>,
+    /// Opt-in dedicated `Kiseki Agent` terminal profile (RFC-0007 §5.3).
+    pub agent_terminal_profile: bool,
     pub aliases: bool,
     pub prompt_policy: PromptPolicy,
     pub allow_create_host_files: bool,
@@ -69,6 +74,8 @@ impl Default for TransactionOptions {
             dry_run: false,
             only: Vec::new(),
             explicit_only: false,
+            agent_targets: Vec::new(),
+            agent_terminal_profile: false,
             aliases: false,
             prompt_policy: PromptPolicy::ManagedTemplate,
             allow_create_host_files: false,
@@ -88,6 +95,8 @@ impl TransactionOptions {
             allow_create_host_files: self.allow_create_host_files,
             only: self.only.clone(),
             explicit_only: self.explicit_only,
+            agent_targets: self.agent_targets.clone(),
+            agent_terminal_profile: self.agent_terminal_profile,
         }
     }
 }
@@ -513,7 +522,9 @@ impl<'a> TransactionManager<'a> {
                 .get(plan.adapter)
                 .cloned()
                 .unwrap_or_else(|| DetectionReport::not_installed(""));
-            if !detection.installed && !detection.active_in_session {
+            let opted_in_agent = adapter.kind() == kiseki_adapters::AdapterKind::AgentTui
+                && plan_options.allows_agent_host_write(plan.adapter);
+            if !(detection.installed || detection.active_in_session || opted_in_agent) {
                 continue;
             }
             let caps = adapter.capabilities(&detection, request.env);
@@ -852,6 +863,27 @@ impl<'a> TransactionManager<'a> {
                     end,
                     generated_path,
                 );
+                if updated == original {
+                    return self.unchanged_host(target);
+                }
+                self.write_host(target, updated.as_bytes(), durability)
+            }
+            FileOperation::PatchGeminiCliSettings { target, theme_json } => {
+                let original = self.platform.read_to_string(target)?.unwrap_or_default();
+                let updated = patch_gemini_cli_settings(&original, theme_json)?;
+                if updated == original && self.platform.exists(target) {
+                    return self.unchanged_host(target);
+                }
+                self.write_host(target, updated.as_bytes(), durability)
+            }
+            FileOperation::UnhookGeminiCliSettings { target } => {
+                let Some(original) = self.platform.read_to_string(target)? else {
+                    return Ok(HostApply::Skipped(format!(
+                        "{} does not exist",
+                        target.display()
+                    )));
+                };
+                let updated = unhook_gemini_cli_settings(&original)?;
                 if updated == original {
                     return self.unchanged_host(target);
                 }
@@ -1221,7 +1253,9 @@ pub fn resolve_target(paths: &kiseki_platform::KisekiPaths, operation: &FileOper
         | FileOperation::RemoveHostFile { target }
         | FileOperation::PatchWezTermLua { target, .. }
         | FileOperation::PatchAlacrittyToml { target, .. }
-        | FileOperation::UnhookAlacrittyToml { target, .. } => target.clone(),
+        | FileOperation::UnhookAlacrittyToml { target, .. }
+        | FileOperation::PatchGeminiCliSettings { target, .. }
+        | FileOperation::UnhookGeminiCliSettings { target } => target.clone(),
     }
 }
 

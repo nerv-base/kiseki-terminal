@@ -5,14 +5,18 @@
 //! Unicode box-drawing / half-block characters with an automatic pure-ASCII
 //! fallback when `NO_COLOR` or `TERM=dumb` is active.
 
+pub mod agent_targets;
 pub mod logo;
 pub mod picker;
 pub mod wizard;
 
 use std::io::IsTerminal;
 
-use kiseki_types::{Appearance, Lang, PromptPolicy, RenderingProfile, Result};
+use kiseki_types::{Appearance, Lang, PromptPolicy, RenderingProfile, Result, ThemeCategory};
 
+pub use agent_targets::{
+    AgentTargetItem, AgentTargetsEvent, AgentTargetsOutcome, AgentTargetsSession,
+};
 pub use logo::{render_mini_cli_logo, ThemeSwatch};
 pub use wizard::{InitWizardSession, WizardEvent, WizardOutcome};
 
@@ -70,6 +74,64 @@ impl GallerySortMode {
     }
 }
 
+/// Category filter inside the theme picker (RFC-0007 §6.3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PickerCategoryFilter {
+    #[default]
+    All,
+    Terminal,
+    Agent,
+}
+
+impl PickerCategoryFilter {
+    pub const fn next(self) -> Self {
+        match self {
+            Self::All => Self::Terminal,
+            Self::Terminal => Self::Agent,
+            Self::Agent => Self::All,
+        }
+    }
+
+    pub const fn prev(self) -> Self {
+        match self {
+            Self::All => Self::Agent,
+            Self::Terminal => Self::All,
+            Self::Agent => Self::Terminal,
+        }
+    }
+
+    pub const fn matches(self, category: ThemeCategory) -> bool {
+        match self {
+            Self::All => true,
+            Self::Terminal => category.matches_filter(Some(ThemeCategory::Terminal)),
+            Self::Agent => category.matches_filter(Some(ThemeCategory::Agent)),
+        }
+    }
+
+    pub const fn label_for(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (Self::All, Lang::Zh) => "全部",
+            (Self::All, Lang::En) => "All",
+            (Self::Terminal, Lang::Zh) => "终端",
+            (Self::Terminal, Lang::En) => "Terminal",
+            (Self::Agent, _) => "Agent",
+        }
+    }
+}
+
+/// Semantic preview swatch shown in the picker detail panel for Coding Agent themes (RFC-0007 §6.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AgentPreviewInfo {
+    pub transparent: bool,
+    pub assistant: (u8, u8, u8),
+    pub heading: (u8, u8, u8),
+    pub code: (u8, u8, u8),
+    pub diff_add: (u8, u8, u8),
+    pub diff_del: (u8, u8, u8),
+    pub thinking: (u8, u8, u8),
+    pub permission: (u8, u8, u8),
+}
+
 /// One row in the local theme picker or init wizard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PickerItem {
@@ -80,6 +142,12 @@ pub struct PickerItem {
     /// One-line tagline / subtitle.
     pub subtitle: Option<String>,
     pub appearance: Appearance,
+    /// Primary theme category (`terminal` / `agent` / `universal`).
+    pub category: ThemeCategory,
+    /// Coding agents the author explicitly tuned this theme on.
+    pub tuned_for: Vec<String>,
+    /// Optional Agent/Markdown/Diff semantic colors shown in detail panel.
+    pub agent_preview: Option<AgentPreviewInfo>,
     /// True when this is the currently active theme.
     pub active: bool,
     /// Optional short badge (`built-in`, `02`).
@@ -95,6 +163,9 @@ impl PickerItem {
             name: name.into(),
             subtitle: None,
             appearance: Appearance::Dark,
+            category: ThemeCategory::Terminal,
+            tuned_for: Vec::new(),
+            agent_preview: None,
             active: false,
             badge: None,
             swatch: ThemeSwatch::default(),
@@ -113,6 +184,21 @@ impl PickerItem {
 
     pub fn with_appearance(mut self, appearance: Appearance) -> Self {
         self.appearance = appearance;
+        self
+    }
+
+    pub fn with_category(mut self, category: ThemeCategory) -> Self {
+        self.category = category;
+        self
+    }
+
+    pub fn with_tuned_for(mut self, tuned_for: Vec<String>) -> Self {
+        self.tuned_for = tuned_for;
+        self
+    }
+
+    pub fn with_agent_preview(mut self, preview: AgentPreviewInfo) -> Self {
+        self.agent_preview = Some(preview);
         self
     }
 
@@ -136,6 +222,8 @@ pub struct GalleryPickerItem {
     /// Optional alternate-language subtitle included in cross-language search.
     pub subtitle_alt: Option<String>,
     pub appearance: Appearance,
+    pub category: ThemeCategory,
+    pub tuned_for: Vec<String>,
     pub version: String,
     pub author: String,
     pub repo: String,
@@ -189,6 +277,8 @@ pub enum PickerInput {
     Backspace,
     SwitchTab,
     CycleSort,
+    CycleCategory,
+    PrevCategory,
     Char(char),
 }
 
@@ -200,6 +290,7 @@ pub struct PickerSession {
     query: String,
     action: PickerAction,
     tab: PickerTab,
+    category_filter: PickerCategoryFilter,
     gallery_enabled: bool,
     gallery_state: GalleryLoadState,
     gallery_cursor: usize,
@@ -219,6 +310,7 @@ impl PickerSession {
             query: String::new(),
             action: PickerAction::None,
             tab: PickerTab::Local,
+            category_filter: PickerCategoryFilter::All,
             gallery_enabled: false,
             gallery_state: GalleryLoadState::Idle,
             gallery_cursor: 0,
@@ -230,6 +322,19 @@ impl PickerSession {
     pub fn with_gallery_enabled(mut self, enabled: bool) -> Self {
         self.gallery_enabled = enabled;
         self
+    }
+
+    pub fn with_category_filter(mut self, filter: PickerCategoryFilter) -> Self {
+        self.category_filter = filter;
+        let vis = self.visible_indices();
+        if !vis.contains(&self.cursor) {
+            self.cursor = vis.first().copied().unwrap_or(0);
+        }
+        self
+    }
+
+    pub fn category_filter(&self) -> PickerCategoryFilter {
+        self.category_filter
     }
 
     pub fn with_lang(mut self, lang: Lang) -> Self {
@@ -311,22 +416,27 @@ impl PickerSession {
         }
     }
 
-    /// Indices currently visible in the Local tab under the search query.
+    /// Indices currently visible in the Local tab under category filter + search query.
     pub fn visible_indices(&self) -> Vec<usize> {
-        if self.query.is_empty() {
-            return (0..self.items.len()).collect();
-        }
         let needle = self.query.to_ascii_lowercase();
         self.items
             .iter()
             .enumerate()
             .filter(|(_, item)| {
-                item.id.to_ascii_lowercase().contains(&needle)
+                if !self.category_filter.matches(item.category) {
+                    return false;
+                }
+                needle.is_empty()
+                    || item.id.to_ascii_lowercase().contains(&needle)
                     || item.name.to_ascii_lowercase().contains(&needle)
                     || item
                         .subtitle
                         .as_deref()
                         .is_some_and(|sub| sub.to_ascii_lowercase().contains(&needle))
+                    || item
+                        .tuned_for
+                        .iter()
+                        .any(|agent| agent.to_ascii_lowercase().contains(&needle))
             })
             .map(|(index, _)| index)
             .collect()
@@ -342,6 +452,9 @@ impl PickerSession {
             .iter()
             .enumerate()
             .filter(|(_, item)| {
+                if !self.category_filter.matches(item.category) {
+                    return false;
+                }
                 needle.is_empty()
                     || item.id.to_lowercase().contains(&needle)
                     || item.name.to_lowercase().contains(&needle)
@@ -352,6 +465,10 @@ impl PickerSession {
                         .is_some_and(|alt| alt.to_lowercase().contains(&needle))
                     || item.author.to_lowercase().contains(&needle)
                     || item.repo.to_lowercase().contains(&needle)
+                    || item
+                        .tuned_for
+                        .iter()
+                        .any(|agent| agent.to_lowercase().contains(&needle))
             })
             .map(|(idx, _)| idx)
             .collect();
@@ -549,6 +666,16 @@ impl PickerSession {
                 }
                 self.action = PickerAction::None;
             }
+            PickerInput::CycleCategory => {
+                self.category_filter = self.category_filter.next();
+                self.sync_cursors_after_filter();
+                self.action = PickerAction::None;
+            }
+            PickerInput::PrevCategory => {
+                self.category_filter = self.category_filter.prev();
+                self.sync_cursors_after_filter();
+                self.action = PickerAction::None;
+            }
             PickerInput::Backspace => {
                 self.query.pop();
                 self.action = PickerAction::None;
@@ -560,6 +687,37 @@ impl PickerSession {
         }
         self.action.clone()
     }
+
+    fn sync_cursors_after_filter(&mut self) {
+        let vis = self.visible_indices();
+        if !vis.contains(&self.cursor) {
+            if let Some(first) = vis.first().copied() {
+                self.cursor = first;
+            }
+        }
+        let gvis = self.visible_gallery_indices();
+        if !gvis.contains(&self.gallery_cursor) {
+            if let Some(first) = gvis.first().copied() {
+                self.gallery_cursor = first;
+            }
+        }
+    }
+}
+
+/// Runs the Ratatui interactive Space multi-select Coding Agent target picker (RFC-0007 §6.2).
+///
+/// Returns `Ok(None)` when cancelled or when invoked from a non-TTY context.
+pub fn run_agent_targets_picker(
+    title: impl Into<String>,
+    items: Vec<AgentTargetItem>,
+    swatch: ThemeSwatch,
+    lang: Lang,
+) -> Result<Option<Vec<String>>> {
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Ok(None);
+    }
+    let session = AgentTargetsSession::new(title, items, lang).with_swatch(swatch);
+    agent_targets::run(session)
 }
 
 /// Runs the Ratatui interactive theme picker (local tab only).
@@ -586,7 +744,22 @@ pub fn run_picker_with_gallery<F>(
 where
     F: FnOnce() -> Result<Vec<GalleryPickerItem>> + Send + 'static,
 {
+    run_picker_with_gallery_and_filter(items, active, PickerCategoryFilter::All, lang, loader)
+}
+
+/// Same as [`run_picker_with_gallery`] with an initial category filter (`--terminal` / `--agent`).
+pub fn run_picker_with_gallery_and_filter<F>(
+    items: Vec<PickerItem>,
+    active: Option<&str>,
+    category_filter: PickerCategoryFilter,
+    lang: Lang,
+    loader: F,
+) -> Result<PickerAction>
+where
+    F: FnOnce() -> Result<Vec<GalleryPickerItem>> + Send + 'static,
+{
     let mut session = PickerSession::new(items, active)
+        .with_category_filter(category_filter)
         .with_gallery_enabled(true)
         .with_lang(lang);
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
@@ -683,6 +856,8 @@ mod tests {
                 subtitle: "City pop indigo".into(),
                 subtitle_alt: Some("深靛蓝都市夜景".into()),
                 appearance: Appearance::Dark,
+                category: ThemeCategory::Terminal,
+                tuned_for: Vec::new(),
                 version: "1.2.0".into(),
                 author: "Alice".into(),
                 repo: "alice/tokyo-midnight".into(),
@@ -702,6 +877,8 @@ mod tests {
                 subtitle: "Clean daylight".into(),
                 subtitle_alt: Some("清爽浅色日光".into()),
                 appearance: Appearance::Light,
+                category: ThemeCategory::Agent,
+                tuned_for: vec!["claude-code".into(), "opencode".into()],
                 version: "1.0.0".into(),
                 author: "Bob".into(),
                 repo: "bob/snow-lotus".into(),
@@ -835,5 +1012,33 @@ mod tests {
         assert_eq!(choices.theme, "nerv-eva");
         assert_eq!(choices.prompt_policy, PromptPolicy::ManagedTemplate);
         assert_eq!(choices.profile, RenderingProfile::Balanced);
+    }
+
+    #[test]
+    fn picker_category_filter_cycles_and_filters_by_tuned_for() {
+        let mixed = vec![
+            PickerItem::new("nerv-eva", "NERV").with_category(ThemeCategory::Terminal),
+            PickerItem::new("agent-dark", "Agent Dark")
+                .with_category(ThemeCategory::Agent)
+                .with_tuned_for(vec!["claude-code".into(), "opencode".into()]),
+            PickerItem::new("dual-theme", "Dual").with_category(ThemeCategory::Universal),
+        ];
+        let mut session = PickerSession::new(mixed, None);
+        assert_eq!(session.category_filter(), PickerCategoryFilter::All);
+        assert_eq!(session.visible_indices(), vec![0, 1, 2]);
+
+        session.handle(PickerInput::CycleCategory);
+        assert_eq!(session.category_filter(), PickerCategoryFilter::Terminal);
+        assert_eq!(session.visible_indices(), vec![0, 2]);
+
+        session.handle(PickerInput::CycleCategory);
+        assert_eq!(session.category_filter(), PickerCategoryFilter::Agent);
+        assert_eq!(session.visible_indices(), vec![1, 2]);
+        assert_eq!(session.current().unwrap().id, "agent-dark");
+
+        for ch in "claude".chars() {
+            session.handle(PickerInput::Char(ch));
+        }
+        assert_eq!(session.visible_indices(), vec![1]);
     }
 }

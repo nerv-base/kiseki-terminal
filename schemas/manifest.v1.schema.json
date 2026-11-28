@@ -65,6 +65,22 @@
       "type": "string",
       "enum": ["dark", "light"]
     },
+    "category": {
+      "type": "string",
+      "enum": ["terminal", "agent", "universal"],
+      "default": "terminal",
+      "description": "Primary target category (RFC-0007): terminal shell, coding agent TUI, or universal."
+    },
+    "tunedFor": {
+      "type": "array",
+      "maxItems": 12,
+      "uniqueItems": true,
+      "description": "Optional list of coding agents the theme author directly tested and tuned on.",
+      "items": {
+        "type": "string",
+        "enum": ["opencode", "claude-code", "codex", "pi", "gemini-cli", "crush", "agy"]
+      }
+    },
     "pairedTheme": {
       "type": ["string", "null"],
       "pattern": "^[a-z0-9][a-z0-9-]{1,47}$",
@@ -120,7 +136,7 @@
       "contains": { "const": "palette" },
       "items": {
         "type": "string",
-        "enum": ["palette", "syntax", "ui", "atmosphere", "typography", "overrides"]
+        "enum": ["palette", "syntax", "ui", "markdown", "agent", "atmosphere", "typography", "overrides"]
       }
     },
     "minEngineVersion": {
@@ -129,6 +145,15 @@
     },
     "preview": {
       "$ref": "#/$defs/safeRelativePath"
+    },
+    "previews": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional per-category preview image paths for universal/agent themes.",
+      "properties": {
+        "terminal": { "$ref": "#/$defs/safeRelativePath" },
+        "agent": { "$ref": "#/$defs/safeRelativePath" }
+      }
     },
     "provenance": {
       "type": "object",

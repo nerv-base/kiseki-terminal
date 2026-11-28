@@ -207,6 +207,8 @@ pub(crate) fn run(session: &mut PickerSession, mut loader: Option<GalleryLoader>
                 KeyCode::Char('s') if session.tab() == PickerTab::Gallery => {
                     Some(PickerInput::CycleSort)
                 }
+                KeyCode::Char('f') | KeyCode::Right => Some(PickerInput::CycleCategory),
+                KeyCode::Left => Some(PickerInput::PrevCategory),
                 KeyCode::Esc | KeyCode::Char('q') => Some(PickerInput::Cancel),
                 KeyCode::Char('/') => {
                     search_mode = true;
@@ -390,6 +392,56 @@ fn draw_brand_panel(
         PickerTab::Local => {
             if let Some(item) = session.current() {
                 push_swatch_header(&mut meta_lines, &item.name, item.appearance, swatch);
+                meta_lines.push(
+                    Line::from(Span::styled(
+                        format!("[{}]", item.category.short_badge()),
+                        Style::default().fg(swatch.r_secondary()),
+                    ))
+                    .alignment(Alignment::Center),
+                );
+                if !item.tuned_for.is_empty() {
+                    meta_lines.push(
+                        Line::from(Span::styled(
+                            format!(
+                                "{}: {}",
+                                session.lang().pick("精调", "Tuned"),
+                                item.tuned_for.join(", ")
+                            ),
+                            Style::default().fg(swatch.r_tertiary()),
+                        ))
+                        .alignment(Alignment::Center),
+                    );
+                }
+                if let Some(ap) = item.agent_preview {
+                    let surface_txt = if ap.transparent {
+                        session.lang().pick("透底 transparent", "surface: transparent")
+                    } else {
+                        session.lang().pick("实心 solid", "surface: solid")
+                    };
+                    meta_lines.push(
+                        Line::from(Span::styled(
+                            surface_txt,
+                            Style::default().fg(swatch.r_muted()),
+                        ))
+                        .alignment(Alignment::Center),
+                    );
+                    let rgb = |(r, g, b)| ratatui::style::Color::Rgb(r, g, b);
+                    meta_lines.push(
+                        Line::from(vec![
+                            Span::styled("MD ", Style::default().fg(swatch.r_muted())),
+                            Span::styled("██", Style::default().fg(rgb(ap.heading))),
+                            Span::styled("██", Style::default().fg(rgb(ap.code))),
+                            Span::styled(" ± ", Style::default().fg(swatch.r_muted())),
+                            Span::styled("██", Style::default().fg(rgb(ap.diff_add))),
+                            Span::styled("██", Style::default().fg(rgb(ap.diff_del))),
+                            Span::styled(" AI ", Style::default().fg(swatch.r_muted())),
+                            Span::styled("██", Style::default().fg(rgb(ap.assistant))),
+                            Span::styled("██", Style::default().fg(rgb(ap.thinking))),
+                            Span::styled("██", Style::default().fg(rgb(ap.permission))),
+                        ])
+                        .alignment(Alignment::Center),
+                    );
+                }
                 if let Some(sub) = &item.subtitle {
                     meta_lines.push(Line::raw(""));
                     meta_lines.push(
@@ -592,6 +644,10 @@ fn draw_local_list_panel(
                 Span::styled("█", Style::default().fg(item.swatch.r_secondary())),
                 Span::styled("█", Style::default().fg(item.swatch.r_star())),
                 Span::raw("  "),
+                Span::styled(
+                    format!("[{}] ", item.category.short_badge()),
+                    Style::default().fg(swatch.r_tertiary()),
+                ),
                 Span::styled(item.name.clone(), Style::default().fg(swatch.r_fg())),
                 Span::styled(badge, Style::default().fg(swatch.r_muted())),
             ];
@@ -605,9 +661,20 @@ fn draw_local_list_panel(
         })
         .collect();
 
+    let cat_label = session.category_filter().label_for(lang);
     let count_title = match lang {
-        Lang::Zh => format!(" 本地主题 ({}/{}) ", visible.len(), session.items().len()),
-        Lang::En => format!(" Local Themes ({}/{}) ", visible.len(), session.items().len()),
+        Lang::Zh => format!(
+            " 本地主题 ({}/{}) · 分类: {} [f] ",
+            visible.len(),
+            session.items().len(),
+            cat_label
+        ),
+        Lang::En => format!(
+            " Local Themes ({}/{}) · Category: {} [f] ",
+            visible.len(),
+            session.items().len(),
+            cat_label
+        ),
     };
     let list_block = Block::default()
         .borders(Borders::ALL)
@@ -706,17 +773,20 @@ fn draw_gallery_list_panel(
         }
         GalleryLoadState::Ready(all) => {
             let visible = session.visible_gallery_indices();
+            let cat_label = session.category_filter().label_for(lang);
             let block = list_block(match lang {
                 Lang::Zh => format!(
-                    " ✦ 社区市场 ({}/{}) · 排序: {} [s] ",
+                    " ✦ 社区市场 ({}/{}) · 分类: {} [f] · 排序: {} [s] ",
                     visible.len(),
                     all.len(),
+                    cat_label,
                     sort_label
                 ),
                 Lang::En => format!(
-                    " ✦ Gallery ({}/{}) · Sort: {} [s] ",
+                    " ✦ Gallery ({}/{}) · Category: {} [f] · Sort: {} [s] ",
                     visible.len(),
                     all.len(),
+                    cat_label,
                     sort_label
                 ),
             });
@@ -771,6 +841,10 @@ fn draw_gallery_list_panel(
                         Span::styled("█", Style::default().fg(item.swatch.r_secondary())),
                         Span::styled("█", Style::default().fg(item.swatch.r_star())),
                         Span::raw("  "),
+                        Span::styled(
+                            format!("[{}] ", item.category.short_badge()),
+                            Style::default().fg(swatch.r_tertiary()),
+                        ),
                         Span::styled(item.name.clone(), Style::default().fg(swatch.r_fg())),
                         Span::styled(
                             format!("  ★{} ↓{}", item.stars, item.downloads),
@@ -806,18 +880,18 @@ fn draw_footer(
         )
     } else if session.tab() == PickerTab::Gallery {
         lang.pick(
-            "↑/↓ (j/k) 浏览 · Enter 安装并启用 · s 切换排序 · / 搜索 · Tab 回本地 · q/Esc 退出",
-            "↑/↓ browse · Enter install & use · s sort · / search · Tab local · q quit",
+            "↑/↓ 浏览 · Enter 安装并启用 · f 分类 · s 排序 · / 搜索 · Tab 回本地 · q 退出",
+            "↑/↓ browse · Enter install & use · f category · s sort · / search · Tab local · q quit",
         )
     } else if session.gallery_enabled() {
         lang.pick(
-            "↑/↓ (j/k) 选择 · Enter 切换 · Tab 逛社区市场 · / 搜索 · Space 预览 · q/Esc 取消",
-            "↑/↓ select · Enter apply · Tab gallery · / search · Space preview · q quit",
+            "↑/↓ 选择 · Enter 切换 · f 分类 · Tab 社区市场 · / 搜索 · Space 预览 · q 取消",
+            "↑/↓ select · Enter apply · f category · Tab gallery · / search · Space preview · q quit",
         )
     } else {
         lang.pick(
-            "↑/↓ (j/k) 选择 · Enter 切换主题 · / 搜索 · Space 标记预览 · q/Esc 取消",
-            "↑/↓ select · Enter apply · / search · Space preview · q/Esc cancel",
+            "↑/↓ 选择 · Enter 切换主题 · f 分类 · / 搜索 · Space 预览 · q/Esc 取消",
+            "↑/↓ select · Enter apply · f category · / search · Space preview · q/Esc cancel",
         )
     };
     let line = Line::from(vec![

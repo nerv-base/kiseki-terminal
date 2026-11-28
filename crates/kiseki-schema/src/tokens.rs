@@ -7,7 +7,9 @@
 
 use std::collections::BTreeMap;
 
-use kiseki_types::{Appearance, Color, Lang, LocalizedText, RenderingProfile, ThemeId};
+use kiseki_types::{
+    AgentSurfaceMode, Appearance, Color, Lang, LocalizedText, RenderingProfile, ThemeCategory, ThemeId,
+};
 use serde::{Deserialize, Serialize};
 
 /// Current schema version understood by this build.
@@ -17,13 +19,15 @@ pub const SCHEMA_VERSION: u32 = 1;
 // Manifest
 // ---------------------------------------------------------------------------
 
-/// Declares which of the five token layers a theme actually authors.
+/// Declares which of the token layers a theme actually authors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LayerKind {
     Palette,
     Syntax,
     Ui,
+    Markdown,
+    Agent,
     Atmosphere,
     Typography,
     Overrides,
@@ -35,11 +39,27 @@ impl LayerKind {
             Self::Palette => "palette",
             Self::Syntax => "syntax",
             Self::Ui => "ui",
+            Self::Markdown => "markdown",
+            Self::Agent => "agent",
             Self::Atmosphere => "atmosphere",
             Self::Typography => "typography",
             Self::Overrides => "overrides",
         }
     }
+}
+
+/// Optional per-category preview image paths (RFC-0007 §2).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ManifestPreviews {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+fn is_default_category(category: &ThemeCategory) -> bool {
+    *category == ThemeCategory::Terminal
 }
 
 /// Where a theme's artwork and shader code came from, for Gallery auditing.
@@ -98,6 +118,10 @@ pub struct ThemeManifest {
     pub subtitle_i18n: Option<LocalizedText>,
     pub version: String,
     pub appearance: Appearance,
+    #[serde(default, skip_serializing_if = "is_default_category")]
+    pub category: ThemeCategory,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tuned_for: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paired_theme: Option<ThemeId>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -110,6 +134,8 @@ pub struct ThemeManifest {
     pub min_engine_version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previews: Option<ManifestPreviews>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provenance: Option<Provenance>,
 }
@@ -301,6 +327,72 @@ pub struct DiffTokens {
     pub change_bg: Color,
     pub inline_add_bg: Color,
     pub inline_delete_bg: Color,
+    pub context_fg: Color,
+    pub hunk_header_fg: Color,
+}
+
+/// Markdown rendering tokens for coding agent TUIs (RFC-0007 §3.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MarkdownTokens {
+    pub text: Color,
+    pub heading: Color,
+    pub code: Color,
+    pub code_block_bg: Color,
+    pub blockquote: Color,
+    pub link: Color,
+    pub strong: Color,
+    pub emph: Color,
+    pub hr: Color,
+}
+
+/// Theme-declared default canvas mode for coding agent TUIs (RFC-0007 §3.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum AgentTokenSurfaceMode {
+    #[default]
+    Solid,
+    Transparent,
+}
+
+impl AgentTokenSurfaceMode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Solid => "solid",
+            Self::Transparent => "transparent",
+        }
+    }
+
+    pub const fn is_transparent(self) -> bool {
+        matches!(self, Self::Transparent)
+    }
+
+    /// Resolves a user-level [`AgentSurfaceMode`] override against this theme default.
+    pub const fn resolve(self, override_mode: AgentSurfaceMode) -> Self {
+        match override_mode {
+            AgentSurfaceMode::Auto => self,
+            AgentSurfaceMode::Transparent => Self::Transparent,
+            AgentSurfaceMode::Solid => Self::Solid,
+        }
+    }
+}
+
+/// Cross-agent semantic tokens (RFC-0007 §3.1).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AgentTokens {
+    pub surface_mode: AgentTokenSurfaceMode,
+    pub assistant_accent: Color,
+    pub user_message_bg: Color,
+    pub user_message_fg: Color,
+    pub thinking_fg: Color,
+    pub permission_accent: Color,
+    pub prompt_border: Color,
+    pub shell_border: Color,
+    pub tool_pending_bg: Color,
+    pub tool_success_bg: Color,
+    pub tool_error_bg: Color,
+    pub tool_title_fg: Color,
 }
 
 /// Window chrome tokens (tabs, frames, statusline, panels).
@@ -867,6 +959,83 @@ pub struct FastfetchOverrides {
     pub field_labels: Option<FastfetchFieldLabels>,
 }
 
+/// Claude Code built-in base theme name (`~/.claude/themes/*.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ClaudeCodeBase {
+    Dark,
+    Light,
+    DarkAnsi,
+    LightAnsi,
+    DarkDaltonized,
+    LightDaltonized,
+}
+
+impl ClaudeCodeBase {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Dark => "dark",
+            Self::Light => "light",
+            Self::DarkAnsi => "dark-ansi",
+            Self::LightAnsi => "light-ansi",
+            Self::DarkDaltonized => "dark-daltonized",
+            Self::LightDaltonized => "light-daltonized",
+        }
+    }
+}
+
+/// L5 declarative overrides for Claude Code (RFC-0007 §3.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ClaudeCodeOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<ClaudeCodeBase>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_border: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bash_border: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added_word: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed_word: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Color>,
+}
+
+/// L5 declarative overrides for OpenCode (RFC-0007 §3.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct OpenCodeOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added_line_number_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed_line_number_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_menu: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_subtle: Option<Color>,
+}
+
+/// L5 declarative overrides for Pi Coding Agent (RFC-0007 §3.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PiOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_message_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_message_label: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_border: Option<Color>,
+}
+
 /// L5 — strictly declarative, zero-code-execution overrides.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -879,6 +1048,12 @@ pub struct OverrideTokens {
     pub fzf: Option<FzfOverrides>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fastfetch: Option<FastfetchOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_code: Option<ClaudeCodeOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opencode: Option<OpenCodeOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pi: Option<PiOverrides>,
 }
 
 // ---------------------------------------------------------------------------
@@ -899,6 +1074,10 @@ pub struct ThemeTokens {
     pub diff: Option<PartialDiffTokens>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ui: Option<PartialUiTokens>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<PartialMarkdownTokens>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<PartialAgentTokens>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atmosphere: Option<AtmosphereTokens>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -981,7 +1160,8 @@ partial_color_struct! {
 partial_color_struct! {
     /// Authoring-time diff layer; omitted slots derive from L1.
     pub struct PartialDiffTokens {
-        add_fg, add_bg, delete_fg, delete_bg, change_fg, change_bg, inline_add_bg, inline_delete_bg
+        add_fg, add_bg, delete_fg, delete_bg, change_fg, change_bg,
+        inline_add_bg, inline_delete_bg, context_fg, hunk_header_fg
     }
 }
 
@@ -992,6 +1172,43 @@ partial_color_struct! {
         tab_active_bg, tab_active_fg, tab_inactive_bg, tab_inactive_fg,
         statusline_bg, statusline_fg, border, border_focused, panel_bg
     }
+}
+
+partial_color_struct! {
+    /// Authoring-time Markdown layer (RFC-0007 §3.1); omitted slots derive from L1/L2.
+    pub struct PartialMarkdownTokens {
+        text, heading, code, code_block_bg, blockquote, link, strong, emph, hr
+    }
+}
+
+/// Authoring-time cross-agent semantic layer (RFC-0007 §3.1); omitted slots derive from L1/L2.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PartialAgentTokens {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface_mode: Option<AgentTokenSurfaceMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub assistant_accent: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_message_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_message_fg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_fg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_accent: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_border: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_border: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_pending_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_success_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_error_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_title_fg: Option<Color>,
 }
 
 #[cfg(test)]

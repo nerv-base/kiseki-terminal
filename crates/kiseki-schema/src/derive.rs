@@ -7,10 +7,12 @@
 use kiseki_types::Color;
 
 use crate::tokens::{
-    DiffTokens, PaletteTokens, PartialDiffTokens, PartialSyntaxTokens, PartialUiTokens, SyntaxTokens, UiTokens,
+    AgentTokenSurfaceMode, AgentTokens, DiffTokens, MarkdownTokens, PaletteTokens,
+    PartialAgentTokens, PartialDiffTokens, PartialMarkdownTokens, PartialSyntaxTokens,
+    PartialUiTokens, SyntaxTokens, UiTokens,
 };
 
-/// Minimum contrast a derived comment color must reach against the canvas.
+/// Minimum contrast a derived comment or thinking text must reach against the canvas.
 const COMMENT_MIN_CONTRAST: f64 = 3.0;
 
 /// Derives the complete syntax layer, preferring author-provided values.
@@ -66,6 +68,71 @@ pub fn derive_diff(palette: &PaletteTokens, authored: Option<&PartialDiffTokens>
         change_bg: pick(authored.change_bg, base.mix_oklch(semantic.warning, 0.16)),
         inline_add_bg: pick(authored.inline_add_bg, base.mix_oklch(semantic.success, 0.28)),
         inline_delete_bg: pick(authored.inline_delete_bg, base.mix_oklch(semantic.error, 0.28)),
+        context_fg: pick(authored.context_fg, palette.text.secondary),
+        hunk_header_fg: pick(authored.hunk_header_fg, semantic.info),
+    }
+}
+
+/// Derives Markdown rendering tokens (RFC-0007 §3.2), preferring authored values.
+pub fn derive_markdown(
+    palette: &PaletteTokens,
+    syntax: &SyntaxTokens,
+    ui: &UiTokens,
+    authored: Option<&PartialMarkdownTokens>,
+) -> MarkdownTokens {
+    let authored = authored.cloned().unwrap_or_default();
+    let pick = |authored: Option<Color>, derived: Color| authored.unwrap_or(derived);
+    let base = palette.surfaces.base;
+
+    MarkdownTokens {
+        text: pick(authored.text, palette.text.primary),
+        heading: pick(authored.heading, palette.accents.primary),
+        code: pick(authored.code, syntax.string),
+        code_block_bg: pick(authored.code_block_bg, palette.surfaces.mantle),
+        blockquote: pick(
+            authored.blockquote,
+            palette.text.muted.boost_contrast_to(base, COMMENT_MIN_CONTRAST),
+        ),
+        link: pick(authored.link, palette.semantic.info),
+        strong: pick(authored.strong, palette.text.primary),
+        emph: pick(authored.emph, palette.accents.tertiary),
+        hr: pick(authored.hr, ui.border),
+    }
+}
+
+/// Derives cross-agent TUI semantic tokens (RFC-0007 §3.2), preferring authored values.
+pub fn derive_agent(
+    palette: &PaletteTokens,
+    ui: &UiTokens,
+    has_atmosphere_bg: bool,
+    authored: Option<&PartialAgentTokens>,
+) -> AgentTokens {
+    let authored = authored.cloned().unwrap_or_default();
+    let pick = |authored: Option<Color>, derived: Color| authored.unwrap_or(derived);
+    let base = palette.surfaces.base;
+    let semantic = &palette.semantic;
+    let default_surface = if has_atmosphere_bg {
+        AgentTokenSurfaceMode::Transparent
+    } else {
+        AgentTokenSurfaceMode::Solid
+    };
+
+    AgentTokens {
+        surface_mode: authored.surface_mode.unwrap_or(default_surface),
+        assistant_accent: pick(authored.assistant_accent, palette.accents.primary),
+        user_message_bg: pick(authored.user_message_bg, palette.surfaces.surface0),
+        user_message_fg: pick(authored.user_message_fg, palette.text.primary),
+        thinking_fg: pick(
+            authored.thinking_fg,
+            palette.text.muted.boost_contrast_to(base, COMMENT_MIN_CONTRAST),
+        ),
+        permission_accent: pick(authored.permission_accent, semantic.warning),
+        prompt_border: pick(authored.prompt_border, ui.border_focused),
+        shell_border: pick(authored.shell_border, palette.accents.secondary),
+        tool_pending_bg: pick(authored.tool_pending_bg, base.mix_oklch(semantic.info, 0.14)),
+        tool_success_bg: pick(authored.tool_success_bg, base.mix_oklch(semantic.success, 0.12)),
+        tool_error_bg: pick(authored.tool_error_bg, base.mix_oklch(semantic.error, 0.14)),
+        tool_title_fg: pick(authored.tool_title_fg, semantic.info),
     }
 }
 

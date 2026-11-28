@@ -17,7 +17,7 @@ use std::time::UNIX_EPOCH;
 
 use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
-use kiseki_adapters::{AdapterRegistry, DetectionReport, PlanOptions};
+use kiseki_adapters::{AdapterKind, AdapterRegistry, DetectionReport, IntegrationTier, PlanOptions};
 use kiseki_compiler::{compile, CompileInput, CompileOptions};
 use kiseki_gallery::{
     filter_and_sort, GalleryClient, GalleryFilter, GallerySort, OriginRegistry,
@@ -28,17 +28,21 @@ use kiseki_platform::{
     fonts::FontScanner, FontInventory, KisekiPaths, Platform, SyncMode, SystemPlatform,
 };
 use kiseki_schema::{Composition, ResolvedTheme, UserOverrides};
-use kiseki_state::{AppearanceMode, Config, GalleryConfig, PreviewSession, State, UpdateChannel};
+use kiseki_state::{
+    AgentSlotMode, AppearanceMode, CompositionState, Config, GalleryConfig, PreviewSession, State,
+    UpdateChannel,
+};
 use kiseki_tui::{
-    GalleryPickerItem, InitWizardChoices, InitWizardInput, PickerAction, PickerItem,
+    AgentPreviewInfo, AgentTargetItem, GalleryPickerItem, InitWizardChoices, InitWizardInput,
+    PickerAction, PickerCategoryFilter, PickerItem,
 };
 use kiseki_tx::{
     doctor_for_lang, JournalSummary, TargetStatus, TransactionManager, TransactionOptions,
     TransactionReport,
 };
 use kiseki_types::{
-    Appearance, Diagnostic, DiagnosticSeverity, EnvContext, KisekiError, Lang, LangPreference,
-    PromptPolicy, RenderingProfile, Result, ThemeId,
+    AgentSurfaceMode, Appearance, Diagnostic, DiagnosticSeverity, EnvContext, KisekiError, Lang,
+    LangPreference, PromptPolicy, RenderingProfile, Result, ThemeCategory, ThemeId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -86,10 +90,12 @@ pub struct Cli {
 /// Every subcommand.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Switch the active theme.
+    /// Switch the active theme (routes to terminal or Coding Agent slot by theme category).
     Use(UseArgs),
     /// Open the interactive TUI theme picker & Gallery.
-    Pick,
+    Pick(PickArgs),
+    /// Manage the Coding Agent TUI theme slot, target agents, and surface transparency.
+    Agent(AgentArgs),
     /// Show active theme, environment, and adapter status.
     Status,
     /// Mix palette, syntax, atmosphere, typography, or overrides across themes.
@@ -152,10 +158,60 @@ pub enum Command {
     Fetch,
 }
 
+#[derive(Debug, Default, clap::Args)]
+pub struct PickArgs {
+    /// Start with the Terminal category filter selected (includes universal themes).
+    #[arg(long, conflicts_with = "agent")]
+    pub terminal: bool,
+    /// Start with the Coding Agent category filter selected (includes universal themes).
+    #[arg(long, conflicts_with = "terminal")]
+    pub agent: bool,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct AgentArgs {
+    #[command(subcommand)]
+    pub command: AgentCommand,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AgentCommand {
+    /// Detect installed Coding Agents and pick which ones Kiseki writes to (Space multi-select).
+    Targets(AgentTargetsArgs),
+    /// Set Coding Agent surface mode (`auto`, `transparent` for wallpaper/shader pass-through, or `solid`).
+    Surface {
+        /// Surface transparency mode: `auto`, `transparent`, or `solid`.
+        mode: String,
+    },
+    /// Return the Coding Agent slot to automatically follow the active terminal theme.
+    Follow,
+    /// Enable, disable, or inspect the optional side-by-side `Kiseki Agent` terminal profile (RFC-0007 §5.3).
+    Profile {
+        /// Action: `on`, `off`, or `status` (omit to view current status & generated profile paths).
+        action: Option<String>,
+    },
+}
+
+#[derive(Debug, Default, clap::Args)]
+pub struct AgentTargetsArgs {
+    /// Non-interactively set comma-separated target Coding Agent IDs (e.g. `claude-code,opencode,codex`), or `none` to clear.
+    #[arg(long)]
+    pub set: Option<String>,
+}
+
 #[derive(Debug, clap::Args)]
 pub struct UseArgs {
     /// Theme ID (for example `nerv-eva`).
     pub theme: String,
+    /// Override target slot (`terminal`, `agent`, or `all`); defaults to the theme's manifest category.
+    #[arg(long)]
+    pub target: Option<String>,
+    /// Re-open the interactive Coding Agent target checklist (Space multi-select) before applying.
+    #[arg(long)]
+    pub select: bool,
+    /// Override Coding Agent surface transparency mode (`auto`, `transparent`, or `solid`).
+    #[arg(long)]
+    pub surface: Option<String>,
     /// Rendering profile override.
     #[arg(long)]
     pub profile: Option<String>,
@@ -276,10 +332,42 @@ pub enum ThemeCommand {
         /// Theme appearance (`dark` or `light`).
         #[arg(long, default_value = "dark")]
         appearance: String,
+        /// Theme category (`terminal`, `agent`, or `universal`).
+        #[arg(long, default_value = "terminal")]
+        category: String,
+        /// Comma-separated Coding Agent IDs this theme is tuned on (e.g. `claude-code,opencode,codex`).
+        #[arg(long)]
+        tuned_for: Option<String>,
         /// Include starter GLSL + HLSL live shader templates.
         #[arg(long)]
         with_shader: bool,
         /// Overwrite an existing non-empty directory.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Import a single-agent theme (Claude Code JSON, OpenCode JSON, or TextMate .tmTheme) into a standard Kiseki theme pack.
+    Import {
+        /// Source theme format (`claude-code`, `opencode`, or `tmtheme`).
+        #[arg(long)]
+        from: String,
+        /// Path to the external theme file.
+        path: PathBuf,
+        /// Override generated theme ID (kebab-case; defaults to the source theme name).
+        #[arg(long)]
+        id: Option<String>,
+        /// Output directory (defaults to `./<id>`).
+        #[arg(long)]
+        dir: Option<PathBuf>,
+        /// Override human-readable theme display name.
+        #[arg(long)]
+        name: Option<String>,
+        /// Author name written to manifest.json, LICENSE, and CREDITS.md.
+        #[arg(long, default_value = "Community Contributor")]
+        author: String,
+        /// Target theme category (`agent`, `universal`, or `terminal`).
+        #[arg(long, default_value = "agent")]
+        category: String,
+        /// Overwrite an existing non-empty output directory.
         #[arg(long)]
         force: bool,
     },
@@ -341,6 +429,12 @@ pub enum GalleryCommand {
         /// Show light themes only.
         #[arg(long)]
         light: bool,
+        /// Filter by theme category (`terminal`, `agent`, or `universal`).
+        #[arg(long)]
+        category: Option<String>,
+        /// Filter by Coding Agent ID listed in `tunedFor` (e.g. `claude-code`, `opencode`, `codex`).
+        #[arg(long)]
+        tuned_for: Option<String>,
         /// Show only themes with live GLSL/HLSL shaders.
         #[arg(long)]
         shader: bool,
@@ -663,7 +757,7 @@ where
     };
 
     const THEME_SUBCOMMANDS: &[&str] = &[
-        "list", "info", "init", "validate", "install", "update", "remove", "help",
+        "list", "info", "init", "import", "validate", "install", "update", "remove", "help",
     ];
     let mut positionals = Vec::new();
     let mut j = start + 1;
@@ -757,7 +851,7 @@ fn run_tracked(cli: Cli, ui: Ui) -> (Result<()>, bool) {
         .and_then(|raw| raw.parse::<LangPreference>().ok());
     let command = cli.command.unwrap_or_else(|| {
         if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-            Command::Pick
+            Command::Pick(PickArgs::default())
         } else {
             Command::Status
         }
@@ -778,7 +872,8 @@ fn run_tracked(cli: Cli, ui: Ui) -> (Result<()>, bool) {
     app.explicit_lang = explicit_lang_pref;
     let result = match command {
         Command::Use(args) => app.use_theme(args),
-        Command::Pick => app.pick(),
+        Command::Pick(args) => app.pick(args),
+        Command::Agent(args) => app.agent(args),
         Command::Status => app.status(),
         Command::Compose(args) => app.compose(args),
         Command::Profile { profile } => app.profile_command(profile),
@@ -923,13 +1018,7 @@ impl App {
     }
 
     fn composition(&self, state: &State) -> Composition {
-        Composition {
-            palette: state.composition.palette.clone(),
-            syntax: state.composition.syntax.clone(),
-            atmosphere: state.composition.atmosphere.clone(),
-            typography: state.composition.typography.clone(),
-            overrides: state.composition.overrides.clone(),
-        }
+        composition_from_state(&state.composition)
     }
 
     fn load_composition_donors(
@@ -958,7 +1047,55 @@ impl App {
             font_locked: state.typography.locked || self.config.font_locked,
             font_style: state.typography.style_override.clone(),
             font_size_pt: state.typography.size_override_pt,
+            agent_surface_mode: Some(state.agent.surface_mode),
         }
+    }
+
+    /// Resolves the theme active in the Coding Agent slot (RFC-0007 §5.1).
+    fn resolve_agent_theme(
+        &self,
+        state: &State,
+        terminal_loaded: Option<&kiseki_pkg::LoadedTheme>,
+        terminal_resolved: Option<&ResolvedTheme>,
+    ) -> Result<ResolvedTheme> {
+        if state.agent.mode == AgentSlotMode::Follow {
+            if let Some(resolved) = terminal_resolved {
+                return Ok(resolved.clone());
+            }
+        }
+        let agent_id = state.agent.effective_theme(&state.active_theme).clone();
+        let agent_profile = match state.agent.mode {
+            AgentSlotMode::Follow => state.rendering.profile,
+            AgentSlotMode::Independent => state.agent.rendering.profile,
+        };
+        let owned_loaded;
+        let agent_loaded = match terminal_loaded {
+            Some(loaded) if loaded.pack.manifest.id == agent_id => loaded,
+            _ => {
+                owned_loaded = self.load_theme_for_profile(&agent_id, agent_profile)?;
+                &owned_loaded
+            }
+        };
+        let composition = match state.agent.mode {
+            AgentSlotMode::Follow => self.composition(state),
+            AgentSlotMode::Independent => composition_from_state(&state.agent.composition),
+        };
+        let donors = self.load_composition_donors(&composition, agent_profile, Some(agent_loaded))?;
+        let mut sources = Vec::new();
+        for id in composition.referenced_themes() {
+            let donor = donors
+                .get(id)
+                .ok_or_else(|| KisekiError::ThemeNotFound(id.to_string()))?;
+            sources.push(donor.pack.clone());
+        }
+        ResolvedTheme::resolve(
+            &agent_loaded.pack,
+            agent_profile,
+            &composition,
+            &self.user_overrides(state),
+            &sources,
+        )
+        .map_err(KisekiError::Compiler)
     }
 
     fn resolve_with_donors(
@@ -1038,6 +1175,30 @@ impl App {
         donors: &BTreeMap<ThemeId, kiseki_pkg::LoadedTheme>,
         shader_validated_for_profile: bool,
     ) -> Result<kiseki_compiler::CompileOutput> {
+        let agent_resolved = if state.agent.mode == AgentSlotMode::Independent {
+            self.resolve_agent_theme(state, Some(loaded), Some(theme)).ok()
+        } else {
+            None
+        };
+        self.compile_theme_with_donors_and_agent(
+            loaded,
+            theme,
+            agent_resolved.as_ref(),
+            state,
+            donors,
+            shader_validated_for_profile,
+        )
+    }
+
+    fn compile_theme_with_donors_and_agent(
+        &self,
+        loaded: &kiseki_pkg::LoadedTheme,
+        theme: &ResolvedTheme,
+        agent_theme: Option<&ResolvedTheme>,
+        state: &State,
+        donors: &BTreeMap<ThemeId, kiseki_pkg::LoadedTheme>,
+        shader_validated_for_profile: bool,
+    ) -> Result<kiseki_compiler::CompileOutput> {
         let families = self.font_families(theme);
         // `kiseki compose` may donate the atmosphere (wallpaper + shaders) and
         // the overrides (logo) from other themes. The resolved theme already
@@ -1075,6 +1236,7 @@ impl App {
         }
         compile(
             &CompileInput::new(theme, options)
+                .with_agent_theme(agent_theme)
                 .with_glsl(glsl.as_deref())
                 .with_hlsl(hlsl.as_deref())
                 .with_logo(logo.as_deref()),
@@ -1094,6 +1256,8 @@ impl App {
             dry_run: self.dry_run,
             only,
             explicit_only,
+            agent_targets: Vec::new(),
+            agent_terminal_profile: self.config.agent_terminal_profile,
             aliases: self.config.shell_aliases,
             prompt_policy: self.config.prompt_policy,
             allow_create_host_files: allow_create,
@@ -1164,6 +1328,9 @@ impl App {
         state_after.active_theme = loaded.pack.manifest.id.clone();
         state_after.rendering.profile = theme.profile;
         let mut options = self.options(command, cli_only, allow_create);
+        if state_after.agent.mode == AgentSlotMode::Follow && cli_only.is_none() {
+            options.agent_targets = self.config.agent_targets.clone().unwrap_or_default();
+        }
         options.require_all_targets = require_all_targets;
         let manager = TransactionManager::new(&self.platform, AdapterRegistry::standard());
         let report = manager.apply(kiseki_tx::ApplyRequest {
@@ -1227,6 +1394,7 @@ impl App {
         let deps = self.probe_deps_summary();
         let adapters = self.detect_all();
         let mut theme = None;
+        let mut agent_theme = None;
         let mut artifacts = None;
         if let Some(state) = self.state.as_ref() {
             let profile = state.rendering.profile;
@@ -1236,10 +1404,21 @@ impl App {
                 {
                     if let Ok(resolved) = self.resolve_with_donors(&loaded, state, profile, &donors)
                     {
+                        let resolved_agent = self
+                            .resolve_agent_theme(state, Some(&loaded), Some(&resolved))
+                            .ok();
                         artifacts = self
-                            .compile_theme_with_donors(&loaded, &resolved, state, &donors, true)
+                            .compile_theme_with_donors_and_agent(
+                                &loaded,
+                                &resolved,
+                                resolved_agent.as_ref(),
+                                state,
+                                &donors,
+                                true,
+                            )
                             .ok()
                             .map(|output| output.artifacts);
+                        agent_theme = resolved_agent;
                         theme = Some(resolved);
                     }
                 }
@@ -1266,9 +1445,12 @@ impl App {
                     "fontLocked": self.config.font_locked,
                     "updateChannel": self.config.update_channel.as_str(),
                     "autoUpdateCheck": self.config.auto_update_check,
+                    "agentTargets": self.config.agent_targets,
+                    "agentTerminalProfile": self.config.agent_terminal_profile,
                 },
                 "environment": env_json(self.env()),
                 "theme": theme.as_ref().map(theme_json),
+                "agentTheme": agent_theme.as_ref().map(theme_json),
                 "adapters": adapters.iter().map(|(id, detection)| json!({
                     "id": id,
                     "installed": detection.installed,
@@ -1303,6 +1485,7 @@ impl App {
             &self.config,
             self.env(),
             theme.as_ref(),
+            agent_theme.as_ref(),
             artifacts.as_ref(),
             &adapters,
             &self.paths,
@@ -1452,6 +1635,93 @@ impl App {
         let profile = self.resolve_profile(args.profile.as_deref())?;
         let mut loaded = self.load_theme_for_profile(&id, profile)?;
         let mut state = self.state_or_initial();
+
+        if let Some(raw_surface) = args.surface.as_deref() {
+            state.agent.surface_mode = raw_surface.parse()?;
+        }
+
+        let target = match args.target.as_deref() {
+            Some(raw) => match raw.trim().to_ascii_lowercase().as_str() {
+                "terminal" | "term" => UseTarget::Terminal,
+                "agent" => UseTarget::Agent,
+                "all" | "universal" | "both" => UseTarget::All,
+                other => {
+                    return Err(KisekiError::other(format!(
+                        "invalid --target {other:?}; expected terminal, agent, or all"
+                    )));
+                }
+            },
+            None => match loaded.pack.manifest.category {
+                ThemeCategory::Terminal => UseTarget::Terminal,
+                ThemeCategory::Agent => UseTarget::Agent,
+                ThemeCategory::Universal => UseTarget::All,
+            },
+        };
+
+        if target == UseTarget::Agent {
+            state.agent.set_independent(loaded.pack.manifest.id.clone());
+            if explicit_profile {
+                state.agent.rendering.profile = profile;
+            }
+            let command = format!("use {} --target agent", loaded.pack.manifest.id);
+            let outcome = self.apply_agent_slot(
+                state,
+                &loaded,
+                &command,
+                args.only.as_deref(),
+                args.select,
+            )?;
+            let Some((report, resolved, targets)) = outcome else {
+                if self.json {
+                    self.emit_json(json!({ "cancelled": true }));
+                } else {
+                    self.ui.info(self.ui.lang().pick(
+                        "已取消，未修改 Coding Agent 主题",
+                        "Cancelled; Coding Agent theme unchanged",
+                    ));
+                }
+                return Ok(());
+            };
+            if self.json {
+                let mut payload = transaction_json(&report);
+                payload["slot"] = json!("agent");
+                payload["agentTheme"] = theme_json(&resolved);
+                payload["agentTargets"] = json!(targets);
+                self.emit_json(payload);
+            } else {
+                self.ui
+                    .agent_use_report(&report, &resolved, &targets, self.dry_run);
+            }
+            return Ok(());
+        }
+
+        if target == UseTarget::All {
+            state.agent.set_follow();
+            if args.only.is_none()
+                && (args.select || self.config.agent_targets.is_none())
+                && !self.json
+                && std::io::stdin().is_terminal()
+                && std::io::stdout().is_terminal()
+            {
+                let detected = self.detect_agent_adapters();
+                let preview_resolved = ResolvedTheme::from_pack(&loaded.pack, profile);
+                let swatch = ui::swatch_from_resolved(&preview_resolved);
+                let Some(chosen) = self.prompt_agent_targets(
+                    &loaded.pack.manifest.name,
+                    swatch,
+                    &detected,
+                )?
+                else {
+                    self.ui.info(self.ui.lang().pick(
+                        "已取消，未修改当前主题",
+                        "Cancelled; active theme unchanged",
+                    ));
+                    return Ok(());
+                };
+                self.persist_agent_targets(&state, &chosen, &format!("use {}", id))?;
+            }
+        }
+
         state.active_theme = id.clone();
         if !state.typography.locked && !self.config.font_locked {
             // An unlocked font override applies until the user switches themes
@@ -1571,6 +1841,513 @@ impl App {
         Ok(())
     }
 
+    // --------------------------------------------------------------- agent
+    fn detect_agent_adapters(&self) -> Vec<(String, &'static str, DetectionReport)> {
+        let mut out = Vec::new();
+        for adapter in self.registry.iter() {
+            if adapter.kind() != AdapterKind::AgentTui {
+                continue;
+            }
+            let report = adapter
+                .detect(self.env(), &self.platform)
+                .unwrap_or_else(|e| DetectionReport::not_installed(e.to_string()));
+            out.push((adapter.id().to_string(), adapter.display_name(), report));
+        }
+        out
+    }
+
+    fn parse_agent_id_list(&self, raw: &str) -> Result<Vec<String>> {
+        let known: Vec<&'static str> = self
+            .registry
+            .iter()
+            .filter(|a| a.kind() == AdapterKind::AgentTui)
+            .map(|a| a.id())
+            .collect();
+        let mut parsed = Vec::new();
+        for part in raw.split(',') {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if !known.contains(&trimmed) {
+                return Err(KisekiError::other(format!(
+                    "unknown Coding Agent adapter {trimmed:?}; available: {}",
+                    known.join(", ")
+                )));
+            }
+            if !parsed.iter().any(|existing: &String| existing == trimmed) {
+                parsed.push(trimmed.to_string());
+            }
+        }
+        Ok(parsed)
+    }
+
+    fn prompt_agent_targets(
+        &self,
+        theme_name: &str,
+        swatch: kiseki_tui::ThemeSwatch,
+        detected: &[(String, &'static str, DetectionReport)],
+    ) -> Result<Option<Vec<String>>> {
+        let lang = self.ui.lang();
+        let saved = self.config.agent_targets.as_deref();
+        let items: Vec<AgentTargetItem> = detected
+            .iter()
+            .map(|(id, name, report)| {
+                let is_passthrough = self
+                    .registry
+                    .by_id(id)
+                    .is_some_and(|a| a.tier() == IntegrationTier::Tier3AnsiPassthrough);
+                let selected = match saved {
+                    Some(list) => list.iter().any(|s| s == id),
+                    None => report.installed && !is_passthrough,
+                };
+                let detail = report
+                    .config_path
+                    .as_deref()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| report.notes.first().cloned().unwrap_or_default());
+                let note = agent_capability_note(id, lang).to_string();
+                AgentTargetItem {
+                    id: id.clone(),
+                    name: (*name).to_string(),
+                    installed: report.installed,
+                    detail,
+                    note,
+                    selected,
+                }
+            })
+            .collect();
+        let title = match lang {
+            Lang::Zh => format!("选择目标 Coding Agent — {theme_name}"),
+            Lang::En => format!("Select Target Coding Agents — {theme_name}"),
+        };
+        kiseki_tui::run_agent_targets_picker(title, items, swatch, lang)
+    }
+
+    fn unhook_agent_adapters(&self, state: &State, removed: &[String], command: &str) -> Result<()> {
+        if removed.is_empty() {
+            return Ok(());
+        }
+        let mut plans = Vec::new();
+        for id in removed {
+            let Some(adapter) = self.registry.by_id(id) else {
+                continue;
+            };
+            let detection = adapter.detect(self.env(), &self.platform)?;
+            let plan = adapter.plan_unhook(&detection, &self.paths)?;
+            if !plan.operations.is_empty() {
+                plans.push(plan);
+            }
+        }
+        if plans.is_empty() {
+            return Ok(());
+        }
+        let manager = TransactionManager::new(&self.platform, AdapterRegistry::standard());
+        let _ = manager.apply_unhooks(state, plans, command, self.dry_run)?;
+        Ok(())
+    }
+
+    fn persist_agent_targets(
+        &mut self,
+        state: &State,
+        chosen: &[String],
+        command: &str,
+    ) -> Result<Vec<String>> {
+        let previous = self.config.agent_targets.clone().unwrap_or_default();
+        let removed: Vec<String> = previous
+            .iter()
+            .filter(|id| !chosen.iter().any(|c| c == *id))
+            .cloned()
+            .collect();
+        self.config.agent_targets = Some(chosen.to_vec());
+        self.save_config()?;
+        if !removed.is_empty() {
+            self.unhook_agent_adapters(state, &removed, &format!("{command} (unhook)"))?;
+        }
+        Ok(removed)
+    }
+
+    fn apply_agent_slot(
+        &mut self,
+        state_after: State,
+        agent_loaded: &kiseki_pkg::LoadedTheme,
+        command: &str,
+        cli_only: Option<&str>,
+        force_select: bool,
+    ) -> Result<Option<(TransactionReport, ResolvedTheme, Vec<String>)>> {
+        let state_before = self.state_or_initial();
+        let agent_resolved = self.resolve_agent_theme(&state_after, None, None)?;
+
+        let targets = if let Some(raw_only) = cli_only {
+            self.parse_agent_id_list(raw_only)?
+        } else if (force_select || self.config.agent_targets.is_none())
+            && !self.json
+            && std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal()
+        {
+            let detected = self.detect_agent_adapters();
+            let swatch = ui::swatch_from_resolved(&agent_resolved);
+            let Some(chosen) =
+                self.prompt_agent_targets(&agent_loaded.pack.manifest.name, swatch, &detected)?
+            else {
+                return Ok(None);
+            };
+            self.persist_agent_targets(&state_before, &chosen, command)?;
+            chosen
+        } else if let Some(saved) = self.config.agent_targets.clone() {
+            if !self.json && !self.ui.quiet() {
+                let newly_detected: Vec<String> = self
+                    .detect_agent_adapters()
+                    .into_iter()
+                    .filter(|(id, _, rep)| {
+                        rep.installed
+                            && !saved.iter().any(|s| s == id)
+                            && self
+                                .registry
+                                .by_id(id)
+                                .is_some_and(|a| a.tier() != IntegrationTier::Tier3AnsiPassthrough)
+                    })
+                    .map(|(id, _, _)| id)
+                    .collect();
+                if !newly_detected.is_empty() {
+                    let list = newly_detected.join(", ");
+                    let msg = match self.ui.lang() {
+                        Lang::Zh => format!(
+                            "检测到新安装的 Coding Agent：{list}（运行 `kiseki agent targets` 可勾选加入）"
+                        ),
+                        Lang::En => format!(
+                            "Newly detected Coding Agent(s): {list} (run `kiseki agent targets` to include them)"
+                        ),
+                    };
+                    self.ui.info(&msg);
+                }
+            }
+            saved
+        } else {
+            if !self.json && !self.render_only && !self.dry_run {
+                self.ui.warn(self.ui.lang().pick(
+                    "尚未配置目标 Coding Agent，本次仅更新 generated/agents/*；请在交互终端运行 `kiseki agent targets` 或传入 `--only claude-code,opencode,codex`",
+                    "No Coding Agent targets configured yet; updated generated/agents/* only. Run `kiseki agent targets` in a TTY or pass `--only claude-code,opencode,codex`",
+                ));
+            }
+            Vec::new()
+        };
+
+        let (report, resolved) = self.sync_agent_slot_with_resolved(
+            state_before,
+            state_after,
+            agent_resolved,
+            command,
+            &targets,
+        )?;
+        Ok(Some((report, resolved, targets)))
+    }
+
+    fn sync_agent_slot(
+        &mut self,
+        state_after: State,
+        command: &str,
+        targets: &[String],
+    ) -> Result<(TransactionReport, ResolvedTheme)> {
+        let state_before = self.state_or_initial();
+        let agent_resolved = self.resolve_agent_theme(&state_after, None, None)?;
+        self.sync_agent_slot_with_resolved(state_before, state_after, agent_resolved, command, targets)
+    }
+
+    fn sync_agent_slot_with_resolved(
+        &mut self,
+        state_before: State,
+        state_after: State,
+        agent_resolved: ResolvedTheme,
+        command: &str,
+        targets: &[String],
+    ) -> Result<(TransactionReport, ResolvedTheme)> {
+        let term_profile = state_after.rendering.profile;
+        let term_loaded = self.load_theme_for_profile(&state_after.active_theme, term_profile)?;
+        let term_comp = self.composition(&state_after);
+        let term_donors =
+            self.load_composition_donors(&term_comp, term_profile, Some(&term_loaded))?;
+        let term_resolved =
+            self.resolve_with_donors(&term_loaded, &state_after, term_profile, &term_donors)?;
+        let output = self.compile_theme_with_donors_and_agent(
+            &term_loaded,
+            &term_resolved,
+            Some(&agent_resolved),
+            &state_after,
+            &term_donors,
+            true,
+        )?;
+        let mut effective_only = targets.to_vec();
+        if self.config.agent_terminal_profile {
+            for term_id in ["windows-terminal", "iterm2"] {
+                if !effective_only.iter().any(|id| id == term_id) {
+                    effective_only.push(term_id.to_string());
+                }
+            }
+        }
+        let options = TransactionOptions {
+            command: command.to_string(),
+            render_only: self.render_only,
+            dry_run: self.dry_run,
+            only: effective_only,
+            explicit_only: true,
+            agent_targets: targets.to_vec(),
+            agent_terminal_profile: self.config.agent_terminal_profile,
+            aliases: self.config.shell_aliases,
+            prompt_policy: self.config.prompt_policy,
+            allow_create_host_files: true,
+            require_all_targets: false,
+            lock_timeout: kiseki_platform::LOCK_TIMEOUT,
+            durability: self.config.durability,
+        };
+        let manager = TransactionManager::new(&self.platform, AdapterRegistry::standard());
+        let report = manager.apply(kiseki_tx::ApplyRequest {
+            theme: &agent_resolved,
+            artifacts: &output.artifacts,
+            state_before,
+            state_after,
+            env: self.env(),
+            options,
+        })?;
+        if !self.dry_run {
+            self.state = Some(report.state.clone());
+        }
+        Ok((report, agent_resolved))
+    }
+
+    fn agent(&mut self, args: AgentArgs) -> Result<()> {
+        let lang = self.ui.lang();
+        match args.command {
+            AgentCommand::Targets(target_args) => {
+                let detected = self.detect_agent_adapters();
+                let state = self.state_or_initial();
+                let chosen_opt = if let Some(raw_set) = target_args.set.as_deref() {
+                    let trimmed = raw_set.trim();
+                    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("none") {
+                        Some(Vec::new())
+                    } else {
+                        Some(self.parse_agent_id_list(trimmed)?)
+                    }
+                } else if !self.json
+                    && std::io::stdin().is_terminal()
+                    && std::io::stdout().is_terminal()
+                {
+                    let swatch = self
+                        .resolve_agent_theme(&state, None, None)
+                        .map(|t| ui::swatch_from_resolved(&t))
+                        .unwrap_or_default();
+                    let label = state.agent.effective_theme(&state.active_theme).as_str();
+                    match self.prompt_agent_targets(label, swatch, &detected)? {
+                        Some(chosen) => Some(chosen),
+                        None => {
+                            self.ui.info(lang.pick(
+                                "已取消，未修改 Coding Agent 目标",
+                                "Cancelled; Coding Agent targets unchanged",
+                            ));
+                            return Ok(());
+                        }
+                    }
+                } else {
+                    None
+                };
+
+                let detected_pairs: Vec<(String, DetectionReport)> = detected
+                    .iter()
+                    .map(|(id, _, rep)| (id.clone(), rep.clone()))
+                    .collect();
+
+                let Some(chosen) = chosen_opt else {
+                    if self.json {
+                        self.emit_json(json!({
+                            "agentTargets": self.config.agent_targets,
+                            "detected": detected.iter().map(|(id, name, rep)| json!({
+                                "id": id,
+                                "name": name,
+                                "installed": rep.installed,
+                                "path": rep.config_path,
+                                "notes": rep.notes,
+                            })).collect::<Vec<_>>(),
+                        }));
+                    } else {
+                        self.ui.agent_targets_status(
+                            self.config.agent_targets.as_deref(),
+                            &detected_pairs,
+                            false,
+                        );
+                    }
+                    return Ok(());
+                };
+
+                let removed = self.persist_agent_targets(&state, &chosen, "agent targets")?;
+                let (report, resolved) = self.sync_agent_slot(state, "agent targets", &chosen)?;
+                if self.json {
+                    self.emit_json(json!({
+                        "agentTargets": chosen,
+                        "unhooked": removed,
+                        "agentTheme": theme_json(&resolved),
+                        "transaction": transaction_json(&report),
+                    }));
+                } else {
+                    self.ui.agent_targets_status(
+                        self.config.agent_targets.as_deref(),
+                        &detected_pairs,
+                        true,
+                    );
+                    if !removed.is_empty() {
+                        let msg = match lang {
+                            Lang::Zh => format!("已移除取消勾选的 Agent 主题文件：{}", removed.join(", ")),
+                            Lang::En => format!("Removed theme drop-in files for unchecked agents: {}", removed.join(", ")),
+                        };
+                        self.ui.info(&msg);
+                    }
+                    self.ui.print_reloads(&report);
+                }
+            }
+            AgentCommand::Surface { mode } => {
+                let parsed: AgentSurfaceMode = mode.parse()?;
+                let mut state = self.state_or_initial();
+                state.agent.surface_mode = parsed;
+                let targets = self.config.agent_targets.clone().unwrap_or_default();
+                let (report, resolved) =
+                    self.sync_agent_slot(state, &format!("agent surface {}", parsed.as_str()), &targets)?;
+                if self.json {
+                    self.emit_json(json!({
+                        "surfaceMode": parsed.as_str(),
+                        "effectiveSurface": resolved.effective_agent_surface.as_str(),
+                        "agentTargets": targets,
+                        "transaction": transaction_json(&report),
+                    }));
+                } else {
+                    let msg = match lang {
+                        Lang::Zh => format!(
+                            "Coding Agent 表面模式已切换为 {}（实际生效：{}）",
+                            ui::surface_mode_label_for(parsed, lang),
+                            resolved.effective_agent_surface.as_str()
+                        ),
+                        Lang::En => format!(
+                            "Coding Agent surface mode set to {} (effective: {})",
+                            ui::surface_mode_label_for(parsed, lang),
+                            resolved.effective_agent_surface.as_str()
+                        ),
+                    };
+                    self.ui.success(&msg);
+                    self.ui.print_reloads(&report);
+                }
+            }
+            AgentCommand::Follow => {
+                let mut state = self.state_or_initial();
+                state.agent.set_follow();
+                let targets = self.config.agent_targets.clone().unwrap_or_default();
+                let (report, resolved) =
+                    self.sync_agent_slot(state, "agent follow", &targets)?;
+                if self.json {
+                    self.emit_json(json!({
+                        "mode": "follow",
+                        "activeTheme": resolved.id,
+                        "agentTargets": targets,
+                        "transaction": transaction_json(&report),
+                    }));
+                } else {
+                    let msg = match lang {
+                        Lang::Zh => format!(
+                            "Coding Agent 已恢复跟随当前终端主题（{}）",
+                            resolved.id
+                        ),
+                        Lang::En => format!(
+                            "Coding Agent slot now follows the active terminal theme ({})",
+                            resolved.id
+                        ),
+                    };
+                    self.ui.success(&msg);
+                    self.ui.print_reloads(&report);
+                }
+            }
+            AgentCommand::Profile { action } => {
+                let mode = action
+                    .as_deref()
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .unwrap_or_else(|| "status".to_string());
+                let gen_dir = self.paths.generated_dir();
+                let profile_paths = json!({
+                    "windowsTerminal": gen_dir.join(kiseki_compiler::artifact_names::AGENTS_WT_PROFILE_JSON),
+                    "iterm2": gen_dir.join(kiseki_compiler::artifact_names::AGENTS_ITERM2_PROFILE_JSON),
+                    "wezterm": gen_dir.join(kiseki_compiler::artifact_names::AGENTS_WEZTERM_LUA),
+                    "kitty": gen_dir.join(kiseki_compiler::artifact_names::AGENTS_KITTY_CONF),
+                });
+                match mode.as_str() {
+                    "status" => {
+                        if self.json {
+                            self.emit_json(json!({
+                                "enabled": self.config.agent_terminal_profile,
+                                "artifacts": profile_paths,
+                            }));
+                        } else {
+                            self.ui.header(lang.pick(
+                                "同屏独立 Kiseki Agent 终端 Profile",
+                                "Side-by-Side `Kiseki Agent` Terminal Profile",
+                            ));
+                            self.ui.kv(
+                                lang.pick("托管状态", "Managed Status"),
+                                if self.config.agent_terminal_profile {
+                                    lang.pick("已开启（自动同步 Windows Terminal / iTerm2）", "enabled (synced to Windows Terminal / iTerm2)")
+                                } else {
+                                    lang.pick("关闭（运行 `kiseki agent profile on` 开启）", "disabled (run `kiseki agent profile on` to enable)")
+                                },
+                            );
+                            self.ui.kv("Kitty", &gen_dir.join(kiseki_compiler::artifact_names::AGENTS_KITTY_CONF).display().to_string());
+                            self.ui.kv("WezTerm", &gen_dir.join(kiseki_compiler::artifact_names::AGENTS_WEZTERM_LUA).display().to_string());
+                            self.ui.kv("iTerm2", &gen_dir.join(kiseki_compiler::artifact_names::AGENTS_ITERM2_PROFILE_JSON).display().to_string());
+                            self.ui.kv("Windows Terminal", &gen_dir.join(kiseki_compiler::artifact_names::AGENTS_WT_PROFILE_JSON).display().to_string());
+                        }
+                    }
+                    "on" | "enable" | "true" | "off" | "disable" | "false" => {
+                        let enable = matches!(mode.as_str(), "on" | "enable" | "true");
+                        self.config.agent_terminal_profile = enable;
+                        self.save_config()?;
+                        let state = self.state_or_initial();
+                        let targets = vec![
+                            "windows-terminal".to_string(),
+                            "iterm2".to_string(),
+                        ];
+                        let (report, resolved) = self.sync_agent_slot(
+                            state,
+                            if enable { "agent profile on" } else { "agent profile off" },
+                            &targets,
+                        )?;
+                        if self.json {
+                            self.emit_json(json!({
+                                "enabled": enable,
+                                "agentTheme": theme_json(&resolved),
+                                "artifacts": profile_paths,
+                                "transaction": transaction_json(&report),
+                            }));
+                        } else {
+                            let msg = if enable {
+                                lang.pick(
+                                    "已开启同屏 `Kiseki Agent` 终端 Profile（Windows Terminal / iTerm2 已同步；Kitty/WezTerm 可直接引用 generated/agents/）",
+                                    "Enabled side-by-side `Kiseki Agent` terminal profile (Windows Terminal / iTerm2 synced; Kitty/WezTerm available under generated/agents/)",
+                                )
+                            } else {
+                                lang.pick(
+                                    "已关闭同屏 `Kiseki Agent` 终端 Profile，并已从宿主终端安全移除",
+                                    "Disabled side-by-side `Kiseki Agent` terminal profile and cleanly removed it from host terminals",
+                                )
+                            };
+                            self.ui.success(msg);
+                            self.ui.print_reloads(&report);
+                        }
+                    }
+                    other => {
+                        return Err(KisekiError::other(format!(
+                            "invalid `agent profile` action {other:?}; expected on, off, or status"
+                        )));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn gallery_client(&self) -> GalleryClient {
         let mut cfg: GalleryConfig = self.config.gallery.clone();
         if let Some(override_src) = self
@@ -1587,23 +2364,43 @@ impl App {
         GalleryClient::from_config(&cfg, self.paths.gallery_cache_dir())
     }
 
-    fn pick(&mut self) -> Result<()> {
+    fn pick(&mut self, args: PickArgs) -> Result<()> {
+        let initial_filter = if args.terminal {
+            PickerCategoryFilter::Terminal
+        } else if args.agent {
+            PickerCategoryFilter::Agent
+        } else {
+            PickerCategoryFilter::All
+        };
         let entries = self.library.list(&self.platform)?;
         let installed_ids: BTreeSet<String> = entries
             .iter()
             .map(|entry| entry.id.as_str().to_string())
             .collect();
-        let active = self
-            .state
-            .as_ref()
-            .map(|state| state.active_theme.as_str().to_string());
+        let active = self.state.as_ref().map(|state| {
+            if initial_filter == PickerCategoryFilter::Agent
+                && state.agent.mode == AgentSlotMode::Independent
+            {
+                state
+                    .agent
+                    .effective_theme(&state.active_theme)
+                    .as_str()
+                    .to_string()
+            } else {
+                state.active_theme.as_str().to_string()
+            }
+        });
         let items = self.build_picker_items(&entries);
         let client = self.gallery_client();
         let installed_for_loader = installed_ids.clone();
         let lang = self.ui.lang();
         let alt_lang = lang.pick(Lang::En, Lang::Zh);
-        let action =
-            kiseki_tui::run_picker_with_gallery(items, active.as_deref(), lang, move || {
+        let action = kiseki_tui::run_picker_with_gallery_and_filter(
+            items,
+            active.as_deref(),
+            initial_filter,
+            lang,
+            move || {
                 let loaded = client.load_index(false)?;
                 let mapped = loaded
                     .index
@@ -1627,6 +2424,8 @@ impl App {
                             subtitle,
                             subtitle_alt,
                             appearance: theme.appearance,
+                            category: theme.category,
+                            tuned_for: theme.tuned_for,
                             version: theme.version,
                             author,
                             repo: theme.repo,
@@ -1643,12 +2442,21 @@ impl App {
                     })
                     .collect();
                 Ok(mapped)
-            })?;
+            },
+        )?;
 
         match action {
             PickerAction::Select(id) => {
+                let category = ThemeId::new(&id)
+                    .ok()
+                    .and_then(|tid| self.library.load_pack_readonly(&tid).ok())
+                    .map(|pack| pack.manifest.category)
+                    .unwrap_or(ThemeCategory::Terminal);
                 let args = UseArgs {
                     theme: id,
+                    target: None,
+                    select: category != ThemeCategory::Terminal,
+                    surface: None,
                     profile: None,
                     appearance: None,
                     session: false,
@@ -1696,8 +2504,16 @@ impl App {
                     }
                     self.maybe_auto_install_fonts_for_theme(&report.id, false);
                 }
+                let category = ThemeId::new(&id)
+                    .ok()
+                    .and_then(|tid| self.library.load_pack_readonly(&tid).ok())
+                    .map(|pack| pack.manifest.category)
+                    .unwrap_or(ThemeCategory::Terminal);
                 let args = UseArgs {
                     theme: id,
+                    target: None,
+                    select: category != ThemeCategory::Terminal,
+                    surface: None,
                     profile: None,
                     appearance: None,
                     session: false,
@@ -3066,7 +3882,12 @@ impl App {
                         .state
                         .as_ref()
                         .map(|state| state.active_theme.as_str().to_string());
-                    self.ui.theme_list(&entries, active.as_deref());
+                    let active_agent = self.state.as_ref().and_then(|state| {
+                        (state.agent.mode == AgentSlotMode::Independent)
+                            .then(|| state.agent.effective_theme(&state.active_theme).as_str().to_string())
+                    });
+                    self.ui
+                        .theme_list(&entries, active.as_deref(), active_agent.as_deref());
                 }
             }
             ThemeCommand::Info { theme } => {
@@ -3095,7 +3916,13 @@ impl App {
                     let default_prof = loaded.pack.default_rendering_profile();
                     ResolvedTheme::from_pack(&loaded.pack, default_prof)
                 };
-                let contrast = resolved.contrast_report();
+                let mut contrast = resolved.contrast_report();
+                if loaded.pack.manifest.category != ThemeCategory::Terminal
+                    || loaded.pack.tokens.markdown.is_some()
+                    || loaded.pack.tokens.agent.is_some()
+                {
+                    contrast.checks.extend(resolved.agent_contrast_report().checks);
+                }
                 if self.json {
                     let shader_decl = loaded
                         .pack
@@ -3172,11 +3999,23 @@ impl App {
                 name,
                 author,
                 appearance,
+                category,
+                tuned_for,
                 with_shader,
                 force,
             } => {
                 let theme_id = self.theme_id(&id)?;
                 let parsed_appearance: Appearance = appearance.parse()?;
+                let parsed_category: ThemeCategory = category.parse()?;
+                let parsed_tuned_for: Vec<String> = tuned_for
+                    .as_deref()
+                    .map(|raw| {
+                        raw.split(',')
+                            .map(|part| part.trim().to_ascii_lowercase())
+                            .filter(|part| !part.is_empty())
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 let display_name =
                     name.unwrap_or_else(|| kiseki_pkg::title_case_id(theme_id.as_str()));
                 let target_dir = dir.unwrap_or_else(|| PathBuf::from(theme_id.as_str()));
@@ -3187,6 +4026,8 @@ impl App {
                             "id": theme_id.as_str(),
                             "name": display_name,
                             "appearance": parsed_appearance.as_str(),
+                            "category": parsed_category.as_str(),
+                            "tunedFor": parsed_tuned_for,
                             "withShader": with_shader,
                             "root": target_dir,
                         }));
@@ -3214,6 +4055,8 @@ impl App {
                         name: display_name,
                         author,
                         appearance: parsed_appearance,
+                        category: parsed_category,
+                        tuned_for: parsed_tuned_for,
                         with_shader,
                         force,
                     },
@@ -3253,6 +4096,128 @@ impl App {
                         ),
                     };
                     self.ui.info(&next_msg);
+                }
+            }
+            ThemeCommand::Import {
+                from,
+                path,
+                id,
+                dir,
+                name,
+                author,
+                category,
+                force,
+            } => {
+                let format: kiseki_pkg::ImportFormat = from.parse()?;
+                let parsed_category: ThemeCategory = category.parse()?;
+                let parsed_id = match id.as_deref() {
+                    Some(raw) => Some(self.theme_id(raw)?),
+                    None => None,
+                };
+                let target_dir = dir.unwrap_or_else(|| {
+                    let default_id = parsed_id
+                        .as_ref()
+                        .map(|t| t.as_str().to_string())
+                        .or_else(|| {
+                            path.file_stem()
+                                .and_then(|s| s.to_str())
+                                .map(kiseki_pkg::import::sanitize_id_string)
+                        })
+                        .unwrap_or_else(|| "imported-theme".to_string());
+                    PathBuf::from(default_id)
+                });
+                if self.dry_run {
+                    if self.json {
+                        self.emit_json(json!({
+                            "dryRun": true,
+                            "from": format.as_str(),
+                            "source": path,
+                            "root": target_dir,
+                            "category": parsed_category.as_str(),
+                        }));
+                    } else {
+                        let msg = match self.ui.lang() {
+                            Lang::Zh => format!(
+                                "预览变更（未写入）：将从 {} ({}) 导入至 {}",
+                                path.display(),
+                                format.as_str(),
+                                target_dir.display()
+                            ),
+                            Lang::En => format!(
+                                "Dry-run preview (not written): would import {} ({}) into {}",
+                                path.display(),
+                                format.as_str(),
+                                target_dir.display()
+                            ),
+                        };
+                        self.ui.info(&msg);
+                    }
+                    return Ok(());
+                }
+                let result = kiseki_pkg::import_theme_pack(
+                    &target_dir,
+                    &kiseki_pkg::ImportOptions {
+                        format,
+                        source: path,
+                        id: parsed_id,
+                        name,
+                        author,
+                        category: parsed_category,
+                        force,
+                    },
+                )?;
+                let validation = kiseki_pkg::validate_theme_dir(&result.root)?;
+                if self.json {
+                    self.emit_json(json!({
+                        "id": result.id,
+                        "name": result.name,
+                        "appearance": result.appearance.as_str(),
+                        "surfaceMode": result.surface_mode.as_str(),
+                        "tunedFor": result.tuned_for,
+                        "root": result.root,
+                        "files": result.files,
+                        "warnings": result.warnings,
+                        "valid": validation.is_valid(),
+                    }));
+                } else {
+                    let lang = self.ui.lang();
+                    let msg = match lang {
+                        Lang::Zh => format!(
+                            "已从 {} 升维导入主题 `{}`（{} · {} · surface={}）：{}",
+                            format.as_str(),
+                            result.id,
+                            result.name,
+                            result.appearance.as_str(),
+                            result.surface_mode.as_str(),
+                            result.root.display()
+                        ),
+                        Lang::En => format!(
+                            "Imported `{}` ({} · {} · surface={}) from {} into {}",
+                            result.id,
+                            result.name,
+                            result.appearance.as_str(),
+                            result.surface_mode.as_str(),
+                            format.as_str(),
+                            result.root.display()
+                        ),
+                    };
+                    self.ui.success(&msg);
+                    for warning in &result.warnings {
+                        self.ui.warn(warning);
+                    }
+                    let next = match lang {
+                        Lang::Zh => format!(
+                            "下一步：运行 `kiseki theme install {}` 与 `kiseki use {}`",
+                            result.root.display(),
+                            result.id
+                        ),
+                        Lang::En => format!(
+                            "Next: run `kiseki theme install {}` and `kiseki use {}`",
+                            result.root.display(),
+                            result.id
+                        ),
+                    };
+                    self.ui.info(&next);
                 }
             }
             ThemeCommand::Validate { path } => {
@@ -3478,6 +4443,8 @@ impl App {
                 sort,
                 dark,
                 light,
+                category,
+                tuned_for,
                 shader,
                 wallpaper,
                 tag,
@@ -3489,6 +4456,10 @@ impl App {
                     ));
                 }
                 let sort: GallerySort = sort.parse()?;
+                let parsed_category = match category.as_deref() {
+                    Some(raw) => Some(raw.parse::<ThemeCategory>()?),
+                    None => None,
+                };
                 let appearance = if dark {
                     Some(Appearance::Dark)
                 } else if light {
@@ -3505,6 +4476,8 @@ impl App {
                 let filter = GalleryFilter {
                     query,
                     appearance,
+                    category: parsed_category,
+                    tuned_for,
                     has_shader: shader,
                     has_wallpaper: wallpaper,
                     tag,
@@ -3533,6 +4506,8 @@ impl App {
                             "description": theme.description,
                             "version": theme.version,
                             "appearance": theme.appearance.as_str(),
+                            "category": theme.category.as_str(),
+                            "tunedFor": theme.tuned_for,
                             "tags": theme.tags,
                             "authors": theme.authors,
                             "license": theme.license,
@@ -4451,13 +5426,16 @@ impl App {
         entries
             .iter()
             .map(|entry| {
+                let is_active = self.state.as_ref().is_some_and(|state| {
+                    state.active_theme == entry.id
+                        || (state.agent.mode == AgentSlotMode::Independent
+                            && state.agent.active_theme.as_ref() == Some(&entry.id))
+                });
                 let mut item = PickerItem::new(entry.id.as_str(), &entry.name)
                     .with_appearance(entry.appearance)
-                    .active(
-                        self.state
-                            .as_ref()
-                            .is_some_and(|state| state.active_theme == entry.id),
-                    );
+                    .with_category(entry.category)
+                    .with_tuned_for(entry.tuned_for.clone())
+                    .active(is_active);
                 if let Some(tagline) = entry.tagline_for(self.ui.lang()) {
                     item = item.with_subtitle(tagline);
                 }
@@ -4469,10 +5447,61 @@ impl App {
                 if let Ok(pack) = self.library.load_pack_readonly(&entry.id) {
                     let resolved = ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
                     item = item.with_swatch(ui::swatch_from_resolved(&resolved));
+                    if entry.category != ThemeCategory::Terminal || pack.tokens.agent.is_some() {
+                        let rgb = |c: kiseki_types::Color| (c.r(), c.g(), c.b());
+                        item = item.with_agent_preview(AgentPreviewInfo {
+                            transparent: resolved.effective_agent_surface.is_transparent(),
+                            assistant: rgb(resolved.agent.assistant_accent),
+                            heading: rgb(resolved.markdown.heading),
+                            code: rgb(resolved.markdown.code),
+                            diff_add: rgb(resolved.diff.add_fg),
+                            diff_del: rgb(resolved.diff.delete_fg),
+                            thinking: rgb(resolved.agent.thinking_fg),
+                            permission: rgb(resolved.agent.permission_accent),
+                        });
+                    }
                 }
                 item
             })
             .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UseTarget {
+    Terminal,
+    Agent,
+    All,
+}
+
+fn composition_from_state(comp: &CompositionState) -> Composition {
+    Composition {
+        palette: comp.palette.clone(),
+        syntax: comp.syntax.clone(),
+        atmosphere: comp.atmosphere.clone(),
+        typography: comp.typography.clone(),
+        overrides: comp.overrides.clone(),
+    }
+}
+
+fn agent_capability_note(id: &str, lang: Lang) -> &'static str {
+    match (id, lang) {
+        ("claude-code", Lang::Zh) => "原生热重载 JSON · 支持 transparent (dark-ansi)",
+        ("claude-code", Lang::En) => "Native hot-reload JSON · supports transparent (dark-ansi)",
+        ("opencode", Lang::Zh) => "全语义 Markdown/Diff · 支持 transparent (\"none\")",
+        ("opencode", Lang::En) => "Full Markdown/Diff JSON · supports transparent (\"none\")",
+        ("codex", Lang::Zh) => "TextMate .tmTheme 语法与 Diff 配色",
+        ("codex", Lang::En) => "TextMate .tmTheme syntax & diff colors",
+        ("pi", Lang::Zh) => "原生 JSON · 支持全透明透底 (\"\")",
+        ("pi", Lang::En) => "Native JSON · full \"\" transparency support",
+        ("gemini-cli", Lang::Zh) => "无损局部补丁 ~/.gemini/settings.json",
+        ("gemini-cli", Lang::En) => "Lossless JSON patch on ~/.gemini/settings.json",
+        ("crush", Lang::Zh) => "Charm Crush 原生 JSON · 支持透底",
+        ("crush", Lang::En) => "Charm Crush native JSON · supports transparent",
+        ("agy", Lang::Zh) => "终端色板透传（建议配置 colorScheme = terminal）",
+        ("agy", Lang::En) => "ANSI terminal passthrough (set colorScheme = terminal)",
+        (_, Lang::Zh) => "Coding Agent 主题产物",
+        (_, Lang::En) => "Coding Agent theme drop-in",
     }
 }
 
@@ -4619,6 +5648,13 @@ fn state_json(state: &State) -> serde_json::Value {
             "styleOverride": state.typography.style_override,
             "sizeOverridePt": state.typography.size_override_pt,
         },
+        "agent": {
+            "mode": state.agent.mode.as_str(),
+            "activeTheme": state.agent.active_theme,
+            "effectiveTheme": state.agent.effective_theme(&state.active_theme),
+            "surfaceMode": state.agent.surface_mode.as_str(),
+            "profile": state.agent.rendering.profile.as_str(),
+        },
         "updatedAt": state.updated_at,
     })
 }
@@ -4661,6 +5697,9 @@ fn theme_json(theme: &ResolvedTheme) -> serde_json::Value {
         "id": theme.id,
         "name": theme.name,
         "appearance": theme.appearance.as_str(),
+        "category": theme.category.as_str(),
+        "tunedFor": theme.tuned_for,
+        "effectiveAgentSurface": theme.effective_agent_surface.as_str(),
         "profile": theme.profile.as_str(),
         "requestedProfile": theme.requested_profile.as_str(),
         "defaultProfile": theme.default_profile.as_str(),
@@ -4701,6 +5740,8 @@ fn theme_entry_json(entry: &ThemeEntry) -> serde_json::Value {
         "name": entry.name,
         "version": entry.version,
         "appearance": entry.appearance.as_str(),
+        "category": entry.category.as_str(),
+        "tunedFor": entry.tuned_for,
         "source": entry.source.as_str(),
         "tagline": entry.tagline,
         "layers": entry.layers,

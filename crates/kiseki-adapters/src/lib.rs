@@ -35,8 +35,10 @@ pub use prompt::PromptAdapter;
 pub use registry::AdapterRegistry;
 pub use shell::{BashAdapter, FishAdapter, PowerShellAdapter, ZshAdapter};
 pub use tier2::{
-    BatAdapter, BtopAdapter, DeltaAdapter, HelixAdapter, LazygitAdapter, NeovimAdapter,
-    OpenCodeAdapter, TmuxAdapter, VimAdapter, ZellijAdapter,
+    patch_gemini_cli_settings, unhook_gemini_cli_settings, AgyAdapter, BatAdapter, BtopAdapter,
+    ClaudeCodeAdapter, CodexAdapter, CrushAdapter, DeltaAdapter, GeminiCliAdapter, HelixAdapter,
+    LazygitAdapter, NeovimAdapter, OpenCodeAdapter, PiAdapter, TmuxAdapter, VimAdapter,
+    ZellijAdapter,
 };
 pub use wezterm::WezTermAdapter;
 pub use windows_terminal::{
@@ -204,6 +206,13 @@ pub enum FileOperation {
         end: String,
         generated_path: PathBuf,
     },
+    /// Losslessly patch `ui.customThemes.Kiseki` and `ui.theme` inside Gemini CLI's `settings.json` (RFC-0007 §7).
+    PatchGeminiCliSettings {
+        target: PathBuf,
+        theme_json: String,
+    },
+    /// Losslessly remove Kiseki's `ui.customThemes.Kiseki` from Gemini CLI's `settings.json`.
+    UnhookGeminiCliSettings { target: PathBuf },
 }
 
 impl FileOperation {
@@ -225,6 +234,8 @@ impl FileOperation {
             Self::PatchWezTermLua { target, .. } => format!("wezterm-patch:{}", target.display()),
             Self::PatchAlacrittyToml { target, .. } => format!("alacritty-patch:{}", target.display()),
             Self::UnhookAlacrittyToml { target, .. } => format!("alacritty-unhook:{}", target.display()),
+            Self::PatchGeminiCliSettings { target, .. } => format!("gemini-patch:{}", target.display()),
+            Self::UnhookGeminiCliSettings { target } => format!("gemini-unhook:{}", target.display()),
         }
     }
 }
@@ -246,6 +257,11 @@ pub struct PlanOptions {
     /// `enabledAdapters` list). An empty authoritative list runs zero adapters
     /// instead of falling back to "every detected adapter".
     pub explicit_only: bool,
+    /// Coding Agent adapters explicitly opted in by the user (`config.toml#agentTargets`),
+    /// applied automatically during follow-mode runs without forcing Tier 2 editors to run.
+    pub agent_targets: Vec<String>,
+    /// Opt-in dedicated `Kiseki Agent` terminal profile (RFC-0007 §5.3).
+    pub agent_terminal_profile: bool,
 }
 
 impl Default for PlanOptions {
@@ -257,6 +273,8 @@ impl Default for PlanOptions {
             allow_create_host_files: false,
             only: Vec::new(),
             explicit_only: false,
+            agent_targets: Vec::new(),
+            agent_terminal_profile: false,
         }
     }
 }
@@ -268,6 +286,11 @@ impl PlanOptions {
             return true;
         }
         self.only.iter().any(|only| only == adapter)
+    }
+
+    /// True when an `AgentTui` drop-in adapter is allowed to write its host theme file.
+    pub fn allows_agent_host_write(&self, adapter: &str) -> bool {
+        self.explicit_only || self.agent_targets.iter().any(|target| target == adapter)
     }
 
     /// True when host files may be modified in this environment.

@@ -7,12 +7,14 @@
 //! * the reversible v1 → v2 migration planner (`migration`).
 
 pub mod bundled;
+pub mod import;
 pub mod library;
 pub mod migration;
 pub mod scaffold;
 pub mod validate;
 
 pub use bundled::{bundled_theme, bundled_themes, BundledFile, BundledTheme};
+pub use import::{import_theme_pack, ImportFormat, ImportOptions, ImportResult};
 pub use library::{
     default_theme_id, file_count, is_theme_dir, official_root, LoadedTheme, ThemeEntry, ThemeLibrary, ThemeSource,
 };

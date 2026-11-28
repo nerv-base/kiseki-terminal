@@ -16,6 +16,10 @@ use serde_json::{json, Map, Value};
 pub const DYNAMIC_PROFILE_NAME: &str = "Kiseki Active";
 /// Stable GUID used so iTerm2 updates the profile in place on every switch.
 pub const DYNAMIC_PROFILE_GUID: &str = "kiseki-v2-active";
+/// Optional dedicated Coding Agent profile name (`DynamicProfiles/kiseki-agent.json`, RFC-0007 §5.3).
+pub const AGENT_DYNAMIC_PROFILE_NAME: &str = "Kiseki Agent";
+/// Stable GUID for the dedicated Coding Agent Dynamic Profile.
+pub const AGENT_DYNAMIC_PROFILE_GUID: &str = "kiseki-v2-agent";
 
 /// Renders `generated/iterm2-dynamic-profile.json`.
 pub fn render(
@@ -25,15 +29,54 @@ pub fn render(
     macos_font_scale: bool,
     parent_name: Option<&str>,
 ) -> Result<String> {
+    render_named(
+        theme,
+        font_families,
+        wallpaper,
+        macos_font_scale,
+        parent_name,
+        DYNAMIC_PROFILE_NAME,
+        DYNAMIC_PROFILE_GUID,
+    )
+}
+
+/// Renders `generated/agents/iterm2-profile.json` for side-by-side Coding Agent sessions (RFC-0007 §5.3).
+pub fn render_agent_profile(
+    theme: &ResolvedTheme,
+    font_families: &[String],
+    wallpaper: Option<&Path>,
+    macos_font_scale: bool,
+    parent_name: Option<&str>,
+) -> Result<String> {
+    render_named(
+        theme,
+        font_families,
+        wallpaper,
+        macos_font_scale,
+        parent_name,
+        AGENT_DYNAMIC_PROFILE_NAME,
+        AGENT_DYNAMIC_PROFILE_GUID,
+    )
+}
+
+fn render_named(
+    theme: &ResolvedTheme,
+    font_families: &[String],
+    wallpaper: Option<&Path>,
+    macos_font_scale: bool,
+    parent_name: Option<&str>,
+    profile_name: &str,
+    profile_guid: &str,
+) -> Result<String> {
     let palette = &theme.palette;
     let mut profile = Map::new();
-    profile.insert("Name".to_string(), Value::String(DYNAMIC_PROFILE_NAME.to_string()));
-    profile.insert("Guid".to_string(), Value::String(DYNAMIC_PROFILE_GUID.to_string()));
+    profile.insert("Name".to_string(), Value::String(profile_name.to_string()));
+    profile.insert("Guid".to_string(), Value::String(profile_guid.to_string()));
     profile.insert("Tags".to_string(), json!(["Kiseki", theme.id.as_str()]));
 
     if let Some(parent) = parent_name
         .map(str::trim)
-        .filter(|name| !name.is_empty() && *name != DYNAMIC_PROFILE_NAME)
+        .filter(|name| !name.is_empty() && *name != profile_name)
     {
         profile.insert(
             "Dynamic Profile Parent Name".to_string(),

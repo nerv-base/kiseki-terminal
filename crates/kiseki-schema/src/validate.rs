@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use kiseki_types::{Diagnostic, DiagnosticReport, DiagnosticSeverity};
+use kiseki_types::{Diagnostic, DiagnosticReport, DiagnosticSeverity, KNOWN_CODING_AGENTS};
 
 use crate::security;
 use crate::tokens::{
@@ -147,6 +147,52 @@ pub fn validate_manifest(manifest: &ThemeManifest) -> ValidationOutcome {
                 "schema.manifest.preview-extension",
                 format!("preview {preview:?} is not an allowed image: {reason}"),
             );
+        }
+    }
+    if let Some(previews) = &manifest.previews {
+        for (slot, path) in [("terminal", &previews.terminal), ("agent", &previews.agent)] {
+            if let Some(path) = path {
+                if let Err(reason) = security::validate_relative_path(path) {
+                    outcome.error(
+                        "schema.manifest.preview-path",
+                        format!("previews.{slot} {path:?} is unsafe: {reason}"),
+                    );
+                } else if let Err(reason) =
+                    security::validate_extension(path, security::ALLOWED_ASSET_EXTENSIONS)
+                {
+                    outcome.error(
+                        "schema.manifest.preview-extension",
+                        format!("previews.{slot} {path:?} is not an allowed image: {reason}"),
+                    );
+                }
+            }
+        }
+    }
+
+    if !manifest.tuned_for.is_empty() {
+        if manifest.tuned_for.len() > 12 {
+            outcome.error(
+                "schema.manifest.tuned-for",
+                format!("{} tunedFor entries exceeds the limit of 12", manifest.tuned_for.len()),
+            );
+        }
+        let mut seen_agents = BTreeSet::new();
+        for agent_id in &manifest.tuned_for {
+            if !seen_agents.insert(agent_id.as_str()) {
+                outcome.error(
+                    "schema.manifest.tuned-for",
+                    format!("duplicate tunedFor agent {agent_id:?}"),
+                );
+            }
+            if !KNOWN_CODING_AGENTS.contains(&agent_id.as_str()) {
+                outcome.error(
+                    "schema.manifest.tuned-for-invalid",
+                    format!(
+                        "unknown tunedFor agent {agent_id:?}; expected one of: {}",
+                        KNOWN_CODING_AGENTS.join(", ")
+                    ),
+                );
+            }
         }
     }
 
@@ -554,6 +600,8 @@ pub fn validate_pack(pack: &ThemePack, assets: &PackAssets) -> ValidationOutcome
     let expected = [
         (LayerKind::Syntax, tokens.syntax.is_some() || tokens.diff.is_some()),
         (LayerKind::Ui, tokens.ui.is_some()),
+        (LayerKind::Markdown, tokens.markdown.is_some()),
+        (LayerKind::Agent, tokens.agent.is_some()),
         (LayerKind::Atmosphere, tokens.atmosphere.is_some()),
         (LayerKind::Typography, tokens.typography.is_some()),
         (LayerKind::Overrides, tokens.overrides.is_some()),

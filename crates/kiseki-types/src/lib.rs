@@ -19,7 +19,7 @@ pub use diagnostic::{Diagnostic, DiagnosticReport, DiagnosticSeverity};
 pub use env::{Appearance, EnvContext, Multiplexer, OsKind, PowerSource};
 pub use error::{KisekiError, Result};
 pub use i18n::{Lang, LangPreference, LocalizedText};
-pub use policy::{Durability, PromptPolicy};
+pub use policy::{AgentSurfaceMode, Durability, PromptPolicy, ThemeCategory, KNOWN_CODING_AGENTS};
 pub use rendering::RenderingProfile;
 
 /// A validated lowercase kebab-case theme identifier (`^[a-z0-9][a-z0-9-]{1,47}$`).

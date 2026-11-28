@@ -11,7 +11,8 @@ use std::path::{Path, PathBuf};
 use kiseki_platform::{Platform, SyncMode};
 use kiseki_schema::{ThemeManifest, ThemePack, ThemeTokens};
 use kiseki_types::{
-    Appearance, KisekiError, Lang, LocalizedText, OsKind, RenderingProfile, Result, ThemeId,
+    Appearance, KisekiError, Lang, LocalizedText, OsKind, RenderingProfile, Result, ThemeCategory,
+    ThemeId,
 };
 
 use crate::bundled::{bundled_theme, bundled_themes, BundledFile, BundledTheme};
@@ -56,6 +57,8 @@ pub struct ThemeEntry {
     pub name: String,
     pub version: String,
     pub appearance: Appearance,
+    pub category: ThemeCategory,
+    pub tuned_for: Vec<String>,
     pub source: ThemeSource,
     pub root: Option<PathBuf>,
     pub tagline: Option<String>,
@@ -70,6 +73,8 @@ impl ThemeEntry {
             name: manifest.name.clone(),
             version: manifest.version.clone(),
             appearance: manifest.appearance,
+            category: manifest.category,
+            tuned_for: manifest.tuned_for.clone(),
             source,
             root,
             tagline: manifest.subtitle.clone(),
@@ -198,6 +203,8 @@ impl ThemeLibrary {
                     name: theme.name.to_string(),
                     version: theme.version.to_string(),
                     appearance: bundled_appearance(theme),
+                    category: bundled_category(theme),
+                    tuned_for: bundled_tuned_for(theme),
                     source: ThemeSource::Bundled,
                     root: None,
                     tagline: Some(theme.tagline.to_string()),
@@ -581,6 +588,18 @@ fn bundled_appearance(theme: &BundledTheme) -> Appearance {
     serde_json::from_str::<ThemeManifest>(theme.manifest_json())
         .map(|manifest| manifest.appearance)
         .unwrap_or(Appearance::Dark)
+}
+
+fn bundled_category(theme: &BundledTheme) -> ThemeCategory {
+    serde_json::from_str::<ThemeManifest>(theme.manifest_json())
+        .map(|manifest| manifest.category)
+        .unwrap_or(ThemeCategory::Terminal)
+}
+
+fn bundled_tuned_for(theme: &BundledTheme) -> Vec<String> {
+    serde_json::from_str::<ThemeManifest>(theme.manifest_json())
+        .map(|manifest| manifest.tuned_for)
+        .unwrap_or_default()
 }
 
 fn bundled_layers(theme: &BundledTheme) -> Vec<String> {

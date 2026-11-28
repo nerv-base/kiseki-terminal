@@ -29,7 +29,7 @@ mod tests {
     use kiseki_pkg::{scaffold_theme_pack, ScaffoldOptions};
     use kiseki_platform::{MockPlatform, Platform};
     use kiseki_state::GalleryConfig;
-    use kiseki_types::{Appearance, ThemeId};
+    use kiseki_types::{Appearance, ThemeCategory, ThemeId};
 
     use super::*;
 
@@ -43,6 +43,8 @@ mod tests {
                 name: format!("Theme {id}"),
                 author: "Alice".to_string(),
                 appearance: Appearance::Dark,
+                category: ThemeCategory::Terminal,
+                tuned_for: Vec::new(),
                 with_shader: true,
                 force: true,
             },
@@ -78,6 +80,8 @@ mod tests {
             ),
             version: version.to_string(),
             appearance: Appearance::Dark,
+            category: ThemeCategory::Terminal,
+            tuned_for: Vec::new(),
             tags: vec!["dark".into(), "live-shader".into()],
             authors: vec![GalleryAuthor {
                 name: "Alice".into(),
@@ -94,6 +98,7 @@ mod tests {
                 has_shader: true,
                 shader_profiles: vec!["eco".into(), "balanced".into(), "ultra".into()],
                 wcag_grade: "AA".into(),
+                supports_transparent: false,
             },
             metrics: GalleryMetrics {
                 stars,
@@ -367,5 +372,41 @@ mod tests {
             },
         );
         assert_eq!(by_stars[0].id, "beta");
+    }
+
+    #[test]
+    fn filtering_by_category_and_tuned_for_works() {
+        let mut term = sample_entry("term-one", "1.0.0", "aaa", "u".into(), None, "s".into(), 10, 10);
+        term.category = ThemeCategory::Terminal;
+
+        let mut agent = sample_entry("agent-one", "1.0.0", "bbb", "u".into(), None, "s".into(), 10, 10);
+        agent.category = ThemeCategory::Agent;
+        agent.tuned_for = vec!["claude-code".into(), "opencode".into()];
+
+        let mut univ = sample_entry("univ-one", "1.0.0", "ccc", "u".into(), None, "s".into(), 10, 10);
+        univ.category = ThemeCategory::Universal;
+        univ.tuned_for = vec!["codex".into()];
+
+        let list = [term, agent, univ];
+
+        let only_agent = filter_and_sort(
+            &list,
+            &GalleryFilter {
+                category: Some(ThemeCategory::Agent),
+                ..Default::default()
+            },
+        );
+        let ids: Vec<&str> = only_agent.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["agent-one", "univ-one"]);
+
+        let tuned = filter_and_sort(
+            &list,
+            &GalleryFilter {
+                tuned_for: Some("claude-code".into()),
+                ..Default::default()
+            },
+        );
+        assert_eq!(tuned.len(), 1);
+        assert_eq!(tuned[0].id, "agent-one");
     }
 }

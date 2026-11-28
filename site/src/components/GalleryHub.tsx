@@ -250,6 +250,7 @@ export const GalleryHub: FC<GalleryHubProps> = ({
   const [updatesMap, setUpdatesMap] = useState<GalleryUpdatesPayload | null>(null);
 
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<'all' | 'terminal' | 'agent'>('all');
   const [appearance, setAppearance] = useState<'all' | 'dark' | 'light'>('all');
   const [onlyShader, setOnlyShader] = useState(false);
   const [onlyWallpaper, setOnlyWallpaper] = useState(false);
@@ -259,7 +260,7 @@ export const GalleryHub: FC<GalleryHubProps> = ({
 
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [selected, setSelected] = useState<GalleryThemeEntry | null>(null);
-  const [modalMedia, setModalMedia] = useState<'screenshot' | 'wallpaper'>('screenshot');
+  const [modalMedia, setModalMedia] = useState<'screenshot' | 'agent' | 'wallpaper'>('screenshot');
   const [modalDeskLight, setModalDeskLight] = useState(false);
   const [hoveredSwatch, setHoveredSwatch] = useState<{ label: string; hex: string } | null>(null);
 
@@ -280,7 +281,8 @@ export const GalleryHub: FC<GalleryHubProps> = ({
 
   useEffect(() => {
     if (!selected) return;
-    setModalMedia('screenshot');
+    const isAgentOnly = selected.category === 'agent' && Boolean(selected.preview.previews?.agent);
+    setModalMedia(isAgentOnly ? 'agent' : 'screenshot');
     setModalDeskLight(selected.appearance === 'light');
     setHoveredSwatch(null);
     if (!selected.builtin && !updatesMap && sourceUrl) {
@@ -339,13 +341,14 @@ export const GalleryHub: FC<GalleryHubProps> = ({
     () =>
       filterAndSortGallery(allEntries, {
         scope: 'all',
+        category,
         query,
         appearance,
         onlyShader,
         onlyWallpaper,
         sort,
       }),
-    [allEntries, query, appearance, onlyShader, onlyWallpaper, sort],
+    [allEntries, category, query, appearance, onlyShader, onlyWallpaper, sort],
   );
 
   const copyText = (key: string, text: string) => {
@@ -521,7 +524,31 @@ export const GalleryHub: FC<GalleryHubProps> = ({
           <div className="flex items-center gap-5 sm:gap-6 overflow-x-auto">
             {(
               [
-                ['all', isZh ? '全部' : 'All'],
+                ['all', isZh ? '全部场景' : 'All'],
+                ['terminal', isZh ? '普通终端' : 'Terminal'],
+                ['agent', 'Coding Agent'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                className="kg-tab"
+                aria-pressed={category === key}
+                onClick={() => setCategory(key)}
+              >
+                {label}
+              </button>
+            ))}
+
+            <span
+              className="h-3.5 w-px mb-3 shrink-0"
+              style={{ background: 'var(--kg-hairline-strong)' }}
+              aria-hidden="true"
+            />
+
+            {(
+              [
+                ['all', isZh ? '全部明暗' : 'Any tone'],
                 ['dark', isZh ? '暗色' : 'Dark'],
                 ['light', isZh ? '浅色' : 'Light'],
               ] as const
@@ -715,6 +742,17 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                         >
                           {item.name}
                         </h2>
+                        {item.category && item.category !== 'terminal' && (
+                          <span
+                            className="kg-mono text-[10px] px-1.5 py-[1px] rounded-[2px] shrink-0 uppercase tracking-[0.06em]"
+                            style={{
+                              border: '1px solid var(--kg-hairline-strong)',
+                              color: 'var(--kg-accent)',
+                            }}
+                          >
+                            {item.category === 'agent' ? 'AGENT' : 'BOTH'}
+                          </span>
+                        )}
                       </div>
 
                       <button
@@ -856,9 +894,16 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                     className="w-full max-h-[520px] object-contain shadow-2xl block"
                     style={{ borderRadius: '2px' }}
                   />
-                ) : selected.preview.thumbUrl ? (
+                ) : modalMedia === 'agent' && selected.preview.previews?.agent ? (
                   <img
-                    src={selected.preview.thumbUrl}
+                    src={selected.preview.previews.agent}
+                    alt={`${selected.name} Coding Agent TUI screenshot`}
+                    className="w-full max-h-[520px] object-contain shadow-2xl block"
+                    style={{ borderRadius: '2px' }}
+                  />
+                ) : selected.preview.previews?.terminal || selected.preview.thumbUrl ? (
+                  <img
+                    src={selected.preview.previews?.terminal || selected.preview.thumbUrl || ''}
                     alt={`${selected.name} terminal screenshot`}
                     className="w-full max-h-[520px] object-contain shadow-2xl block"
                     style={{ borderRadius: '2px' }}
@@ -892,8 +937,31 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                           : undefined,
                     }}
                   >
-                    {isZh ? '实机终端截图' : 'Terminal capture'}
+                    {selected.category === 'agent' && !selected.preview.previews?.terminal
+                      ? isZh
+                        ? 'Agent 实机截图'
+                        : 'Agent capture'
+                      : isZh
+                        ? '实机终端截图'
+                        : 'Terminal capture'}
                   </button>
+                  {selected.preview.previews?.agent && (
+                    <button
+                      type="button"
+                      onClick={() => setModalMedia('agent')}
+                      className="bg-transparent border-0 p-0 cursor-pointer font-medium"
+                      style={{
+                        color:
+                          modalMedia === 'agent'
+                            ? modalDeskLight
+                              ? '#0B0F17'
+                              : '#EFF3FA'
+                            : undefined,
+                      }}
+                    >
+                      {isZh ? 'Agent TUI 预览' : 'Agent TUI capture'}
+                    </button>
+                  )}
                   {selected.preview.wallpaperUrl && (
                     <button
                       type="button"
@@ -1102,6 +1170,31 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                           selected.capabilities.wcagGrade || 'AA'
                         }`,
                       ],
+                      [
+                        isZh ? '主题分类' : 'Category',
+                        selected.category === 'agent'
+                          ? 'Coding Agent (agent)'
+                          : selected.category === 'universal'
+                            ? isZh
+                              ? '通用：终端 + Agent'
+                              : 'Universal (terminal + agent)'
+                            : isZh
+                              ? '普通终端 (terminal)'
+                              : 'Terminal',
+                      ],
+                      ...(selected.tunedFor && selected.tunedFor.length > 0
+                        ? ([
+                            [isZh ? '专项调优' : 'Tuned for', selected.tunedFor.join(' · ')],
+                          ] as Array<[string, string]>)
+                        : []),
+                      ...(selected.capabilities.supportsTransparent
+                        ? ([
+                            [
+                              isZh ? 'Agent 透底' : 'Agent surface',
+                              isZh ? '支持透出终端壁纸与 Shader' : 'Transparent backdrop ready',
+                            ],
+                          ] as Array<[string, string]>)
+                        : []),
                       [
                         isZh ? '动态 Shader' : 'Live shader',
                         selected.capabilities.hasShader

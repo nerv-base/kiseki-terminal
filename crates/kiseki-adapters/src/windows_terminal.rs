@@ -13,8 +13,8 @@ use jsonc_parser::cst::{CstArray, CstInputValue, CstObject, CstRootNode};
 use jsonc_parser::{CollectOptions, ParseOptions};
 use kiseki_compiler::marker::{MARKER_BEGIN, MARKER_END};
 use kiseki_compiler::windows_terminal::{
-    managed_leaves, WtVisualPayload, FORBIDDEN_KEYS, MANAGED_DEFAULTS_KEYS, MANAGED_NESTED_KEYS,
-    OWNED_PREFIX,
+    managed_leaves, WtAgentProfilePayload, WtVisualPayload, AGENT_PROFILE_GUID,
+    AGENT_SCHEME_PREFIX, FORBIDDEN_KEYS, MANAGED_DEFAULTS_KEYS, MANAGED_NESTED_KEYS, OWNED_PREFIX,
 };
 use kiseki_platform::{PathKind, Platform, ReloadOutcome};
 use kiseki_types::{CapabilityFlags, Diagnostic, EnvContext, KisekiError, OsKind, Result};
@@ -197,7 +197,15 @@ impl Adapter for WindowsTerminalAdapter {
         else {
             return Ok(plan);
         };
-        let payload = WtVisualPayload::from_json(payload_raw)?;
+        let mut payload = WtVisualPayload::from_json(payload_raw)?;
+        if ctx.options.agent_terminal_profile {
+            if let Some(agent_raw) = ctx
+                .artifacts
+                .get(kiseki_compiler::artifact_names::AGENTS_WT_PROFILE_JSON)
+            {
+                payload.agent_profile = Some(WtAgentProfilePayload::from_json(agent_raw)?);
+            }
+        }
         plan.diagnostics.extend(payload.lint());
 
         let host_writes = ctx.options.host_writes_allowed(ctx.env);
@@ -507,6 +515,20 @@ pub fn patch_settings(original: &str, payload: &WtVisualPayload) -> Result<Strin
     let profiles = child_object(&object, "profiles")?;
     let defaults = child_object(&profiles, "defaults")?;
 
+    // Optional dedicated `Kiseki Agent` scheme & profile (RFC-0007 §5.3).
+    if let Some(agent_profile) = payload.agent_profile.as_ref() {
+        upsert_owned_array_entry(
+            &object,
+            "schemes",
+            &agent_profile.scheme,
+            AGENT_SCHEME_PREFIX,
+        )?;
+        upsert_profile_by_guid(&profiles, &agent_profile.profile, AGENT_PROFILE_GUID)?;
+    } else {
+        remove_owned_array_entries(&object, "schemes", AGENT_SCHEME_PREFIX);
+        remove_profile_by_guid(&profiles, AGENT_PROFILE_GUID);
+    }
+
     // --- 1. Leaf-managed objects -----------------------------------------
     for (parent, leaves) in MANAGED_NESTED_KEYS {
         let wanted = payload.defaults.get(*parent).and_then(Value::as_object);
@@ -658,9 +680,11 @@ pub fn restore_settings(original: &str, baseline: &WtBaseline) -> Result<String>
     let object = object_root(&root)?;
 
     restore_owned_array(&object, "schemes", &baseline.schemes)?;
+    remove_owned_array_entries(&object, "schemes", AGENT_SCHEME_PREFIX);
     restore_owned_array(&object, "themes", &baseline.themes)?;
 
     if let Some(profiles) = object.get("profiles").and_then(|property| property.object_value()) {
+        remove_profile_by_guid(&profiles, AGENT_PROFILE_GUID);
         if let Some(defaults) = profiles.get("defaults").and_then(|property| property.object_value()) {
             // --- 1. Leaf-managed objects ---------------------------------
             for (parent, leaves) in MANAGED_NESTED_KEYS {
@@ -777,6 +801,81 @@ fn restore_owned_array(object: &CstObject, key: &str, entries: &[Value]) -> Resu
     Ok(())
 }
 
+fn remove_owned_array_entries(object: &CstObject, key: &str, prefix: &str) {
+    let Some(array) = object.get(key).and_then(|p| p.array_value()) else {
+        return;
+    };
+    let stale: Vec<_> = array
+        .elements()
+        .into_iter()
+        .filter(|node| {
+            node.to_serde_value()
+                .and_then(|value| {
+                    value
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(|name| name.starts_with(prefix))
+                })
+                .unwrap_or(false)
+        })
+        .collect();
+    for node in stale {
+        node.remove();
+    }
+}
+
+fn upsert_profile_by_guid(profiles: &CstObject, profile: &Value, guid: &str) -> Result<()> {
+    let list: CstArray = match profiles.get("list") {
+        Some(property) => property.array_value().ok_or_else(|| {
+            KisekiError::adapter(
+                "windows-terminal",
+                "`profiles.list` exists but is not an array; refusing to replace user data",
+            )
+        })?,
+        None => profiles.array_value_or_set("list"),
+    };
+    let stale: Vec<_> = list
+        .elements()
+        .into_iter()
+        .filter(|node| {
+            node.to_serde_value()
+                .and_then(|v| {
+                    v.get("guid")
+                        .and_then(Value::as_str)
+                        .map(|g| g.eq_ignore_ascii_case(guid))
+                })
+                .unwrap_or(false)
+        })
+        .collect();
+    for node in stale {
+        node.remove();
+    }
+    list.append(to_cst(profile));
+    Ok(())
+}
+
+fn remove_profile_by_guid(profiles: &CstObject, guid: &str) {
+    let Some(list) = profiles.get("list").and_then(|p| p.array_value()) else {
+        return;
+    };
+    let stale: Vec<_> = list
+        .elements()
+        .into_iter()
+        .filter(|node| {
+            node.to_serde_value()
+                .and_then(|v| {
+                    v.get("guid")
+                        .and_then(Value::as_str)
+                        .map(|g| g.eq_ignore_ascii_case(guid))
+                })
+                .unwrap_or(false)
+        })
+        .collect();
+    for node in stale {
+        node.remove();
+    }
+}
+
 /// Scans `profiles.list[*]` for per-profile visual overrides.
 pub fn detect_profile_conflicts(settings: &str) -> Vec<ProfileConflict> {
     let result = match jsonc_parser::parse_to_ast(
@@ -811,6 +910,12 @@ pub fn detect_profile_conflicts(settings: &str) -> Vec<ProfileConflict> {
         let Some(profile) = profile.as_object() else {
             continue;
         };
+        if profile
+            .get_string("guid")
+            .is_some_and(|g| g.value.eq_ignore_ascii_case(AGENT_PROFILE_GUID))
+        {
+            continue;
+        }
         let name = profile
             .get_string("name")
             .map(|name| name.value.to_string())

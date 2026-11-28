@@ -10,15 +10,19 @@ pub mod security;
 pub mod tokens;
 pub mod validate;
 
-pub use derive::{derive_diff, derive_syntax, derive_ui};
-pub use lint::{lint_contrast, ContrastCheck, ContrastReport};
+pub use derive::{derive_agent, derive_diff, derive_markdown, derive_syntax, derive_ui};
+pub use lint::{lint_agent_contrast, lint_contrast, ContrastCheck, ContrastReport};
 pub use resolve::{Composition, ResolvedTheme, UserOverrides};
 pub use tokens::{
-    AccentTokens, AnsiTokens, AtmosphereTokens, Author, CodeSafeZone, CursorShape, DiffTokens, FastfetchOverrides,
-    FastfetchFieldLabels, FontWeight, InteractionTokens, LayerKind, OverrideTokens, Padding, PaletteTokens, PartialDiffTokens,
-    PartialSyntaxTokens, PartialUiTokens, PromptOverrides, PromptPreset, Provenance, SemanticTokens, ShaderAtmosphere,
-    ShaderParamValue, SurfaceTokens, SyntaxTokens, TextTokens, ThemeManifest, ThemePack, ThemeTokens, TypographyTokens,
-    UiTokens, WallpaperAlignment, WallpaperAtmosphere, WallpaperFit, WindowAtmosphere, SCHEMA_VERSION,
+    AccentTokens, AgentTokenSurfaceMode, AgentTokens, AnsiTokens, AtmosphereTokens, Author,
+    ClaudeCodeBase, ClaudeCodeOverrides, CodeSafeZone, CursorShape, DiffTokens,
+    FastfetchFieldLabels, FastfetchOverrides, FontWeight, InteractionTokens, LayerKind,
+    ManifestPreviews, MarkdownTokens, OpenCodeOverrides, OverrideTokens, Padding, PaletteTokens,
+    PartialAgentTokens, PartialDiffTokens, PartialMarkdownTokens, PartialSyntaxTokens,
+    PartialUiTokens, PiOverrides, PromptOverrides, PromptPreset, Provenance, SemanticTokens,
+    ShaderAtmosphere, ShaderParamValue, SurfaceTokens, SyntaxTokens, TextTokens, ThemeManifest,
+    ThemePack, ThemeTokens, TypographyTokens, UiTokens, WallpaperAlignment, WallpaperAtmosphere,
+    WallpaperFit, WindowAtmosphere, SCHEMA_VERSION,
 };
 pub use validate::{validate_manifest, validate_pack, validate_tokens, PackAssets, ValidationOutcome};
 
