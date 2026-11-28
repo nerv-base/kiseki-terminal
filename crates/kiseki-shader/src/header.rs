@@ -5,6 +5,7 @@
 //! and `kiseki compose` only need to re-emit this header.
 
 use kiseki_schema::ResolvedTheme;
+use kiseki_types::Appearance;
 
 /// The shader language a header is generated for.
 ///
@@ -82,6 +83,10 @@ pub fn build_header(theme: &ResolvedTheme, params: HeaderParams, language: Shade
         "#define KISEKI_NARROW_FADE_ASPECT {:.4}\n",
         theme.narrow_fade_aspect()
     ));
+    out.push_str(&format!(
+        "#define KISEKI_IS_LIGHT {}\n",
+        u8::from(theme.appearance == Appearance::Light)
+    ));
 
     // Theme custom params, sorted by name for reproducible output.
     if let Some(shader) = theme.atmosphere.shader.as_ref() {
@@ -110,7 +115,13 @@ float kiseki_bg_mask(vec4 term, vec2 uv) {
     float diff = length(unpremul - KISEKI_BASE_BG);
     float luma = dot(unpremul, vec3(0.299, 0.587, 0.114));
     float codeZone = 1.0 - smoothstep(KISEKI_SAFE_ZONE_END_X - 0.02, KISEKI_SAFE_ZONE_END_X + 0.18, uv.x);
+#if KISEKI_IS_LIGHT == 1
+    float baseLuma = dot(KISEKI_BASE_BG, vec3(0.299, 0.587, 0.114));
+    float lumaDelta = max(baseLuma - luma, 0.0);
+    float glyph = smoothstep(0.14, 0.42, lumaDelta) * smoothstep(0.18, 0.42, diff);
+#else
     float glyph = smoothstep(0.22, 0.48, luma) * smoothstep(0.18, 0.42, diff);
+#endif
     return 1.0 - glyph * mix(0.42, 0.88, codeZone);
 }
 
@@ -191,6 +202,7 @@ mod tests {
             "KISEKI_WINDOW_ALPHA",
             "KISEKI_SAFE_ZONE_END_X",
             "KISEKI_NARROW_FADE_ASPECT",
+            "KISEKI_IS_LIGHT",
             "KISEKI_PARAM_SCAN_PERIOD_SEC",
             "KISEKI_PARAM_GLITCH_INTERVAL_SEC",
             "KISEKI_PARAM_HEARTBEAT_HZ",

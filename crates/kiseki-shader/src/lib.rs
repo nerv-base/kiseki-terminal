@@ -12,6 +12,7 @@ pub mod glsl;
 pub mod header;
 pub mod hlsl;
 pub mod lint;
+pub mod parity;
 pub mod report;
 
 pub use budget::Budget;
@@ -19,4 +20,5 @@ pub use glsl::{compile_glsl, compile_glsl_for, lint_glsl_source, validate_glsl, 
 pub use header::{build_header, HeaderParams, ShaderLanguage};
 pub use hlsl::{compile_hlsl, compile_hlsl_for, lint_hlsl_source, validate_hlsl, HlslProgram};
 pub use lint::{lint_source, SourceLint};
+pub use parity::check_shader_parity;
 pub use report::{ShaderReport, ShaderStage};

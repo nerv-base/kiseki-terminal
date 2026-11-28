@@ -102,6 +102,17 @@ pub fn render(
         CursorShape::Underline => "Underline",
     };
     out.push_str(&format!("\n[cursor.style]\nshape = {}\n", toml_string(shape)));
+    if let Some(blink) = theme
+        .overrides
+        .as_ref()
+        .and_then(|overrides| overrides.terminal.as_ref())
+        .and_then(|terminal| terminal.cursor_blink)
+    {
+        out.push_str(&format!(
+            "blinking = {}\n",
+            toml_string(if blink { "On" } else { "Off" })
+        ));
+    }
 
     out
 }

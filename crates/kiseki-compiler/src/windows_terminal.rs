@@ -41,7 +41,7 @@ pub const MANAGED_DEFAULTS_KEYS: &[&str] = &[
 /// Every other property inside these objects belongs to the user and must
 /// survive a patch (`font.features`, `font.axes`, ...) along with its comments.
 pub const MANAGED_NESTED_KEYS: &[(&str, &[&str])] = &[
-    ("font", &["face", "size", "weight"]),
+    ("font", &["face", "size", "cellHeight", "weight"]),
     ("unfocusedAppearance", &["opacity"]),
 ];
 
@@ -82,6 +82,9 @@ pub struct WtVisualPayload {
     /// Value for the top-level `theme` key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top_level_theme: Option<String>,
+    /// Value for the top-level `useMica` key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_level_use_mica: Option<bool>,
 }
 
 impl WtVisualPayload {
@@ -200,6 +203,9 @@ pub fn build(
     if let Some(size) = theme.typography.size_pt {
         font.insert("size".to_string(), json!(size));
     }
+    if let Some(line_height) = theme.typography.line_height {
+        font.insert("cellHeight".to_string(), json!(format!("{line_height:.2}")));
+    }
     if let Some(weight) = theme.typography.weight {
         font.insert("weight".to_string(), json!(wt_weight(weight)));
     }
@@ -276,6 +282,12 @@ pub fn build(
         }
     }
 
+    let top_level_use_mica = theme
+        .atmosphere
+        .window
+        .as_ref()
+        .map(|window| window.use_mica);
+
     WtVisualPayload {
         schema_version: 1,
         theme_id: theme.id.to_string(),
@@ -283,6 +295,7 @@ pub fn build(
         ui_theme: Some(ui_theme),
         defaults,
         top_level_theme: Some(scheme_name),
+        top_level_use_mica,
     }
 }
 
@@ -368,6 +381,7 @@ mod tests {
         let payload = build(&theme(RenderingProfile::Balanced), &["Maple Mono NF CN".into()], None, None);
         assert_eq!(payload.defaults["font"]["face"], "Maple Mono NF CN");
         assert_eq!(payload.defaults["font"]["size"], 12.0);
+        assert_eq!(payload.defaults["font"]["cellHeight"], "1.26");
         assert_eq!(payload.defaults["font"]["weight"], "normal");
         assert_eq!(payload.defaults["cursorShape"], "filledBox");
         assert_eq!(payload.defaults["opacity"], 95);

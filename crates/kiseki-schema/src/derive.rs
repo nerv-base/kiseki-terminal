@@ -77,15 +77,22 @@ pub fn derive_ui(palette: &PaletteTokens, authored: Option<&PartialUiTokens>) ->
     let pick = |authored: Option<Color>, derived: Color| authored.unwrap_or(derived);
 
     let crust_lightness = surfaces.crust.to_oklch().l;
+    let is_light = surfaces.base.to_oklch().l >= 0.5;
+    let unfocused_tab_bar = if is_light {
+        // Light palettes would turn muddy grey under a 0.8x multiplier; step
+        // gently downward on the lightness axis to stay perceptually light.
+        surfaces
+            .crust
+            .with_oklch_lightness((crust_lightness - 0.04).clamp(0.0, 1.0))
+    } else {
+        surfaces.crust.with_oklch_lightness(crust_lightness * 0.8)
+    };
 
     UiTokens {
         window_frame: pick(authored.window_frame, surfaces.surface2),
         window_frame_unfocused: pick(authored.window_frame_unfocused, surfaces.surface2.mix_oklch(surfaces.base, 0.5)),
         tab_bar_bg: pick(authored.tab_bar_bg, surfaces.crust),
-        tab_bar_unfocused_bg: pick(
-            authored.tab_bar_unfocused_bg,
-            surfaces.crust.with_oklch_lightness(crust_lightness * 0.8),
-        ),
+        tab_bar_unfocused_bg: pick(authored.tab_bar_unfocused_bg, unfocused_tab_bar),
         tab_active_bg: pick(authored.tab_active_bg, surfaces.surface0),
         tab_active_fg: pick(authored.tab_active_fg, text.primary),
         tab_inactive_bg: pick(authored.tab_inactive_bg, surfaces.mantle),

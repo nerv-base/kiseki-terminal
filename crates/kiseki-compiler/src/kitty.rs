@@ -52,7 +52,7 @@ pub fn render_with_scale(
     out.push_str(&format!("active_tab_background {}\n", ui.tab_active_bg));
     out.push_str(&format!("inactive_tab_foreground {}\n", ui.tab_inactive_fg));
     out.push_str(&format!("inactive_tab_background {}\n", ui.tab_inactive_bg));
-    out.push_str(&format!("tab_bar_background {}\n", palette.surfaces.crust));
+    out.push_str(&format!("tab_bar_background {}\n", ui.tab_bar_bg));
 
     // ANSI 16-colour palette
     out.push('\n');
@@ -66,12 +66,14 @@ pub fn render_with_scale(
         "background_opacity {:.4}\n",
         theme.window_opacity.clamp(0.0, 1.0)
     ));
-    let blur = theme
+    let blur_radius = theme
         .atmosphere
         .window
         .as_ref()
-        .is_some_and(|window| window.blur);
-    out.push_str(&format!("background_blur {}\n", if blur { 20 } else { 0 }));
+        .filter(|window| window.blur)
+        .map(|window| window.blur_radius.unwrap_or(20))
+        .unwrap_or(0);
+    out.push_str(&format!("background_blur {blur_radius}\n"));
     if let Some(padding) = theme
         .atmosphere
         .window
@@ -100,6 +102,10 @@ pub fn render_with_scale(
         };
         out.push_str(&format!("font_size {effective:.2}\n"));
     }
+    if let Some(line_height) = theme.typography.line_height {
+        let cell_pct = (line_height * 100.0).round() as u32;
+        out.push_str(&format!("modify_font cell_height {cell_pct}%\n"));
+    }
     match theme.typography.ligatures {
         Some(true) => out.push_str("disable_ligatures never\n"),
         Some(false) => out.push_str("disable_ligatures always\n"),
@@ -114,6 +120,17 @@ pub fn render_with_scale(
         .and_then(|terminal| terminal.cursor_shape)
         .unwrap_or(CursorShape::Block);
     out.push_str(&format!("cursor_shape {}\n", kitty_cursor(cursor)));
+    if let Some(blink) = theme
+        .overrides
+        .as_ref()
+        .and_then(|overrides| overrides.terminal.as_ref())
+        .and_then(|terminal| terminal.cursor_blink)
+    {
+        out.push_str(&format!(
+            "cursor_blink_interval {}\n",
+            if blink { -1 } else { 0 }
+        ));
+    }
 
     // Static wallpaper (Kitty blends `background` over the image via `background_tint`)
     out.push('\n');

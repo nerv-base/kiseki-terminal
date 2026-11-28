@@ -49,6 +49,10 @@ pub struct WtBaseline {
     pub themes: Vec<Value>,
     pub top_level_theme_present: bool,
     pub top_level_theme: Option<Value>,
+    #[serde(default)]
+    pub top_level_use_mica_present: bool,
+    #[serde(default)]
+    pub top_level_use_mica: Option<Value>,
 }
 
 /// Version of the baseline document. Bumped when the key layout changes.
@@ -575,6 +579,13 @@ pub fn patch_settings(original: &str, payload: &WtVisualPayload) -> Result<Strin
             object.append("theme", CstInputValue::String(theme.clone()));
         }
     }
+    if let Some(use_mica) = payload.top_level_use_mica {
+        if let Some(property) = object.get("useMica") {
+            property.set_value(CstInputValue::Bool(use_mica));
+        } else {
+            object.append("useMica", CstInputValue::Bool(use_mica));
+        }
+    }
 
     Ok(root.to_string())
 }
@@ -635,6 +646,8 @@ pub fn capture_baseline(
         themes: owned(value.get("themes")),
         top_level_theme_present: value.get("theme").is_some(),
         top_level_theme: value.get("theme").cloned(),
+        top_level_use_mica_present: value.get("useMica").is_some(),
+        top_level_use_mica: value.get("useMica").cloned(),
     }
 }
 
@@ -711,6 +724,21 @@ pub fn restore_settings(original: &str, baseline: &WtBaseline) -> Result<String>
         }
         _ => {
             if let Some(property) = object.get("theme") {
+                property.remove();
+            }
+        }
+    }
+
+    match (&baseline.top_level_use_mica_present, &baseline.top_level_use_mica) {
+        (true, Some(use_mica)) => {
+            if let Some(property) = object.get("useMica") {
+                property.set_value(to_cst(use_mica));
+            } else {
+                object.append("useMica", to_cst(use_mica));
+            }
+        }
+        _ => {
+            if let Some(property) = object.get("useMica") {
                 property.remove();
             }
         }
@@ -970,6 +998,7 @@ mod tests {
         let restored_value = parse_value(&restored).unwrap();
         assert_eq!(restored_value["profiles"]["defaults"], original_value["profiles"]["defaults"]);
         assert_eq!(restored_value["theme"], original_value["theme"]);
+        assert_eq!(restored_value.get("useMica"), original_value.get("useMica"));
         // Only the user's own scheme remains.
         let schemes = restored_value["schemes"].as_array().unwrap();
         assert_eq!(schemes.len(), 1);
@@ -1076,6 +1105,7 @@ mod tests {
         let defaults = &value["profiles"]["defaults"];
         assert_eq!(defaults["font"]["face"], "JetBrainsMono Nerd Font");
         assert_eq!(defaults["font"]["size"], 12.0);
+        assert_eq!(defaults["font"]["cellHeight"], "1.26");
         assert_eq!(defaults["font"]["weight"], "normal");
         // Siblings and their comments survive untouched.
         assert_eq!(defaults["font"]["features"]["calt"], true);
@@ -1092,6 +1122,7 @@ mod tests {
         let defaults = &value["profiles"]["defaults"];
         assert_eq!(defaults["font"]["face"], "Cascadia Code");
         assert!(defaults["font"].get("size").is_none());
+        assert!(defaults["font"].get("cellHeight").is_none());
         assert!(defaults["font"].get("weight").is_none());
         assert_eq!(defaults["font"]["features"]["calt"], true);
         assert_eq!(defaults["unfocusedAppearance"]["opacity"], 40);

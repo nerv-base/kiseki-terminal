@@ -37,7 +37,7 @@ pub const MAX_IMAGE_HEADER_BYTES: usize = 64 * 1024;
 /// Largest width or height a pack image may declare.
 pub const MAX_IMAGE_DIMENSION: u32 = 8192;
 /// Bump whenever validation rules or cache serialization change.
-const VALIDATION_CACHE_VERSION: u32 = 2;
+const VALIDATION_CACHE_VERSION: u32 = 3;
 
 /// Which rendering profiles `naga` should validate during a pack check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -587,6 +587,12 @@ pub(crate) fn validate_theme_dir_with_assets(
     // --- 5. Images: bounded header parsing, no full decode ------------------
     check_image_headers_from_heads(&image_heads, &mut validation);
 
+    let balanced = ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
+    if let (Some(glsl_src), Some(hlsl_src)) = (glsl.as_deref(), hlsl.as_deref()) {
+        let parity = kiseki_shader::check_shader_parity(&balanced, glsl_src, hlsl_src);
+        validation.diagnostics.extend(parity);
+    }
+
     let pack_diagnostics = validation.diagnostics.clone();
 
     // --- 6. Shaders: validate declared profiles or only the active profile ---
@@ -634,7 +640,6 @@ pub(crate) fn validate_theme_dir_with_assets(
     }
 
     // --- 7. Contrast -------------------------------------------------------
-    let balanced = ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
     let contrast = lint_contrast(&balanced.palette, Some(&balanced.syntax));
     validation
         .diagnostics

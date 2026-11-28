@@ -15,6 +15,7 @@ pub mod ghostty;
 pub mod iterm2;
 pub mod kitty;
 pub mod marker;
+pub mod parity;
 pub mod prompt;
 pub mod shell;
 pub mod tier2;
@@ -566,7 +567,7 @@ mod tests {
         let output = compile_at(RenderingProfile::Accessibility);
         let ghostty = output.artifacts.get("ghostty.conf").unwrap();
         assert!(!ghostty.contains("background-image"));
-        assert!(!ghostty.contains("background-blur = true"));
+        assert!(!ghostty.contains("background-blur"));
         assert!(ghostty.contains("background-opacity = 1.0000"));
     }
 

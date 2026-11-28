@@ -7,7 +7,7 @@
 
 use std::path::Path;
 
-use kiseki_schema::{CursorShape, ResolvedTheme};
+use kiseki_schema::{CursorShape, ResolvedTheme, WallpaperAlignment, WallpaperFit};
 use kiseki_types::Diagnostic;
 
 use crate::marker::{find_marker_block, remove_marker_block, upsert_marker_block};
@@ -74,7 +74,7 @@ pub fn render(
     }
     out.push_str("    },\n");
     out.push_str("    tab_bar = {\n");
-    out.push_str(&format!("      background = {},\n", lua_string(&palette.surfaces.crust.to_hex())));
+    out.push_str(&format!("      background = {},\n", lua_string(&ui.tab_bar_bg.to_hex())));
     out.push_str(&format!(
         "      active_tab = {{ bg_color = {}, fg_color = {} }},\n",
         lua_string(&ui.tab_active_bg.to_hex()),
@@ -105,25 +105,33 @@ pub fn render(
         };
         out.push_str(&format!("  config.font_size = {effective:.2}\n"));
     }
+    if let Some(line_height) = theme.typography.line_height {
+        out.push_str(&format!("  config.line_height = {line_height:.2}\n"));
+    }
     if theme.typography.ligatures == Some(false) {
         out.push_str("  config.harfbuzz_features = { 'calt=0', 'clig=0', 'liga=0' }\n");
     }
 
     // Window & cursor
+    let window_opacity = theme.window_opacity.clamp(0.0, 1.0);
     out.push_str(&format!(
-        "  config.window_background_opacity = {:.4}\n",
-        theme.window_opacity.clamp(0.0, 1.0)
+        "  config.window_background_opacity = {window_opacity:.4}\n",
     ));
     if let Some(window) = theme.atmosphere.window.as_ref() {
-        if window.blur {
-            out.push_str("  config.macos_window_background_blur = 20\n");
-        }
+        let blur_radius = if window.blur {
+            window.blur_radius.unwrap_or(20)
+        } else {
+            0
+        };
+        out.push_str(&format!("  config.macos_window_background_blur = {blur_radius}\n"));
         if let Some(padding) = window.padding {
             out.push_str(&format!(
                 "  config.window_padding = {{ left = {}, right = {}, top = {}, bottom = {} }}\n",
                 padding.x, padding.x, padding.y, padding.y
             ));
         }
+    } else {
+        out.push_str("  config.macos_window_background_blur = 0\n");
     }
     let cursor = theme
         .overrides
@@ -142,23 +150,73 @@ pub fn render(
         lua_string(wezterm_cursor(cursor, blink))
     ));
 
-    // Wallpaper
+    // Wallpaper: composite over `surfaces.base` via layered `config.background`
+    // so `wallpaper_opacity` blends toward the theme canvas (matching Ghostty,
+    // Kitty, iTerm2 and Windows Terminal on both dark and light themes) instead
+    // of darkening toward black via HSB brightness.
     if let Some(wallpaper) = wallpaper.filter(|_| theme.wallpaper_opacity.is_none_or(|o| o > 0.0)) {
         let opacity = theme.wallpaper_opacity.unwrap_or(0.5).clamp(0.0, 1.0);
+        let wallpaper_tokens = theme.atmosphere.wallpaper.as_ref();
+        let (width, height) = wezterm_fit(
+            wallpaper_tokens
+                .and_then(|w| w.fit)
+                .unwrap_or(WallpaperFit::Cover),
+        );
+        let (h_align, v_align) = wezterm_alignment(
+            wallpaper_tokens
+                .and_then(|w| w.alignment)
+                .unwrap_or(WallpaperAlignment::Center),
+        );
+        out.push_str("  config.window_background_image = nil\n");
+        out.push_str("  config.background = {\n");
+        out.push_str("    {\n");
         out.push_str(&format!(
-            "  config.window_background_image = {}\n",
+            "      source = {{ Color = {} }},\n",
+            lua_string(&palette.surfaces.base.to_hex())
+        ));
+        out.push_str("      width = \"100%\",\n");
+        out.push_str("      height = \"100%\",\n");
+        out.push_str(&format!("      opacity = {window_opacity:.4},\n"));
+        out.push_str("    },\n");
+        out.push_str("    {\n");
+        out.push_str(&format!(
+            "      source = {{ File = {} }},\n",
             lua_string(&wallpaper.to_string_lossy())
         ));
-        out.push_str(&format!(
-            "  config.window_background_image_hsb = {{ brightness = {:.4}, hue = 1.0, saturation = 1.0 }}\n",
-            opacity.max(0.05)
-        ));
+        out.push_str(&format!("      width = {},\n", lua_string(width)));
+        out.push_str(&format!("      height = {},\n", lua_string(height)));
+        out.push_str("      repeat_x = \"NoRepeat\",\n");
+        out.push_str("      repeat_y = \"NoRepeat\",\n");
+        out.push_str(&format!("      horizontal_align = {},\n", lua_string(h_align)));
+        out.push_str(&format!("      vertical_align = {},\n", lua_string(v_align)));
+        out.push_str(&format!("      opacity = {opacity:.4},\n"));
+        out.push_str("    },\n");
+        out.push_str("  }\n");
     } else {
         out.push_str("  config.window_background_image = nil\n");
+        out.push_str("  config.background = nil\n");
     }
 
     out.push_str("end\n");
     out
+}
+
+fn wezterm_fit(fit: WallpaperFit) -> (&'static str, &'static str) {
+    match fit {
+        WallpaperFit::Cover => ("Cover", "Cover"),
+        WallpaperFit::Contain => ("Contain", "Contain"),
+        WallpaperFit::Fill => ("100%", "100%"),
+    }
+}
+
+fn wezterm_alignment(alignment: WallpaperAlignment) -> (&'static str, &'static str) {
+    match alignment {
+        WallpaperAlignment::Center => ("Center", "Middle"),
+        WallpaperAlignment::TopLeft => ("Left", "Top"),
+        WallpaperAlignment::TopRight => ("Right", "Top"),
+        WallpaperAlignment::BottomLeft => ("Left", "Bottom"),
+        WallpaperAlignment::BottomRight => ("Right", "Bottom"),
+    }
 }
 
 fn wezterm_cursor(shape: CursorShape, blink: bool) -> &'static str {
@@ -330,7 +388,13 @@ mod tests {
         assert!(lua.contains("return function(config)"));
         assert!(lua.contains("background = \"#0B090A\""));
         assert!(lua.contains("wezterm.font_with_fallback"));
-        assert!(lua.contains("window_background_image = \"/themes/nerv-eva/assets/wallpaper.png\""));
+        assert!(lua.contains("config.line_height = 1.26"));
+        assert!(lua.contains("config.macos_window_background_blur = 20"));
+        assert!(lua.contains("source = { Color = \"#0B090A\" }"));
+        assert!(lua.contains("source = { File = \"/themes/nerv-eva/assets/wallpaper.png\" }"));
+        assert!(lua.contains("horizontal_align = \"Right\""));
+        assert!(lua.contains("vertical_align = \"Bottom\""));
+        assert!(lua.contains("opacity = 0.7800"));
         assert!(lint(&lua).is_empty());
     }
 

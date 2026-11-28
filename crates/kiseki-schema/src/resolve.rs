@@ -121,7 +121,16 @@ pub struct ResolvedTheme {
 impl ResolvedTheme {
     /// Resolves a single theme at a profile with no composition or overrides.
     pub fn from_pack(pack: &ThemePack, profile: RenderingProfile) -> Self {
-        Self::build(pack, profile, &Composition::default(), &UserOverrides::default(), None, None, None)
+        Self::build(
+            pack,
+            pack.manifest.appearance,
+            profile,
+            &Composition::default(),
+            &UserOverrides::default(),
+            None,
+            None,
+            None,
+        )
     }
 
     /// Full resolution with composition, profile, user overrides and lint.
@@ -191,8 +200,11 @@ impl ResolvedTheme {
             .unwrap_or_else(default_typography);
         let overrides = overrides_pack.tokens.overrides.clone();
 
+        let appearance = palette_pack.manifest.appearance;
+
         Ok(Self::build(
             pack,
+            appearance,
             profile,
             composition,
             user,
@@ -205,6 +217,7 @@ impl ResolvedTheme {
     #[allow(clippy::too_many_arguments)]
     fn build(
         pack: &ThemePack,
+        appearance: Appearance,
         profile: RenderingProfile,
         _composition: &Composition,
         user: &UserOverrides,
@@ -324,7 +337,7 @@ impl ResolvedTheme {
         Self {
             id: pack.manifest.id.clone(),
             name: pack.manifest.name.clone(),
-            appearance: pack.manifest.appearance,
+            appearance,
             profile: effective_profile,
             requested_profile,
             declared_shader_profiles,
@@ -585,7 +598,7 @@ fn lift_away_from(subject: Color, anchor: Color, target: f64) -> Color {
         return subject;
     }
     let base = subject.to_oklch();
-    let brighten = anchor.relative_luminance() < 0.5;
+    let brighten = Color::WHITE.contrast_ratio(anchor) >= Color::BLACK.contrast_ratio(anchor);
     let mut low = if brighten { base.l } else { 0.0 };
     let mut high = if brighten { 1.0 } else { base.l };
     let mut best = subject;

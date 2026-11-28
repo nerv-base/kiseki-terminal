@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use kiseki_schema::{CursorShape, ResolvedTheme};
+use kiseki_schema::{CursorShape, ResolvedTheme, WallpaperFit};
 use kiseki_types::{Color, Diagnostic, KisekiError, Result};
 use serde_json::{json, Map, Value};
 
@@ -81,6 +81,9 @@ pub fn render(
             Value::String(format!("{primary} {size_fmt}")),
         );
     }
+    if let Some(line_height) = theme.typography.line_height {
+        profile.insert("Vertical Spacing".to_string(), json!(round4(line_height)));
+    }
     if let Some(ligatures) = theme.typography.ligatures {
         profile.insert("ASCII Ligatures".to_string(), Value::Bool(ligatures));
     }
@@ -95,7 +98,13 @@ pub fn render(
         .is_some_and(|window| window.blur);
     profile.insert("Blur".to_string(), Value::Bool(blur));
     if blur {
-        profile.insert("Blur Radius".to_string(), json!(16.0));
+        let radius = theme
+            .atmosphere
+            .window
+            .as_ref()
+            .and_then(|window| window.blur_radius)
+            .unwrap_or(16);
+        profile.insert("Blur Radius".to_string(), json!(f64::from(radius)));
     }
 
     // Cursor shape (0 = Underline, 1 = Vertical Bar, 2 = Box)
@@ -111,6 +120,14 @@ pub fn render(
         CursorShape::Block | CursorShape::BlockHollow => 2,
     };
     profile.insert("Cursor Type".to_string(), json!(cursor_type));
+    if let Some(blink) = theme
+        .overrides
+        .as_ref()
+        .and_then(|overrides| overrides.terminal.as_ref())
+        .and_then(|terminal| terminal.cursor_blink)
+    {
+        profile.insert("Blinking Cursor".to_string(), Value::Bool(blink));
+    }
 
     // Wallpaper
     if let Some(wallpaper) = wallpaper.filter(|_| theme.wallpaper_opacity.is_none_or(|o| o > 0.0)) {
@@ -121,8 +138,19 @@ pub fn render(
         );
         // iTerm2 `Blend` = 0 shows full image, 1 hides it completely.
         profile.insert("Blend".to_string(), json!(round4((1.0 - opacity).clamp(0.0, 1.0))));
-        // 2 = Aspect Fill (cover)
-        profile.insert("Background Image Mode".to_string(), json!(2));
+        // 0 = Stretch (fill), 2 = Aspect Fill (cover), 3 = Aspect Fit (contain)
+        let image_mode = match theme
+            .atmosphere
+            .wallpaper
+            .as_ref()
+            .and_then(|w| w.fit)
+            .unwrap_or(WallpaperFit::Cover)
+        {
+            WallpaperFit::Fill => 0,
+            WallpaperFit::Cover => 2,
+            WallpaperFit::Contain => 3,
+        };
+        profile.insert("Background Image Mode".to_string(), json!(image_mode));
     } else {
         profile.insert("Background Image Location".to_string(), Value::String(String::new()));
     }

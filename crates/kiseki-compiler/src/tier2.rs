@@ -51,7 +51,7 @@ pub fn render_neovim(theme: &ResolvedTheme) -> String {
         ("StatusLineNC", format!("{{ fg = '{}', bg = '{}' }}", p.text.muted, p.surfaces.crust)),
         ("TabLine", format!("{{ fg = '{}', bg = '{}' }}", u.tab_inactive_fg, u.tab_inactive_bg)),
         ("TabLineSel", format!("{{ fg = '{}', bg = '{}', bold = true }}", u.tab_active_fg, u.tab_active_bg)),
-        ("TabLineFill", format!("{{ bg = '{}' }}", p.surfaces.crust)),
+        ("TabLineFill", format!("{{ bg = '{}' }}", u.tab_bar_bg)),
         ("Pmenu", format!("{{ fg = '{}', bg = '{}' }}", p.text.primary, p.surfaces.surface0)),
         ("PmenuSel", format!("{{ fg = '{}', bg = '{}', bold = true }}", p.text.inverse, p.accents.primary)),
         ("Comment", format!("{{ fg = '{}', italic = true }}", s.comment)),
@@ -72,6 +72,7 @@ pub fn render_neovim(theme: &ResolvedTheme) -> String {
         ("DiffAdd", format!("{{ fg = '{}', bg = '{}' }}", d.add_fg, d.add_bg)),
         ("DiffDelete", format!("{{ fg = '{}', bg = '{}' }}", d.delete_fg, d.delete_bg)),
         ("DiffChange", format!("{{ fg = '{}', bg = '{}' }}", d.change_fg, d.change_bg)),
+        ("DiffText", format!("{{ fg = '{}', bg = '{}', bold = true }}", d.change_fg, d.inline_add_bg)),
         ("DiagnosticError", format!("{{ fg = '{}' }}", p.semantic.error)),
         ("DiagnosticWarn", format!("{{ fg = '{}' }}", p.semantic.warning)),
         ("DiagnosticInfo", format!("{{ fg = '{}' }}", p.semantic.info)),
@@ -446,9 +447,9 @@ pub fn render_delta(theme: &ResolvedTheme) -> String {
     out.push_str(&format!("    dark = {is_dark}\n"));
     out.push_str("    syntax-theme = Kiseki\n");
     out.push_str(&format!("    plus-style = syntax \"{}\"\n", d.add_bg));
-    out.push_str(&format!("    plus-emph-style = syntax \"{}\"\n", d.add_fg));
+    out.push_str(&format!("    plus-emph-style = syntax \"{}\"\n", d.inline_add_bg));
     out.push_str(&format!("    minus-style = syntax \"{}\"\n", d.delete_bg));
-    out.push_str(&format!("    minus-emph-style = syntax \"{}\"\n", d.delete_fg));
+    out.push_str(&format!("    minus-emph-style = syntax \"{}\"\n", d.inline_delete_bg));
     out.push_str(&format!("    line-numbers-plus-style = \"{}\"\n", d.add_fg));
     out.push_str(&format!("    line-numbers-minus-style = \"{}\"\n", d.delete_fg));
     out.push_str(&format!("    line-numbers-zero-style = \"{}\"\n", p.text.muted));

@@ -68,7 +68,10 @@ pub fn render_with_scale(
             out.push_str(&format!("unfocused-split-opacity = {:.4}\n", unfocused));
         }
         if window.blur {
-            out.push_str("background-blur = true\n");
+            match window.blur_radius.filter(|&radius| radius > 0) {
+                Some(radius) => out.push_str(&format!("background-blur = {radius}\n")),
+                None => out.push_str("background-blur = true\n"),
+            }
         }
         if let Some(padding) = window.padding {
             out.push_str(&format!("window-padding-x = {}\n", padding.x));
@@ -100,6 +103,10 @@ pub fn render_with_scale(
             size
         };
         out.push_str(&format!("font-size = {effective:.2}\n"));
+    }
+    if let Some(line_height) = theme.typography.line_height {
+        let delta_pct = ((line_height - 1.0) * 100.0).round() as i32;
+        out.push_str(&format!("adjust-cell-height = {delta_pct}%\n"));
     }
     match theme.typography.ligatures {
         Some(true) => out.push_str("font-feature = liga\n"),
@@ -234,10 +241,11 @@ mod tests {
             "palette = 0=#171214",
             "palette = 15=#FFF7F2",
             "background-opacity = 0.9500",
-            "background-blur = true",
+            "background-blur = 20",
             "window-padding-x = 18",
             "font-family = JetBrainsMono Nerd Font",
             "font-size = 12.00",
+            "adjust-cell-height = 26%",
             "font-feature = liga",
             "cursor-style = block",
             "background-image = /themes/nerv-eva/assets/wallpaper.png",
