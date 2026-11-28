@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kiseki_types::{KisekiError, OsKind, Result};
@@ -102,6 +102,12 @@ pub trait Platform: Send + Sync {
 pub struct SystemPlatform {
     paths: KisekiPaths,
     dry_run: bool,
+    /// Lazily built index of every executable reachable through `PATH`.
+    ///
+    /// Building this once turns the dozens of `which` calls made by adapter
+    /// detection into a single directory scan instead of one filesystem walk
+    /// per program.
+    which_index: Arc<OnceLock<HashMap<String, PathBuf>>>,
 }
 
 impl SystemPlatform {
@@ -109,6 +115,7 @@ impl SystemPlatform {
         Self {
             paths,
             dry_run: false,
+            which_index: Arc::new(OnceLock::new()),
         }
     }
 
@@ -197,6 +204,19 @@ impl Platform for SystemPlatform {
     }
 
     fn which(&self, program: &str) -> Option<PathBuf> {
+        if cfg!(windows) {
+            // A path-qualified program is already unambiguous.
+            if program.contains('\\') || program.contains('/') {
+                let candidate = Path::new(program);
+                return is_executable(candidate).then(|| candidate.to_path_buf());
+            }
+            let index = self.which_index.get_or_init(|| {
+                self.env_var("PATH")
+                    .map(|path| build_which_index(&path))
+                    .unwrap_or_default()
+            });
+            return index.get(&program.to_ascii_lowercase()).cloned();
+        }
         if let Some(path) = self.env_var("PATH") {
             let separator = if cfg!(windows) { ';' } else { ':' };
             for raw_dir in path.split(separator) {
@@ -303,6 +323,62 @@ fn is_executable(path: &Path) -> bool {
     {
         true
     }
+}
+
+/// Builds a lowercase filename -> path index of every executable on `PATH`.
+///
+/// The Windows adapter detector asks for roughly two dozen distinct programs
+/// in one command. Probing each one with its own directory walk costs several
+/// milliseconds per adapter; scanning each `PATH` directory once removes that
+/// repeated work.
+fn build_which_index(path_env: &str) -> HashMap<String, PathBuf> {
+    let mut index = HashMap::new();
+    for raw_dir in path_env.split(if cfg!(windows) { ';' } else { ':' }) {
+        let dir = raw_dir.trim().trim_matches('"');
+        if dir.is_empty() {
+            continue;
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        let mut local: HashMap<String, (u8, PathBuf)> = HashMap::new();
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if !file_type.is_file() && !file_type.is_symlink() {
+                continue;
+            }
+            let file_name = entry.file_name();
+            let file_name = file_name.to_string_lossy().to_ascii_lowercase();
+            let path = entry.path();
+            let Some((stem, extension)) = file_name.rsplit_once('.') else {
+                // A bare `which("name")` probe only ever tries the executable
+                // extensions below; an extensionless file must not satisfy it.
+                continue;
+            };
+            // A query that already carries an extension (for example
+            // `tool.ps1`) resolves by exact filename.
+            index.entry(file_name.clone()).or_insert_with(|| path.clone());
+            let rank = match extension {
+                "exe" => 0,
+                "com" => 1,
+                "cmd" => 2,
+                "bat" => 3,
+                _ => continue,
+            };
+            match local.get(stem) {
+                Some((current, _)) if *current <= rank => {}
+                _ => {
+                    local.insert(stem.to_string(), (rank, path));
+                }
+            }
+        }
+        for (stem, (_, path)) in local {
+            index.entry(stem).or_insert(path);
+        }
+    }
+    index
 }
 
 /// A platform backed by a real temporary directory that records every command.
@@ -634,6 +710,33 @@ mod tests {
         assert_eq!(
             platform.which("ghostty"),
             Some(PathBuf::from("/opt/homebrew/bin/ghostty"))
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn which_index_matches_windows_extension_precedence() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        fs::create_dir(&first).unwrap();
+        fs::create_dir(&second).unwrap();
+        fs::write(first.join("foo.exe"), b"").unwrap();
+        fs::write(first.join("foo.cmd"), b"").unwrap();
+        fs::write(first.join("bar.ps1"), b"").unwrap();
+        fs::write(first.join("barefile"), b"").unwrap();
+        fs::write(second.join("foo.bat"), b"").unwrap();
+        fs::write(second.join("only-second.exe"), b"").unwrap();
+
+        let path_env = format!("{};{}", first.display(), second.display());
+        let index = build_which_index(&path_env);
+        assert_eq!(index.get("foo"), Some(&first.join("foo.exe")));
+        assert_eq!(index.get("foo.cmd"), Some(&first.join("foo.cmd")));
+        assert_eq!(index.get("bar.ps1"), Some(&first.join("bar.ps1")));
+        assert_eq!(index.get("barefile"), None);
+        assert_eq!(
+            index.get("only-second"),
+            Some(&second.join("only-second.exe"))
         );
     }
 

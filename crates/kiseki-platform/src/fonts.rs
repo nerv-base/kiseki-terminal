@@ -5,6 +5,7 @@
 //! are cached per directory and invalidated by that directory's mtime.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
@@ -433,7 +434,209 @@ fn is_font_file(path: &Path) -> bool {
 
 /// Reads the family (preferring OpenType Typographic Family ID 16 as DirectWrite
 /// does, falling back to legacy Family ID 1) and PostScript names out of a font file.
+///
+/// The fast path reads only the `name` table.  A full `read_to_end` of every
+/// installed face costs hundreds of milliseconds on Windows (the system font
+/// directory is close to a gigabyte here), while the name table is typically
+/// only a few kilobytes.  The full parser remains as a fallback for exotic or
+/// malformed files.
 fn parse_face(path: &Path) -> Option<FontFaceInfo> {
+    parse_face_fast(path).or_else(|| parse_face_slow(path))
+}
+
+fn parse_face_fast(path: &Path) -> Option<FontFaceInfo> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    let mut header = [0u8; 12];
+    file.read_exact(&mut header).ok()?;
+
+    let face_offset = if &header[0..4] == b"ttcf" {
+        let face_count = be_u32(&header[8..12])?;
+        if face_count == 0 {
+            return None;
+        }
+        let mut offset = [0u8; 4];
+        file.read_exact(&mut offset).ok()?;
+        u64::from(be_u32(&offset)?)
+    } else {
+        0
+    };
+    if face_offset.checked_add(12)? > file_len {
+        return None;
+    }
+    file.seek(SeekFrom::Start(face_offset)).ok()?;
+    let mut table_header = [0u8; 12];
+    file.read_exact(&mut table_header).ok()?;
+    let table_count = be_u16(&table_header[4..6])? as usize;
+
+    let mut name_table: Option<(u64, u32)> = None;
+    let mut record = [0u8; 16];
+    for _ in 0..table_count {
+        file.read_exact(&mut record).ok()?;
+        if &record[0..4] == b"name" {
+            name_table = Some((u64::from(be_u32(&record[8..12])?), be_u32(&record[12..16])?));
+            break;
+        }
+    }
+    let (offset, length) = name_table?;
+    if length == 0 || length > 4 * 1024 * 1024 {
+        return None;
+    }
+    if offset.checked_add(u64::from(length))? > file_len {
+        return None;
+    }
+    file.seek(SeekFrom::Start(offset)).ok()?;
+    let mut data = vec![0u8; length as usize];
+    file.read_exact(&mut data).ok()?;
+    parse_name_table(&data)?.into_face_info(path)
+}
+
+fn be_u16(bytes: &[u8]) -> Option<u16> {
+    Some(u16::from_be_bytes([*bytes.first()?, *bytes.get(1)?]))
+}
+
+fn be_u32(bytes: &[u8]) -> Option<u32> {
+    Some(u32::from_be_bytes([
+        *bytes.first()?,
+        *bytes.get(1)?,
+        *bytes.get(2)?,
+        *bytes.get(3)?,
+    ]))
+}
+
+#[derive(Default)]
+struct FaceNames {
+    typographic_en_us: Option<String>,
+    typographic_any: Option<String>,
+    legacy_en_us: Option<String>,
+    legacy_any: Option<String>,
+    all_names: Vec<String>,
+    post_script: Option<String>,
+}
+
+impl FaceNames {
+    fn push(&mut self, name_id: u16, text: String, is_en_us: bool) {
+        match name_id {
+            16 => {
+                if is_en_us && self.typographic_en_us.is_none() {
+                    self.typographic_en_us = Some(text.clone());
+                }
+                if self.typographic_any.is_none() {
+                    self.typographic_any = Some(text.clone());
+                }
+                self.all_names.push(text);
+            }
+            1 => {
+                if is_en_us && self.legacy_en_us.is_none() {
+                    self.legacy_en_us = Some(text.clone());
+                }
+                if self.legacy_any.is_none() {
+                    self.legacy_any = Some(text.clone());
+                }
+                self.all_names.push(text);
+            }
+            6 if self.post_script.is_none() || is_en_us => {
+                self.post_script = Some(text);
+            }
+            _ => {}
+        }
+    }
+
+    fn into_face_info(self, path: &Path) -> Option<FontFaceInfo> {
+        let family = self
+            .typographic_en_us
+            .or(self.typographic_any)
+            .or(self.legacy_en_us)
+            .or(self.legacy_any)?;
+        let mut aliases = Vec::new();
+        for candidate in self.all_names {
+            if !candidate.eq_ignore_ascii_case(&family)
+                && !aliases
+                    .iter()
+                    .any(|existing: &String| existing.eq_ignore_ascii_case(&candidate))
+            {
+                aliases.push(candidate);
+            }
+        }
+        Some(FontFaceInfo {
+            family,
+            aliases,
+            post_script_name: self.post_script,
+            path: path.to_path_buf(),
+        })
+    }
+}
+
+fn parse_name_table(data: &[u8]) -> Option<FaceNames> {
+    if data.len() < 6 {
+        return None;
+    }
+    let count = be_u16(&data[2..4])? as usize;
+    let storage_offset = usize::from(be_u16(&data[4..6])?);
+    let mut names = FaceNames::default();
+    for index in 0..count {
+        let start = 6 + index * 12;
+        let end = start + 12;
+        if end > data.len() {
+            break;
+        }
+        let platform = be_u16(&data[start..start + 2])?;
+        let encoding = be_u16(&data[start + 2..start + 4])?;
+        let language = be_u16(&data[start + 4..start + 6])?;
+        let name_id = be_u16(&data[start + 6..start + 8])?;
+        let length = be_u16(&data[start + 8..start + 10])? as usize;
+        let string_offset = be_u16(&data[start + 10..start + 12])? as usize;
+        if length == 0 {
+            continue;
+        }
+        let Some(text_start) = storage_offset.checked_add(string_offset) else {
+            continue;
+        };
+        let Some(text_end) = text_start.checked_add(length) else {
+            continue;
+        };
+        let Some(raw) = data.get(text_start..text_end) else {
+            continue;
+        };
+        let Some(text) = decode_font_name(platform, encoding, raw) else {
+            continue;
+        };
+        let text = text.trim();
+        if text.is_empty() {
+            continue;
+        }
+        names.push(name_id, text.to_string(), language == 0x0409);
+    }
+    Some(names)
+}
+
+fn decode_font_name(platform: u16, _encoding: u16, raw: &[u8]) -> Option<String> {
+    match platform {
+        0 | 3 => {
+            if raw.len() < 2 {
+                return None;
+            }
+            let units: Vec<u16> = raw
+                .chunks_exact(2)
+                .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+                .collect();
+            String::from_utf16(&units).ok()
+        }
+        // Macintosh Roman names are ASCII for the fonts we care about.  The
+        // fast path is only an optimization; non-ASCII Mac names fall through
+        // to the full ttf-parser reader when decoding fails.
+        1 => {
+            if raw.iter().all(|byte| byte.is_ascii()) {
+                Some(raw.iter().map(|&byte| char::from(byte)).collect())
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn parse_face_slow(path: &Path) -> Option<FontFaceInfo> {
     let data = std::fs::read(path).ok()?;
     // Collections contain several faces; index 0 is the regular weight in every
     // font we ship, and it keeps the scan cost flat.

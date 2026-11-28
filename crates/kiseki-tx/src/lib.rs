@@ -681,6 +681,11 @@ impl<'a> TransactionManager<'a> {
             return (TargetStatus::Skipped, vec!["not a generated write".to_string()]);
         };
         let path = self.platform.paths().generated(relative.as_str());
+        if let Ok(Some(existing)) = self.platform.read_bytes(&path) {
+            if existing == content.as_bytes() {
+                return (TargetStatus::Skipped, vec!["unchanged".to_string()]);
+            }
+        }
         match self
             .platform
             .write_preserving_symlinks_with_sync(&path, content.as_bytes(), sync)
@@ -2482,6 +2487,24 @@ mod tests {
         assert_eq!(none_stats.full_writes, 0);
         assert_eq!(none_stats.file_only_writes, 0);
         assert_eq!(none_stats.dir_syncs, 0);
+    }
+
+    #[test]
+    fn generated_write_skips_unchanged_payload() {
+        let fixture = fixture();
+        let manager = TransactionManager::new(&fixture.platform, AdapterRegistry::milestone1());
+        let operation = FileOperation::WriteGenerated {
+            relative: kiseki_compiler::ArtifactPath::new("adapters/unchanged.txt").unwrap(),
+            content: "same bytes".to_string(),
+        };
+
+        let (first, first_notes) = manager.apply_generated(&operation, SyncMode::AtomicNoSync);
+        assert_eq!(first, TargetStatus::Applied);
+        assert!(first_notes.is_empty());
+
+        let (second, second_notes) = manager.apply_generated(&operation, SyncMode::AtomicNoSync);
+        assert_eq!(second, TargetStatus::Skipped);
+        assert_eq!(second_notes, vec!["unchanged".to_string()]);
     }
 
     #[test]
