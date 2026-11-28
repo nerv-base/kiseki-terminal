@@ -427,15 +427,11 @@ pub fn auto_install_theme_fonts(
         Ok(dep_report) => {
             for item in dep_report.items {
                 match item.status.as_str() {
-                    "installed" => {
-                        if !report.installed.contains(&item.id) {
-                            report.installed.push(item.id);
-                        }
+                    "installed" if !report.installed.contains(&item.id) => {
+                        report.installed.push(item.id);
                     }
-                    "up-to-date" => {
-                        if !report.already_installed.contains(&item.id) {
-                            report.already_installed.push(item.id);
-                        }
+                    "up-to-date" if !report.already_installed.contains(&item.id) => {
+                        report.already_installed.push(item.id);
                     }
                     "failed" => {
                         report.failed.push(item.id);

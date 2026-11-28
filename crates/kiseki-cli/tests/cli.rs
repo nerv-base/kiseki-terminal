@@ -58,6 +58,7 @@ impl Sandbox {
             .env("KISEKI_WT_SETTINGS", self.path("wt-settings.json"))
             .env("NO_COLOR", "1")
             .env("KISEKI_AUTO_FONTS", "0")
+            .env("KISEKI_LANG", "en")
             .env("KISEKI_APPEARANCE", "dark")
             .env("KISEKI_POWER_SOURCE", "ac");
         command
