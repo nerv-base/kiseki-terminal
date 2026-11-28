@@ -40,8 +40,9 @@ use crate::release_net::{
     stream_download_with_resume, strip_scheme, DownloadEvent, IoTimeouts, DEFAULT_REPO, SPINNER,
 };
 
-/// Maximum allowed uncompressed `kiseki` executable size (64 MiB).
-const MAX_BINARY_BYTES: u64 = 64 * 1024 * 1024;
+/// Maximum allowed uncompressed `kiseki` executable size (256 MiB, accommodating
+/// unstripped debug binaries in CI while still blocking archive bombs).
+const MAX_BINARY_BYTES: u64 = 256 * 1024 * 1024;
 /// Sibling backup filename used for Windows running-exe swap (Plan 2A).
 pub const WINDOWS_OLD_BINARY_NAME: &str = ".kiseki.exe.old";
 /// Receipt written by `scripts/install.sh` and `scripts/install.ps1`.

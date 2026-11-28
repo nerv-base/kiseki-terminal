@@ -397,7 +397,14 @@ impl UpdateSandbox {
             .env("KISEKI_HOME", &self.kiseki_home)
             .env("KISEKI_INSTALL_DIR", &self.install_dir)
             .env("NO_COLOR", "1")
-            .env("KISEKI_TEST_IO_TIMEOUT_MS", "2000");
+            .env("KISEKI_TEST_IO_TIMEOUT_MS", "5000");
+        // Preserve essential Windows system environment variables so Winsock
+        // (`WSAStartup` / loopback TCP sockets) and temp dirs work under `env_clear()`.
+        for key in ["SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP"] {
+            if let Some(val) = std::env::var_os(key) {
+                c.env(key, val);
+            }
+        }
         c
     }
 
