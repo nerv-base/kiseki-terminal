@@ -24,7 +24,7 @@ description:
 - `repo` (**required**): Public GitHub repository `owner/repo`.
 - `subpath` (optional, default `.`): Subdirectory inside a monorepo containing `manifest.json` + `tokens.json`.
 - `track` (optional, default `releases`): `releases` tracks your latest SemVer GitHub Release/Tag (falling back to default branch if no release exists yet); `branch` always tracks your default branch.
-- `description.en` / `description.zh` (optional): Short single-line summary (falls back to `manifest.json#subtitle`).
+- `description.en` & `description.zh` (**required**): Bilingual single-line summaries (`<= 240` chars each) displayed in both English and Chinese views of Kiseki Gallery, CLI, and TUI.
 
 ### Automated Gate (No Waiting Period, Loose Content Review)
 
@@ -32,3 +32,34 @@ description:
 - **Automated security gate**: CI downloads your repository and runs `kiseki theme validate --json` (file whitelist, zero scripts/symlinks, `naga` shader validation across eco/balanced/ultra, WCAG AA contrast gate, mandatory `LICENSE` & `CREDITS.md`).
 - **Recommended**: add `previews/preview.png` (terminal screenshot) so the storefront displays your real wallpaper/shader aesthetics. Without it, the Gallery automatically renders a live terminal preview card from your `tokens.json`.
 - **Zero-PR updates**: after merge, simply tag a new release (or push to default branch) in your own repo. The scheduled probe automatically validates and publishes the update; if a release fails validation, your previous good version stays live untouched until you push a fix.
+
+## Using Open-Source Fonts in Your Theme / 主题字体收录指南
+
+Kiseki ships a curated catalog of **16 popular open-source fonts** out of the box (auto-installed on `kiseki theme install` — users never need to run a second command):
+
+- **Core 4**: `jetbrains-mono-nf`, `maple-mono-nf-cn`, `departure-mono-nf`, `fusion-pixel-12-zh`
+- **Community On-Demand 12**: `fira-code-nf`, `caskaydia-cove-nf`, `hack-nf`, `meslo-lg-nf`, `iosevka-nf`, `victor-mono-nf`, `geist-mono-nf`, `monaspace-neon-nf`, `ubuntu-mono-nf`, `commit-mono-nf`, `lxgw-wenkai-mono`, `sarasa-term-sc`
+
+### Adding a New Open-Source Font in the Same PR
+
+If your theme uses another open-source font (`OFL-1.1`, `MIT`, `Apache-2.0`, `UFL-1.0`, or `BSD-3-Clause`) that is not yet in `data/fonts/`, you can add **`data/fonts/<font-id>.yml` in the exact same PR** alongside `data/themes/<theme-id>.yml`:
+
+```yaml
+id: fantasque-sans-nf
+displayName: FantasqueSansM Nerd Font
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/belluzj/fantasque-sans/master/OFL.txt
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: false
+assetPattern: "^FantasqueSansMono\\.zip$"
+filenamePattern: "^FantasqueSansMNerdFont-(Regular|Bold|Italic|BoldItalic)\\.ttf$"
+families:
+  macos: ["FantasqueSansM Nerd Font", "FantasqueSansM Nerd Font Mono"]
+  windows: ["FantasqueSansM Nerd Font", "FantasqueSansM Nerd Font Mono"]
+  linux: ["FantasqueSansM Nerd Font", "FantasqueSansM Nerd Font Mono"]
+postScriptNames: ["FantasqueSansMNF-Regular"]
+```
+
+CI automatically verifies the license URL, trims the archive down to the matched faces, publishes the trimmed pack to our global + CN CDN mirrors, and updates `fonts/catalog.json` so `kiseki theme install <your-theme>` installs your font automatically!

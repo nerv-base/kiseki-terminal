@@ -53,7 +53,27 @@ test('enforces reserved flat IDs, filename match, and denylist', () => {
   assert.equal(denied.ok, false);
 });
 
-test('builds deterministic index with 7d star delta and multi-dimensional trending score', () => {
+test('requires bilingual description (both en and zh)', () => {
+  const missingBoth = validateThemeEntry({ id: 'tokyo-midnight', repo: 'a/b' }, 'tokyo-midnight');
+  assert.equal(missingBoth.ok, false);
+  assert.ok(missingBoth.errors.some((e) => e.includes('description')));
+
+  const missingZh = validateThemeEntry(
+    { id: 'tokyo-midnight', repo: 'a/b', description: { en: 'Only English' } },
+    'tokyo-midnight',
+  );
+  assert.equal(missingZh.ok, false);
+  assert.ok(missingZh.errors.some((e) => e.includes('description.zh')));
+
+  const missingEn = validateThemeEntry(
+    { id: 'tokyo-midnight', repo: 'a/b', description: { zh: '只有中文' } },
+    'tokyo-midnight',
+  );
+  assert.equal(missingEn.ok, false);
+  assert.ok(missingEn.errors.some((e) => e.includes('description.en')));
+});
+
+test('builds deterministic index with bilingual description, 7d star delta and multi-dimensional trending score', () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kiseki-reg-test-'));
   try {
     fs.mkdirSync(path.join(tmp, 'data', 'themes'), { recursive: true });
@@ -61,7 +81,13 @@ test('builds deterministic index with 7d star delta and multi-dimensional trendi
 
     fs.writeFileSync(
       path.join(tmp, 'data', 'themes', 'tokyo-midnight.yml'),
-      'id: tokyo-midnight\nrepo: alice/tokyo-midnight\n',
+      [
+        'id: tokyo-midnight',
+        'repo: alice/tokyo-midnight',
+        'description:',
+        '  en: Deep indigo city-pop palette with live glow.',
+        '  zh: 深靛蓝都市夜景配色，带柔和动态流光。',
+      ].join('\n') + '\n',
     );
     fs.writeFileSync(
       path.join(tmp, 'data', 'stars.json'),
@@ -114,6 +140,11 @@ test('builds deterministic index with 7d star delta and multi-dimensional trendi
     const index = buildGalleryIndex(tmp, new Date('2026-11-28T12:00:00Z'));
     assert.equal(index.themes.length, 1);
     const t = index.themes[0];
+    assert.equal(t.subtitle, 'Deep indigo city-pop palette with live glow.');
+    assert.deepEqual(t.description, {
+      en: 'Deep indigo city-pop palette with live glow.',
+      zh: '深靛蓝都市夜景配色，带柔和动态流光。',
+    });
     assert.equal(t.metrics.stars, 150);
     assert.equal(t.metrics.stars7d, 30);
     assert.equal(t.metrics.downloads, 900);

@@ -36,23 +36,44 @@ impl FontFamilies {
     }
 }
 
-/// A downloadable upstream release.
+/// A downloadable upstream or trimmed mirror release.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct FontDownload {
     pub url: String,
     pub file_name: String,
     pub sha256: String,
+    /// Relative path on Kiseki CDN mirrors (e.g. `fonts/packs/<sha256>.zip`)
+    /// when a trimmed subset pack is published by `nerv-base/kiseki-themes`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_path: Option<String>,
+    /// Exact byte size of the trimmed pack when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_bytes: Option<u64>,
+    /// Optional fallback upstream URL when the primary download is a trimmed pack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_url: Option<String>,
+    /// Optional fallback upstream SHA-256.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_sha256: Option<String>,
 }
 
-/// One entry in `font-catalog.json`.
+/// One entry in `font-catalog.json` (embedded or remotely merged from `fonts/catalog.json`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct FontCatalogEntry {
     pub id: String,
     pub display_name: String,
     pub license: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license_url: Option<String>,
     pub version: String,
+    /// True for the 4 core fonts bundled with the default standalone installer.
+    #[serde(default)]
+    pub core: bool,
+    /// Regex matching the safe `.ttf`/`.otf` faces to extract from an archive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename_pattern: Option<String>,
     pub families: FontFamilies,
     #[serde(default)]
     pub post_script_names: Vec<String>,
@@ -60,14 +81,68 @@ pub struct FontCatalogEntry {
     pub download: Option<FontDownload>,
 }
 
-/// The whole catalog.
+/// The whole catalog (embedded baseline + optional remote community extensions).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct FontCatalog {
     pub version: u32,
     #[serde(default)]
     pub generated_at: Option<String>,
     pub fonts: Vec<FontCatalogEntry>,
+}
+
+impl FontCatalog {
+    /// Looks up a font entry by exact catalog ID (case-insensitive).
+    pub fn resolve_id(&self, id: &str) -> Option<&FontCatalogEntry> {
+        self.fonts
+            .iter()
+            .find(|entry| entry.id.eq_ignore_ascii_case(id))
+    }
+
+    /// Looks up a font entry by catalog ID, display name, or any OS family alias.
+    pub fn resolve_id_or_family(&self, requested: &str, os: OsKind) -> Option<&FontCatalogEntry> {
+        if let Some(entry) = self.resolve_id(requested) {
+            return Some(entry);
+        }
+        self.fonts.iter().find(|entry| {
+            entry.display_name.eq_ignore_ascii_case(requested)
+                || entry
+                    .families
+                    .for_os(os)
+                    .iter()
+                    .any(|fam| fam.eq_ignore_ascii_case(requested))
+                || entry
+                    .post_script_names
+                    .iter()
+                    .any(|ps| ps.eq_ignore_ascii_case(requested))
+        })
+    }
+
+    /// Merges a remote `fonts/catalog.json` over this catalog.
+    ///
+    /// Existing IDs inherit updated `download` / `filename_pattern` / `version`
+    /// metadata (so core fonts automatically upgrade to trimmed packs), and newly
+    /// accepted community PR fonts are appended immediately without a CLI update.
+    pub fn merged_with(&self, remote: FontCatalog) -> FontCatalog {
+        let mut fonts = self.fonts.clone();
+        for entry in remote.fonts {
+            if let Some(existing) = fonts
+                .iter_mut()
+                .find(|cur| cur.id.eq_ignore_ascii_case(&entry.id))
+            {
+                let preserve_core = existing.core || entry.core;
+                *existing = entry;
+                existing.core = preserve_core;
+            } else {
+                fonts.push(entry);
+            }
+        }
+        FontCatalog {
+            version: remote.version.max(self.version),
+            generated_at: remote.generated_at.or_else(|| self.generated_at.clone()),
+            fonts,
+        }
+    }
 }
 
 /// Returns the embedded catalog, parsed once.
@@ -488,16 +563,31 @@ impl FontStatus {
     }
 }
 
-/// Resolves each declared family against the catalog and the installed fonts.
+/// Resolves each declared family against the embedded catalog and installed fonts.
 pub fn font_status(families: &[String], inventory: &FontInventory, os: OsKind) -> Vec<FontStatus> {
+    font_status_with_catalog(families, inventory, os, catalog())
+}
+
+/// Resolves each declared family against an explicit (e.g. merged remote) catalog.
+pub fn font_status_with_catalog(
+    families: &[String],
+    inventory: &FontInventory,
+    os: OsKind,
+    cat: &FontCatalog,
+) -> Vec<FontStatus> {
     families
         .iter()
-        .map(|requested| resolve_one(requested, inventory, os))
+        .map(|requested| resolve_one_with_catalog(requested, inventory, os, cat))
         .collect()
 }
 
-fn resolve_one(requested: &str, inventory: &FontInventory, os: OsKind) -> FontStatus {
-    if let Some(entry) = resolve_font_id(requested) {
+fn resolve_one_with_catalog(
+    requested: &str,
+    inventory: &FontInventory,
+    os: OsKind,
+    cat: &FontCatalog,
+) -> FontStatus {
+    if let Some(entry) = cat.resolve_id_or_family(requested, os) {
         for candidate in entry.families.for_os(os) {
             if let Some(canonical) = inventory.canonical_family(candidate) {
                 return FontStatus {
@@ -694,9 +784,9 @@ mod tests {
 
     #[test]
     fn catalog_is_valid_and_ids_are_stable() {
-        let catalog = catalog();
-        assert_eq!(catalog.version, 1);
-        assert_eq!(catalog.fonts.len(), 4);
+        let cat = catalog();
+        assert!(cat.version >= 2);
+        assert!(cat.fonts.len() >= 16);
         for id in [
             "jetbrains-mono-nf",
             "maple-mono-nf-cn",
@@ -704,11 +794,91 @@ mod tests {
             "fusion-pixel-12-zh",
         ] {
             let entry = resolve_font_id(id).unwrap();
+            assert!(entry.core, "{id} must be marked core");
             assert!(!entry.families.for_os(OsKind::MacOs).is_empty());
             assert!(!entry.families.for_os(OsKind::Windows).is_empty());
             assert!(!entry.families.for_os(OsKind::Linux).is_empty());
         }
+        for id in [
+            "fira-code-nf",
+            "caskaydia-cove-nf",
+            "hack-nf",
+            "meslo-lg-nf",
+            "iosevka-nf",
+            "victor-mono-nf",
+            "geist-mono-nf",
+            "monaspace-neon-nf",
+            "ubuntu-mono-nf",
+            "commit-mono-nf",
+            "lxgw-wenkai-mono",
+            "sarasa-term-sc",
+        ] {
+            let entry = resolve_font_id(id).unwrap();
+            assert!(!entry.core, "{id} should be on-demand non-core");
+            assert!(!entry.families.for_os(OsKind::MacOs).is_empty());
+        }
         assert!(resolve_font_id("nope").is_none());
+        // Family-alias lookup resolves literal terminal family names back to catalog entries.
+        assert_eq!(
+            cat.resolve_id_or_family("FiraCode Nerd Font", OsKind::MacOs)
+                .map(|e| e.id.as_str()),
+            Some("fira-code-nf")
+        );
+    }
+
+    #[test]
+    fn catalog_merge_upgrades_core_and_appends_community_fonts() {
+        let base = catalog();
+        let remote = FontCatalog {
+            version: 2,
+            generated_at: Some("2026-11-29".to_string()),
+            fonts: vec![
+                FontCatalogEntry {
+                    id: "maple-mono-nf-cn".to_string(),
+                    display_name: "Maple Mono NF CN".to_string(),
+                    license: "OFL-1.1".to_string(),
+                    license_url: None,
+                    version: "7.9".to_string(),
+                    core: false, // merge must preserve core=true from embedded
+                    filename_pattern: Some("-(Regular|Medium|Bold|Italic)\\.ttf$".to_string()),
+                    families: base.resolve_id("maple-mono-nf-cn").unwrap().families.clone(),
+                    post_script_names: vec![],
+                    download: Some(FontDownload {
+                        url: "https://dl.kisekiterm.dev/fonts/packs/abc.zip".to_string(),
+                        file_name: "maple-trimmed.zip".to_string(),
+                        sha256: "a".repeat(64),
+                        pack_path: Some("fonts/packs/abc.zip".to_string()),
+                        size_bytes: Some(38_000_000),
+                        upstream_url: None,
+                        upstream_sha256: None,
+                    }),
+                },
+                FontCatalogEntry {
+                    id: "fantasque-sans-nf".to_string(),
+                    display_name: "FantasqueSansM Nerd Font".to_string(),
+                    license: "OFL-1.1".to_string(),
+                    license_url: None,
+                    version: "3.3.0".to_string(),
+                    core: false,
+                    filename_pattern: Some("\\.ttf$".to_string()),
+                    families: FontFamilies {
+                        macos: vec!["FantasqueSansM Nerd Font".to_string()],
+                        windows: vec!["FantasqueSansM Nerd Font".to_string()],
+                        linux: vec!["FantasqueSansM Nerd Font".to_string()],
+                    },
+                    post_script_names: vec![],
+                    download: None,
+                },
+            ],
+        };
+        let merged = base.merged_with(remote);
+        let maple = merged.resolve_id("maple-mono-nf-cn").unwrap();
+        assert!(maple.core);
+        assert_eq!(
+            maple.download.as_ref().and_then(|d| d.pack_path.as_deref()),
+            Some("fonts/packs/abc.zip")
+        );
+        assert!(merged.resolve_id("fantasque-sans-nf").is_some());
     }
 
     /// Upstream renamed Fusion Pixel's family from "Monospaced" to "Mono" in

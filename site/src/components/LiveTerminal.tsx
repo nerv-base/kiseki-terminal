@@ -316,7 +316,9 @@ export const LiveTerminal: FC<LiveTerminalProps> = ({
                         }}
                       >
                         <span>kiseki pick // Ratatui</span>
-                        <span style={{ color: 'var(--k-text-muted)' }}>[↑↓] 预览 · [Enter] 应用 · [Esc] 取消</span>
+                        <span style={{ color: 'var(--k-text-muted)' }}>
+                          {lang === 'zh' ? '[↑↓] 预览 · [Enter] 应用 · [Esc] 取消' : '[↑↓] Preview · [Enter] Apply · [Esc] Cancel'}
+                        </span>
                       </div>
                       <div id="k-term-picker-list" className="space-y-0.5 text-xs">
                         {THEME_ORDER.map((id, idx) => {
@@ -386,7 +388,11 @@ export const LiveTerminal: FC<LiveTerminalProps> = ({
                     onChange={(e) => setCmdInput(e.target.value)}
                     autoComplete="off"
                     spellCheck={false}
-                    placeholder="输入 kiseki pick / use nerv-eva / compose / rollback / help..."
+                    placeholder={
+                      lang === 'zh'
+                        ? '输入 kiseki pick / use nerv-eva / compose / rollback / help...'
+                        : 'Type kiseki pick / use nerv-eva / compose / rollback / help...'
+                    }
                     className="w-full bg-transparent border-0 outline-none font-k-mono text-xs"
                     style={{ color: 'var(--k-text-primary)' }}
                   />

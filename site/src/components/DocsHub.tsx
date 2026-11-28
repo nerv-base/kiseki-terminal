@@ -200,12 +200,14 @@ export const DocsHub: FC<DocsHubProps> = ({
                       {lang === 'zh' ? (
                         <>
                           <code className="font-k-mono">kisekiterm.dev</code> 会自动将中国大陆流量分流至 EdgeOne 加速节点、海外流量直连 R2；也可设置{' '}
-                          <code className="font-k-mono">KISEKI_MIRROR=cn</code> 或 <code className="font-k-mono">global</code> 手动覆盖。
+                          <code className="font-k-mono">KISEKI_MIRROR=cn</code> 或 <code className="font-k-mono">global</code> 手动覆盖。安装脚本与 CLI 会自动识别系统语言，也可传入{' '}
+                          <code className="font-k-mono">--lang zh|en</code> 或 <code className="font-k-mono">KISEKI_LANG=zh|en</code> 手动切换。
                         </>
                       ) : (
                         <>
                           <code className="font-k-mono">kisekiterm.dev</code> automatically routes China traffic to EdgeOne and overseas traffic directly to R2. Override with{' '}
-                          <code className="font-k-mono">KISEKI_MIRROR=cn</code> or <code className="font-k-mono">global</code>.
+                          <code className="font-k-mono">KISEKI_MIRROR=cn</code> or <code className="font-k-mono">global</code>. Both the installers and CLI auto-detect system language (override anytime with{' '}
+                          <code className="font-k-mono">--lang en|zh</code> or <code className="font-k-mono">KISEKI_LANG</code>).
                         </>
                       )}
                     </p>
@@ -231,20 +233,20 @@ export const DocsHub: FC<DocsHubProps> = ({
                   </div>
 
                   <div className="space-y-3">
-                    <h3 className="text-base font-bold m-0">{lang === 'zh' ? '3. 自动依赖与字体检查' : '3. Dependencies & Fonts'}</h3>
-                    <CodeBlock lang={lang} code={`kiseki deps\nkiseki fonts status`} />
+                    <h3 className="text-base font-bold m-0">{lang === 'zh' ? '3. 并行依赖安装与开源字体目录' : '3. Parallel Deps & Open-Source Font Catalog'}</h3>
+                    <CodeBlock lang={lang} code={`kiseki deps\nkiseki fonts status\nkiseki fonts list`} />
                     <p className="text-sm leading-relaxed m-0" style={{ color: 'var(--k-text-secondary)' }}>
                       {lang === 'zh' ? (
                         <>
-                          Homebrew 与一键安装脚本会自动为你配齐 Oh My Posh、Fastfetch 与 Zsh 语法高亮/自动建议插件（独立脚本还会安装 4 族主题推荐字体，传{' '}
-                          <code className="font-k-mono">--skip-fonts</code> / <code className="font-k-mono">-SkipFonts</code> 可跳过）。随时运行{' '}
-                          <code className="font-k-mono">kiseki deps</code> 查看各组件状态。
+                          一键安装脚本采用两阶段高并发分片下载，自动配齐 Oh My Posh、Fastfetch、Zsh 插件与 4 套精简核心字体（传{' '}
+                          <code className="font-k-mono">--skip-fonts</code> / <code className="font-k-mono">-SkipFonts</code> 可跳过）。安装任意社区主题（
+                          <code className="font-k-mono">kiseki theme install</code>）时还会自动并行补齐其声明的缺失开源字体，开箱即用。
                         </>
                       ) : (
                         <>
-                          Homebrew and the standalone installers provision Oh My Posh, Fastfetch, and Zsh highlighting/autosuggestions automatically (the standalone installers also fetch the 4 recommended font families; pass{' '}
-                          <code className="font-k-mono">--skip-fonts</code> / <code className="font-k-mono">-SkipFonts</code> to opt out). Run{' '}
-                          <code className="font-k-mono">kiseki deps</code> anytime to inspect status.
+                          The standalone installers use multi-Range parallel downloads to provision Oh My Posh, Fastfetch, Zsh plugins, and 4 trimmed core font families (pass{' '}
+                          <code className="font-k-mono">--skip-fonts</code> / <code className="font-k-mono">-SkipFonts</code> to opt out). Installing any community theme via{' '}
+                          <code className="font-k-mono">kiseki theme install</code> also auto-installs missing catalog fonts out of the box.
                         </>
                       )}
                     </p>
@@ -373,31 +375,35 @@ export const DocsHub: FC<DocsHubProps> = ({
                         >
                           CONTRIBUTING.md
                         </a>
-                        ；线上社区主题市场（Kiseki Gallery）将在 v2.1+ 规划落地。
+                        ；向 Kiseki Gallery 投稿时请在 <code className="font-k-mono">data/themes/&lt;id&gt;.yml</code> 提供中英双语{' '}
+                        <code className="font-k-mono">description.en</code> / <code className="font-k-mono">description.zh</code>。
                       </>
                     ) : (
                       <>
                         See{' '}
                         <a
-                          href="https://github.com/nerv-base/kiseki-terminal/blob/v2/docs/COMMUNITY_THEMES.md"
+                          href="https://github.com/nerv-base/kiseki-terminal/blob/v2/docs/COMMUNITY_THEMES.en.md"
                           target="_blank"
                           rel="noopener noreferrer"
                           className="underline"
                           style={{ color: 'var(--k-accent-secondary)' }}
                         >
-                          docs/COMMUNITY_THEMES.md
+                          docs/COMMUNITY_THEMES.en.md
                         </a>{' '}
                         and{' '}
                         <a
-                          href="https://github.com/nerv-base/kiseki-terminal/blob/v2/CONTRIBUTING.md"
+                          href="https://github.com/nerv-base/kiseki-terminal/blob/v2/CONTRIBUTING.en.md"
                           target="_blank"
                           rel="noopener noreferrer"
                           className="underline"
                           style={{ color: 'var(--k-accent-secondary)' }}
                         >
-                          CONTRIBUTING.md
+                          CONTRIBUTING.en.md
                         </a>{' '}
-                        for full schema, shader &amp; provenance rules. The online Kiseki Gallery is planned for v2.1+.
+                        for full schema, shader &amp; provenance rules. When submitting to Kiseki Gallery, include both{' '}
+                        <code className="font-k-mono">description.en</code> and{' '}
+                        <code className="font-k-mono">description.zh</code> in{' '}
+                        <code className="font-k-mono">data/themes/&lt;id&gt;.yml</code>.
                       </>
                     )}
                   </p>

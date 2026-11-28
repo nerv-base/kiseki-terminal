@@ -1,0 +1,15 @@
+id: jetbrains-mono-nf
+displayName: "JetBrainsMono Nerd Font"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/JetBrains/JetBrainsMono/master/OFL.txt
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: true
+assetPattern: "^JetBrainsMono\\.zip$"
+filenamePattern: "^JetBrainsMonoNerdFont-(Regular|Medium|Bold|Italic)\\.ttf$"
+families:
+  macos: ["JetBrainsMono Nerd Font","JetBrainsMono Nerd Font Mono","JetBrainsMonoNF"]
+  windows: ["JetBrainsMono Nerd Font","JetBrainsMono Nerd Font Mono","JetBrainsMonoNF"]
+  linux: ["JetBrainsMono Nerd Font","JetBrainsMono Nerd Font Mono","JetBrainsMonoNF"]
+postScriptNames: ["JetBrainsMonoNF-Regular"]

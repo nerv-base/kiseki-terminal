@@ -6,6 +6,7 @@ import {
   fetchGalleryUpdates,
   filterAndSortGallery,
   formatCompactCount,
+  resolveGallerySubtitle,
 } from '../data/gallery';
 import type {
   DocChapterId,
@@ -207,7 +208,7 @@ const TokenFallbackPlate: FC<{ theme: GalleryThemeEntry }> = ({ theme }) => {
 };
 
 /** Real terminal screenshot plate (native 16:11 ratio preserves 100% of Fastfetch + Prompt + Wallpaper). */
-const ThemeScreenshotPlate: FC<{ theme: GalleryThemeEntry }> = ({ theme }) => {
+const ThemeScreenshotPlate: FC<{ theme: GalleryThemeEntry; lang: Lang }> = ({ theme, lang }) => {
   const [imgFailed, setImgFailed] = useState(false);
   const thumb = theme.preview.thumbUrl;
 
@@ -222,7 +223,7 @@ const ThemeScreenshotPlate: FC<{ theme: GalleryThemeEntry }> = ({ theme }) => {
       {thumb && !imgFailed ? (
         <img
           src={thumb}
-          alt={`${theme.name} 真实终端实机截图`}
+          alt={lang === 'zh' ? `${theme.name} 真实终端实机截图` : `${theme.name} real terminal screenshot`}
           loading="lazy"
           onError={() => setImgFailed(true)}
           className="kg-plate-img w-full h-full object-cover object-center block"
@@ -368,7 +369,8 @@ export const GalleryHub: FC<GalleryHubProps> = ({
     `kiseki compose --atmosphere ${item.id}`;
 
   const shortPoeticTag = (item: GalleryThemeEntry) => {
-    const first = (item.subtitle || '').split('·')[0]?.trim();
+    const localized = resolveGallerySubtitle(item, lang);
+    const first = localized.split('·')[0]?.trim();
     return first || (isZh ? '官方内置' : 'Built-in');
   };
 
@@ -695,7 +697,7 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                   }}
                   className="kg-tile group flex flex-col"
                 >
-                  <ThemeScreenshotPlate theme={item} />
+                  <ThemeScreenshotPlate theme={item} lang={lang} />
 
                   {/* Bare typography directly on the twilight canvas — zero card footer box */}
                   <div className="pt-3 px-0.5 flex flex-col gap-1">
@@ -951,9 +953,9 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                   </button>
                 </div>
 
-                {selected.subtitle && (
+                {resolveGallerySubtitle(selected, lang) && (
                   <p className="m-0" style={{ fontSize: 'var(--kg-text-base)', color: 'var(--kg-ink-secondary)' }}>
-                    {selected.subtitle}
+                    {resolveGallerySubtitle(selected, lang)}
                   </p>
                 )}
 

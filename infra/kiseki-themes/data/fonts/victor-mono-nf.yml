@@ -1,0 +1,15 @@
+id: victor-mono-nf
+displayName: "VictorMono Nerd Font"
+license: MIT
+licenseUrl: https://raw.githubusercontent.com/rubjo/victor-mono/master/LICENSE
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: false
+assetPattern: "^VictorMono\\.zip$"
+filenamePattern: "^VictorMonoNerdFont-(Regular|Medium|Bold|Italic)\\.ttf$"
+families:
+  macos: ["VictorMono Nerd Font","VictorMono Nerd Font Mono","Victor Mono"]
+  windows: ["VictorMono Nerd Font","VictorMono Nerd Font Mono","Victor Mono"]
+  linux: ["VictorMono Nerd Font","VictorMono Nerd Font Mono","Victor Mono"]
+postScriptNames: ["VictorMonoNF-Regular"]

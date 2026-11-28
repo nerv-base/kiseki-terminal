@@ -4,6 +4,10 @@
   "id": "shinkai-rain",
   "name": "Shinkai Rain",
   "subtitle": "言叶之雨 · 新海诚东京雨夜电影感",
+  "subtitleI18n": {
+    "zh": "言叶之雨 · 新海诚东京雨夜电影感",
+    "en": "Tokyo Rainy Night · Cinematic parallax rain, ripples & warm bokeh"
+  },
   "version": "2.0.3",
   "appearance": "dark",
   "pairedTheme": null,

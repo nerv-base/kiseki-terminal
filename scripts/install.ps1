@@ -2,25 +2,37 @@
 # Stage 1: Downloads, SHA-256-verifies and installs `kiseki.exe` with a live progress bar.
 # Stage 2: Hands off parallel tool & font installation to `kiseki.exe deps install`.
 #
+# NOTE: This file is intentionally kept 100% pure ASCII so Windows PowerShell 5.1
+# never mis-decodes UTF-8 strings over `irm ... | iex` regardless of CDN headers
+# or system ANSI codepage. Chinese copy is decoded at runtime from UTF-8 Base64.
+#
 # Usage:
 #   irm https://kisekiterm.dev/install.ps1 | iex
-#   & ([scriptblock]::Create((irm https://kisekiterm.dev/install.ps1))) -Version v2.0.0-beta.1
+#   $env:KISEKI_LANG='zh'; irm https://kisekiterm.dev/install.ps1 | iex
+#   $env:KISEKI_CHANNEL='beta'; irm https://kisekiterm.dev/install.ps1 | iex
+#   & ([scriptblock]::Create((irm https://kisekiterm.dev/install.ps1))) -Lang en -Channel beta -Version v2.0.0-beta.2
 
 <#
 .SYNOPSIS
 Installs Kiseki Terminal and its dependencies.
+.PARAMETER Lang
+Installer and CLI display language: zh, en, or auto (also via KISEKI_LANG).
+.PARAMETER Channel
+Release update channel: stable (default) or beta (also via KISEKI_CHANNEL).
 .PARAMETER SkipFonts
 Skips all four font families for this run.
 .PARAMETER Concurrency
-Maximum parallel dependency downloads (1-8, default 4).
+Maximum parallel dependency downloads (1-16, default 8).
 #>
 [CmdletBinding()]
 param(
     [string]$Version = $env:KISEKI_VERSION,
+    [string]$Channel = $env:KISEKI_CHANNEL,
     [string]$InstallDir = $(if ($env:KISEKI_INSTALL_DIR) { $env:KISEKI_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\kiseki" }),
     [string]$Repo = $(if ($env:KISEKI_REPO) { $env:KISEKI_REPO } else { "nerv-base/kiseki-terminal" }),
     [string]$DownloadBase = $env:KISEKI_DL_BASE,
     [string]$Mirror = $env:KISEKI_MIRROR,
+    [string]$Lang = $env:KISEKI_LANG,
     [switch]$SkipFonts,
     [int]$Concurrency = 0
 )
@@ -31,10 +43,126 @@ try {
 } catch {}
 
 $okMark = [char]0x2713
-$remedy = "Run 'kiseki deps install' or rerun the installer (see https://kisekiterm.dev)."
 $cnOrigin = "https://kiseki-dl.nerv-base.com"
 $globalOrigin = "https://dl.kisekiterm.dev"
 $mirrorOrigins = New-Object System.Collections.Generic.List[string]
+
+$enStrings = @{
+    prompt_hdr         = "Select language:"
+    prompt_opt1        = "  1) Simplified Chinese (zh)"
+    prompt_opt2        = "  2) English (en)"
+    prompt_ask         = "Enter 1 or 2 [1]"
+    invalid_lang       = "Invalid -Lang / KISEKI_LANG value '{0}' (expected zh | en | auto)."
+    remedy             = "Run 'kiseki deps install' or rerun the installer (see https://kisekiterm.dev)."
+    downloading        = "  Downloading {0}..."
+    downloading_stream = "  Downloading {0} ({1:N1} MB/s)   "
+    sha_ok             = "{0} SHA-256 verified"
+    installed_to       = "{0} Installed to {1} ({2})"
+    reusing_core       = "{0} Reusing verified Kiseki {1} (release server unavailable)."
+    deps_warn          = "Some dependencies could not be installed. {0}"
+    using_mirror       = "Using mirror: {0} (fallback: GitHub)"
+    installing         = "Installing Kiseki Terminal {0} ({1})..."
+    download_failed    = "Could not download Kiseki {0}."
+    added_path         = "{0} Added {1} to User PATH"
+    deps_error         = "Dependency installation encountered an error. {0} {1}"
+    offline_deps       = "Could not reach the release server to check dependencies. {0}"
+    next_step          = "Next step: run 'kiseki init' to launch the interactive setup wizard."
+    deps_read_err      = "Could not read the capability list. Run 'kiseki deps' to retry."
+    skip_fonts         = "Fonts were skipped for this run (-SkipFonts)."
+    invalid_channel    = "Invalid -Channel / KISEKI_CHANNEL value '{0}' (expected stable | beta)."
+    using_channel      = "Update channel: {0} (change anytime with 'kiseki update channel')"
+    using_channel_pre_ga = "Update channel: stable (no GA release yet; installing prerelease {0} until GA)"
+}
+
+# UTF-8 Base64 JSON table for Simplified Chinese messages (pure ASCII source).
+$zhStringsB64 = "eyJwcm9tcHRfaGRyIjoiU2VsZWN0IGxhbmd1YWdlIC8g6K+36YCJ5oup5a6J6KOF6K+t6KiAOiIsInByb21wdF9vcHQxIjoiICAxKSDnroDkvZPkuK3mlocgKHpoKSIsInByb21wdF9vcHQyIjoiICAyKSBFbmdsaXNoIChlbikiLCJwcm9tcHRfYXNrIjoi6K+36L6T5YWlIDEg5oiWIDIgWzFdIiwiaW52YWxpZF9sYW5nIjoi5peg5pWI55qE6K+t6KiA5Y+C5pWwIFwiezB9XCLvvIjmlK/mjIEgemggfCBlbiB8IGF1dG/vvInjgIIiLCJyZW1lZHkiOiLor7fov5DooYwgXCJraXNla2kgZGVwcyBpbnN0YWxsXCIg5oiW6YeN6LeR5a6J6KOF6ISa5pys77yI6KeBIGh0dHBzOi8va2lzZWtpdGVybS5kZXbvvInjgIIiLCJkb3dubG9hZGluZyI6IiAg4oaTIOS4i+i9vSB7MH0uLi4iLCJkb3dubG9hZGluZ19zdHJlYW0iOiIgIOS4i+i9veS4rSB7MH0gKHsxOk4xfSBNQi9zKSAgICIsInNoYV9vayI6InswfSBTSEEtMjU2IOagoemqjOmAmui/hyIsImluc3RhbGxlZF90byI6InswfSDlt7Llronoo4Xoh7MgezF9ICh7Mn0pIiwicmV1c2luZ19jb3JlIjoiezB9IOW3suS/neeVmeWuieijhemqjOivgei/h+eahCBLaXNla2kgezF977yI5peg5rOV6L+e5o6l5Y+R5biD5pyN5Yqh5Zmo77yJ44CCIiwiZGVwc193YXJuIjoi6YOo5YiG5L6d6LWW5pyq6IO95a6J6KOF44CCezB9IiwidXNpbmdfbWlycm9yIjoi5L2/55So6ZWc5YOPOiB7MH3vvIjlm57pgIA6IEdpdEh1Yu+8iSIsImluc3RhbGxpbmciOiLmraPlnKjlronoo4UgS2lzZWtpIFRlcm1pbmFsIHswfSAoezF9KS4uLiIsImRvd25sb2FkX2ZhaWxlZCI6IuaXoOazleS4i+i9vSBLaXNla2kgezB944CCIiwiYWRkZWRfcGF0aCI6InswfSDlt7LlsIYgezF9IOWKoOWFpeeUqOaItyBQQVRIIiwiZGVwc19lcnJvciI6IuS+nei1luWuieijheWHuumUmeOAgnswfSB7MX0iLCJvZmZsaW5lX2RlcHMiOiLml6Dms5Xov57mjqXlj5HluIPmnI3liqHlmajku6Xmo4Dmn6Xkvp3otZbjgIJ7MH0iLCJuZXh0X3N0ZXAiOiLkuIvkuIDmraXvvJrov5DooYwgXCJraXNla2kgaW5pdFwiIOWQr+WKqOS6pOS6kuW8j+WIneWni+WMluWQkeWvvOOAgiIsImRlcHNfcmVhZF9lcnIiOiLml6Dms5Xor7vlj5bog73lipvmuIXljZXvvIzlj6/ov5DooYwga2lzZWtpIGRlcHMg6YeN6K+V44CCIiwic2tpcF9mb250cyI6IuacrOasoeacquWuieijheWtl+S9k++8iOW3suaMiSAtU2tpcEZvbnRzIOi3s+i/h++8ieOAgiIsImludmFsaWRfY2hhbm5lbCI6IuaXoOaViOeahCAtQ2hhbm5lbCAvIEtJU0VLSV9DSEFOTkVMIOWPguaVsCBcInswfVwi77yI5pSv5oyBIHN0YWJsZSB8IGJldGHvvInjgIIiLCJ1c2luZ19jaGFubmVsIjoi5pu05paw5rig6YGTOiB7MH3vvIjpmo/ml7blj6/nlKggYGtpc2VraSB1cGRhdGUgY2hhbm5lbGAg5YiH5o2i77yJIiwidXNpbmdfY2hhbm5lbF9wcmVfZ2EiOiLmm7TmlrDmuKDpgZM6IHN0YWJsZe+8iOWwmuaXoOato+W8j+eJiO+8jOaaguWuieijhea1i+ivleeJiCB7MH3vvJvmraPlvI/niYjlj5HluIPlkI7oh6rliqjliIfmjaLvvIkifQ=="
+$zhStrings = $null
+try {
+    $zhJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($zhStringsB64))
+    $zhStrings = $zhJson | ConvertFrom-Json
+} catch {
+    $zhStrings = $null
+}
+
+function Normalize-Lang([string]$Raw) {
+    if (-not $Raw) { return "" }
+    $base = ($Raw.Trim().ToLowerInvariant() -split '[.@]')[0]
+    if ($base -eq "auto") { return "auto" }
+    if ($base -match '^(zh($|[-_])|cn$|chinese$)') { return "zh" }
+    if ($base -match '^(en($|[-_])|english$)') { return "en" }
+    return ""
+}
+
+function Resolve-InstallLang([string]$Preferred) {
+    if ($Preferred) {
+        $norm = Normalize-Lang $Preferred
+        if ($norm -eq "zh" -or $norm -eq "en") {
+            return @{ Lang = $norm; Explicit = $true }
+        } elseif ($norm -ne "auto") {
+            throw ($enStrings.invalid_lang -f $Preferred)
+        }
+    }
+
+    $culture = ""
+    try { $culture = [System.Globalization.CultureInfo]::CurrentUICulture.Name } catch { $culture = "" }
+    $detected = Normalize-Lang $culture
+    if ($detected -eq "zh" -or $detected -eq "en") {
+        return @{ Lang = $detected; Explicit = $false }
+    }
+
+    $interactive = (-not $env:CI) -and [Environment]::UserInteractive -and $(try { -not [Console]::IsInputRedirected } catch { $false })
+    if ($interactive) {
+        Write-Host ""
+        if ($zhStrings) {
+            Write-Host $zhStrings.prompt_hdr
+            Write-Host $zhStrings.prompt_opt1
+            Write-Host $zhStrings.prompt_opt2
+            $ans = Read-Host $zhStrings.prompt_ask
+        } else {
+            Write-Host $enStrings.prompt_hdr
+            Write-Host $enStrings.prompt_opt1
+            Write-Host $enStrings.prompt_opt2
+            $ans = Read-Host $enStrings.prompt_ask
+        }
+        $clean = ($ans + "").Trim().ToLowerInvariant()
+        if ($clean -eq "2" -or $clean -eq "en" -or $clean -eq "english") {
+            return @{ Lang = "en"; Explicit = $true }
+        }
+        return @{ Lang = "zh"; Explicit = $true }
+    }
+
+    return @{ Lang = "en"; Explicit = $false }
+}
+
+$langChoice = Resolve-InstallLang $Lang
+$installLang = $langChoice.Lang
+$langExplicit = [bool]$langChoice.Explicit
+
+function Msg([string]$Key, [object[]]$FmtArgs = @()) {
+    $template = $enStrings[$Key]
+    if ($installLang -eq "zh" -and $zhStrings -and ($zhStrings.PSObject.Properties.Name -contains $Key)) {
+        $template = $zhStrings.$Key
+    }
+    if ($FmtArgs.Count -gt 0) { return ($template -f $FmtArgs) }
+    return $template
+}
+
+$remedy = Msg "remedy"
+
+$installChannel = "stable"
+$channelExplicit = $false
+if ($Channel) {
+    $normCh = $Channel.Trim().ToLowerInvariant()
+    if ($normCh -eq "stable" -or $normCh -eq "release") {
+        $installChannel = "stable"
+        $channelExplicit = $true
+    } elseif ($normCh -eq "beta" -or $normCh -eq "prerelease" -or $normCh -eq "pre") {
+        $installChannel = "beta"
+        $channelExplicit = $true
+    } else {
+        throw (Msg "invalid_channel" @($Channel))
+    }
+}
 
 function Test-LoopbackOrigin([string]$Origin) {
     $rest = $Origin -replace '^https?://', ''
@@ -86,18 +214,27 @@ function Get-RustTarget {
 }
 
 function Resolve-ReleaseTag {
-    param([string]$RequestedVersion, [string]$Repository, [string[]]$Origins, [bool]$LocalOnly)
+    param([string]$RequestedVersion, [string]$SelectedChannel, [string]$Repository, [string[]]$Origins, [bool]$LocalOnly)
     if ($RequestedVersion) { return $RequestedVersion }
-    foreach ($origin in $Origins) {
-        try {
-            $meta = Invoke-RestMethod -Uri "$origin/releases/latest.json" -TimeoutSec 8 -Headers @{ "User-Agent" = "kiseki-installer" }
-            if ($meta -and $meta.tag -cmatch '^v2\.[0-9A-Za-z.+-]+$') { return $meta.tag }
-        } catch { }
+    $pointers = if ($SelectedChannel -eq "beta") { @("releases/prerelease.json", "releases/latest.json") } else { @("releases/latest.json") }
+    foreach ($ptr in $pointers) {
+        foreach ($origin in $Origins) {
+            try {
+                $meta = Invoke-RestMethod -Uri "$origin/$ptr" -TimeoutSec 8 -Headers @{ "User-Agent" = "kiseki-installer" }
+                if ($meta -and $meta.tag -cmatch '^v2\.[0-9A-Za-z.+-]+$') { return $meta.tag }
+            } catch { }
+        }
     }
     if ($LocalOnly) { throw "Could not resolve release tag from configured local mirror." }
 
     $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repository/releases" -Headers @{ "User-Agent" = "kiseki-installer" } -TimeoutSec 30
-    $v2 = $releases | Where-Object { $_.tag_name -like "v2.*" -and -not $_.draft } | Select-Object -First 1
+    $v2 = $null
+    if ($SelectedChannel -eq "stable") {
+        $v2 = $releases | Where-Object { $_.tag_name -like "v2.*" -and -not $_.draft -and -not $_.prerelease } | Select-Object -First 1
+    }
+    if (-not $v2) {
+        $v2 = $releases | Where-Object { $_.tag_name -like "v2.*" -and -not $_.draft } | Select-Object -First 1
+    }
     if (-not $v2) { throw "No published v2 release found for $Repository." }
     return $v2.tag_name
 }
@@ -150,7 +287,7 @@ function Invoke-StreamDownload {
                     $pct = [int][Math]::Round($ratio * 100)
                     $line = ("`r  [{0}] {1,3}%  {2,8} / {3,-8}  {4:N1} MB/s   " -f $bar, $pct, (Format-Size $received), (Format-Size $total), $mbps)
                 } else {
-                    $line = ("`r  Downloading {0} ({1:N1} MB/s)   " -f (Format-Size $received), $mbps)
+                    $line = "`r" + (Msg "downloading_stream" @((Format-Size $received), $mbps))
                 }
                 [Console]::Write($line)
             }
@@ -171,7 +308,7 @@ function Invoke-StreamDownload {
 
 function Invoke-MirroredDownload {
     param([string[]]$CandidateUrls, [string]$OutFile, [string]$Label = "", [switch]$ShowProgress)
-    if ($Label) { Write-Host "  Downloading $Label..." -ForegroundColor DarkGray }
+    if ($Label) { Write-Host (Msg "downloading" @($Label)) -ForegroundColor DarkGray }
     for ($i = 0; $i -lt $CandidateUrls.Count; $i++) {
         $u = $CandidateUrls[$i]
         $isLast = ($i -eq ($CandidateUrls.Count - 1))
@@ -250,7 +387,7 @@ function Install-Core {
         return $false
     }
     Assert-Sha256 $archivePath (Get-ReleaseChecksum $archive)
-    Write-Host "$okMark SHA-256 verified" -ForegroundColor Green
+    Write-Host (Msg "sha_ok" @($okMark)) -ForegroundColor Green
     $extractDir = Join-Path $tmpDir "extracted"
     Assert-ZipSupport
     [System.IO.Compression.ZipFile]::ExtractToDirectory($archivePath, $extractDir)
@@ -262,7 +399,7 @@ function Install-Core {
     $receipt = Join-Path $tmpDir "core.receipt"
     Set-Content -LiteralPath $receipt -Value "$tag`t$(Get-Sha256 $binPath)" -Encoding Ascii
     Install-File $receipt $receiptPath | Out-Null
-    Write-Host "$okMark Installed to $destPath ($verOut)" -ForegroundColor Green
+    Write-Host (Msg "installed_to" @($okMark, $destPath, $verOut)) -ForegroundColor Green
     return $true
 }
 
@@ -273,12 +410,28 @@ function Get-InstalledRelease([string]$RequestedTag) {
     Assert-Sha256 $destPath $installedHash
     & $destPath --version | Out-Null
     if ($LASTEXITCODE -ne 0) { return }
-    Write-Host "$okMark Reusing verified Kiseki $installedTag (release server unavailable)." -ForegroundColor Green
+    Write-Host (Msg "reusing_core" @($okMark, $installedTag)) -ForegroundColor Green
     return $installedTag
 }
 
+function Test-LangFlagSupport {
+    try {
+        & $destPath --lang $installLang --version 2>$null | Out-Null
+        return ($LASTEXITCODE -eq 0)
+    } catch {
+        return $false
+    }
+}
+
 function Invoke-Stage2Deps {
-    $depArgs = @('deps', 'install', '--version', $tag, '--repo', $Repo)
+    if (Test-LangFlagSupport) {
+        $depArgs = @('--lang', $installLang, 'deps', 'install', '--version', $tag, '--repo', $Repo)
+        if ($langExplicit) {
+            $depArgs += '--save-lang'
+        }
+    } else {
+        $depArgs = @('deps', 'install', '--version', $tag, '--repo', $Repo)
+    }
     if (Test-Path -LiteralPath $checksumsPath -PathType Leaf) {
         $depArgs += @('--checksums', $checksumsPath)
     }
@@ -294,9 +447,15 @@ function Invoke-Stage2Deps {
     if ($Concurrency -gt 0) {
         $depArgs += @('--concurrency', "$Concurrency")
     }
+    $env:KISEKI_LANG = $installLang
     & $destPath @depArgs
     if ($LASTEXITCODE -ne 0) {
-        Write-Warning "Some dependencies could not be installed. $remedy"
+        Write-Warning (Msg "deps_warn" @($remedy))
+    }
+    if ($channelExplicit) {
+        try {
+            & $destPath --quiet update channel $installChannel 2>$null | Out-Null
+        } catch {}
     }
 }
 
@@ -313,9 +472,10 @@ New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
 $checksumsPath = Join-Path $tmpDir 'checksums.txt'
 
 try {
-    Write-Host "Using mirror: $($mirrorOrigins[0] -replace '^https?://','') (fallback: GitHub)" -ForegroundColor DarkGray
+    $primaryHost = $mirrorOrigins[0] -replace '^https?://', ''
+    Write-Host (Msg "using_mirror" @($primaryHost)) -ForegroundColor DarkGray
     $releaseAvailable = $true
-    try { $tag = Resolve-ReleaseTag -RequestedVersion $Version -Repository $Repo -Origins $mirrorOrigins -LocalOnly $loopbackOnly }
+    try { $tag = Resolve-ReleaseTag -RequestedVersion $Version -SelectedChannel $installChannel -Repository $Repo -Origins $mirrorOrigins -LocalOnly $loopbackOnly }
     catch {
         $tag = Get-InstalledRelease $Version
         if (-not $tag) { throw }
@@ -324,8 +484,13 @@ try {
     if ($tag -notmatch '^v[0-9A-Za-z.+-]+$') { throw "Invalid release tag: $tag" }
     $baseUrl = "https://github.com/$Repo/releases/download/$tag"
     if ($releaseAvailable) {
-        Write-Host "Installing Kiseki Terminal $tag ($target)..." -ForegroundColor Cyan
-        if (-not (Install-Core) -and -not (Get-InstalledRelease $tag)) { throw "Could not download Kiseki $tag." }
+        if ($tag -like '*-*' -and $installChannel -eq 'stable' -and -not $Version) {
+            Write-Host (Msg "using_channel_pre_ga" @($tag)) -ForegroundColor DarkGray
+        } else {
+            Write-Host (Msg "using_channel" @($installChannel)) -ForegroundColor DarkGray
+        }
+        Write-Host (Msg "installing" @($tag, $target)) -ForegroundColor Cyan
+        if (-not (Install-Core) -and -not (Get-InstalledRelease $tag)) { throw (Msg "download_failed" @($tag)) }
     }
 
     # Retain a custom vendor root for generated hooks in future sessions.
@@ -338,22 +503,27 @@ try {
     if ($segments -notcontains $InstallDir) {
         [Environment]::SetEnvironmentVariable('Path', (($segments + $InstallDir) -join ';'), 'User')
         $env:Path = "$env:Path;$InstallDir"
-        Write-Host "$okMark Added $InstallDir to User PATH" -ForegroundColor Green
+        Write-Host (Msg "added_path" @($okMark, $InstallDir)) -ForegroundColor Green
     }
 
     if ($releaseAvailable) {
         try { Invoke-Stage2Deps }
-        catch { Write-Warning "Dependency installation encountered an error. $remedy $($_.Exception.Message)" }
+        catch { Write-Warning (Msg "deps_error" @($remedy, $_.Exception.Message)) }
     } else {
-        Write-Warning "Could not reach the release server to check dependencies. $remedy"
+        Write-Warning (Msg "offline_deps" @($remedy))
     }
 
-    Write-Host "`nNext step: run 'kiseki init' to launch the interactive setup wizard."
+    Write-Host ("`n" + (Msg "next_step"))
     try {
-        & $destPath deps
+        $env:KISEKI_LANG = $installLang
+        if (Test-LangFlagSupport) {
+            & $destPath --lang $installLang deps
+        } else {
+            & $destPath deps
+        }
         if ($LASTEXITCODE -ne 0) { throw "kiseki deps exited with $LASTEXITCODE" }
-    } catch { Write-Warning 'Could not read the capability list. Run kiseki deps to retry.' }
-    if ($SkipFonts) { Write-Host 'Fonts were skipped for this run (-SkipFonts).' }
+    } catch { Write-Warning (Msg "deps_read_err") }
+    if ($SkipFonts) { Write-Host (Msg "skip_fonts") }
     $global:LASTEXITCODE = 0
 } finally {
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue

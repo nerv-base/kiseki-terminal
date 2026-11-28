@@ -1,0 +1,15 @@
+id: maple-mono-nf-cn
+displayName: "Maple Mono NF CN"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/subframe7536/maple-font/variable/OFL.txt
+upstreamRepo: subframe7536/maple-font
+version: "7.9"
+tag: v7.9
+core: true
+assetPattern: "^MapleMono-NF-CN\\.zip$"
+filenamePattern: "-(Regular|Medium|Bold|Italic)\\.ttf$"
+families:
+  macos: ["Maple Mono NF CN","Maple Mono NF"]
+  windows: ["Maple Mono NF CN","Maple Mono NF"]
+  linux: ["Maple Mono NF CN","Maple Mono NF"]
+postScriptNames: ["MapleMonoNF-CN-Regular","MapleMono-NF-CN-Regular"]

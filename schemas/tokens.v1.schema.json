@@ -233,6 +233,17 @@
           "properties": {
             "glsl": { "$ref": "#/$defs/safeGlslPath" },
             "hlsl": { "$ref": "#/$defs/safeHlslPath" },
+            "profiles": {
+              "type": "array",
+              "description": "Dynamic shader profiles implemented by this theme (`static` and `accessibility` are always provided by the engine).",
+              "minItems": 1,
+              "maxItems": 3,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": ["eco", "balanced", "ultra"]
+              }
+            },
             "defaultProfile": {
               "type": "string",
               "enum": ["static", "eco", "balanced", "ultra", "accessibility"]

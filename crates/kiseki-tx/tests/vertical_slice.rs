@@ -112,7 +112,6 @@ fn full_transaction_touches_every_host_and_is_reversible() {
     let before = state(&host.platform);
     let mut after = before.clone();
     after.rendering.profile = RenderingProfile::Ultra;
-    after.rendering.crt = true;
 
     let manager = TransactionManager::new(&host.platform, AdapterRegistry::milestone1());
     let report = manager
@@ -131,7 +130,6 @@ fn full_transaction_touches_every_host_and_is_reversible() {
 
     assert!(!report.has_failures(), "{:?}", report.targets);
     assert_eq!(report.state.rendering.profile, RenderingProfile::Ultra);
-    assert!(report.state.rendering.crt);
 
     // --- generated artefacts --------------------------------------------
     for artifact in [

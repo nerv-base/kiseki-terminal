@@ -1,0 +1,15 @@
+id: caskaydia-cove-nf
+displayName: "CaskaydiaCove Nerd Font"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/microsoft/cascadia-code/main/LICENSE
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: false
+assetPattern: "^CascadiaCode\\.zip$"
+filenamePattern: "^CaskaydiaCoveNerdFont-(Regular|Bold|Italic|BoldItalic)\\.ttf$"
+families:
+  macos: ["CaskaydiaCove Nerd Font","CaskaydiaCove Nerd Font Mono","Cascadia Code"]
+  windows: ["CaskaydiaCove Nerd Font","CaskaydiaCove Nerd Font Mono","Cascadia Code"]
+  linux: ["CaskaydiaCove Nerd Font","CaskaydiaCove Nerd Font Mono","Cascadia Code"]
+postScriptNames: ["CaskaydiaCoveNF-Regular"]

@@ -23,6 +23,8 @@ impl BundledFile {
     }
 }
 
+use kiseki_types::{Lang, LocalizedText};
+
 /// An official theme compiled into the binary.
 #[derive(Debug, Clone, Copy)]
 pub struct BundledTheme {
@@ -30,10 +32,19 @@ pub struct BundledTheme {
     pub version: &'static str,
     pub name: &'static str,
     pub tagline: &'static str,
+    pub tagline_en: &'static str,
     pub files: &'static [BundledFile],
 }
 
 impl BundledTheme {
+    pub const fn tagline_for(&self, lang: Lang) -> &'static str {
+        lang.pick_str(self.tagline, self.tagline_en)
+    }
+
+    pub fn tagline_i18n(&self) -> LocalizedText {
+        LocalizedText::new(self.tagline_en, self.tagline)
+    }
+
     pub fn file(&self, path: &str) -> Option<&'static BundledFile> {
         self.files.iter().find(|file| file.path == path)
     }
@@ -97,6 +108,7 @@ const NERV_EVA: BundledTheme = BundledTheme {
     version: "2.0.3",
     name: "NERV UNIT-02",
     tagline: "特務機関 NERV 弐号機 · 战术蓝图暗红橙",
+    tagline_en: "NERV UNIT-02 · Tactical crimson-amber HUD & MAGI scanlines",
     files: NERV_EVA_FILES,
 };
 
@@ -129,6 +141,7 @@ const KYOTO_SAKURA: BundledTheme = BundledTheme {
     version: "2.0.3",
     name: "Kyoto Sakura",
     tagline: "夜樱绘卷 · 和风月夜神社与垂枝樱",
+    tagline_en: "Moonlit Kyoto Shrine · Weeping sakura petals & drifting fireflies",
     files: KYOTO_SAKURA_FILES,
 };
 
@@ -161,6 +174,7 @@ const SHINKAI_RAIN: BundledTheme = BundledTheme {
     version: "2.0.3",
     name: "Shinkai Rain",
     tagline: "言叶之雨 · 新海诚东京雨夜电影感",
+    tagline_en: "Tokyo Rainy Night · Cinematic parallax rain, ripples & warm bokeh",
     files: SHINKAI_RAIN_FILES,
 };
 
@@ -196,6 +210,7 @@ const STARLIGHT_8BIT: BundledTheme = BundledTheme {
     version: "2.0.3",
     name: "Starlight 8-Bit",
     tagline: "星屑 8-Bit · 复古二次元像素夜空",
+    tagline_en: "Starlight 8-Bit · Retro anime pixel night sky & shooting stars",
     files: STARLIGHT_8BIT_FILES,
 };
 

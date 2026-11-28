@@ -1,0 +1,15 @@
+id: lxgw-wenkai-mono
+displayName: "LXGW WenKai Mono"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/lxgw/LxgwWenKai/main/OFL.txt
+upstreamRepo: lxgw/LxgwWenKai
+version: "1.530"
+tag: v1.530
+core: false
+rawFiles: ["LXGWWenKaiMono-Regular.ttf","LXGWWenKaiMono-Medium.ttf"]
+filenamePattern: "^LXGWWenKaiMono-(Regular|Medium)\\.ttf$"
+families:
+  macos: ["LXGW WenKai Mono","霞鹜文楷等宽"]
+  windows: ["LXGW WenKai Mono","霞鹜文楷等宽"]
+  linux: ["LXGW WenKai Mono","霞鹜文楷等宽"]
+postScriptNames: ["LXGWWenKaiMono-Regular"]

@@ -6,8 +6,10 @@
 #
 # Usage:
 #   curl -fsSL https://kisekiterm.dev/install.sh | sh
+#   curl -fsSL https://kisekiterm.dev/install.sh | KISEKI_LANG=en sh
+#   curl -fsSL https://kisekiterm.dev/install.sh | KISEKI_CHANNEL=beta sh
 #   curl -fsSL https://kisekiterm.dev/install.sh | KISEKI_MIRROR=cn sh
-#   curl -fsSL https://kisekiterm.dev/install.sh | KISEKI_VERSION=v2.0.0-beta.1 sh
+#   curl -fsSL https://kisekiterm.dev/install.sh | sh -s -- --channel beta --lang zh --skip-fonts
 
 set -eu
 
@@ -18,8 +20,217 @@ EXPLICIT_DL_BASE="${KISEKI_DL_BASE:-}"
 MIRROR_PREF="${KISEKI_MIRROR:-}"
 INSTALL_DIR="${KISEKI_INSTALL_DIR:-$HOME/.local/bin}"
 VERSION="${KISEKI_VERSION:-}"
+CHANNEL_PREF="${KISEKI_CHANNEL:-}"
 CONCURRENCY="${KISEKI_CONCURRENCY:-}"
+LANG_PREF="${KISEKI_LANG:-}"
 SKIP_FONTS=0
+SHOW_HELP=0
+INSTALL_LANG=""
+LANG_EXPLICIT=0
+INSTALL_CHANNEL="stable"
+CHANNEL_EXPLICIT=0
+
+normalize_lang() {
+  raw="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')"
+  base="${raw%%.*}"
+  base="${base%%@*}"
+  case "$base" in
+    auto) printf 'auto' ;;
+    zh|zh_*|zh-*|cn|chinese) printf 'zh' ;;
+    en|en_*|en-*|english) printf 'en' ;;
+    *) printf '' ;;
+  esac
+}
+
+detect_system_lang() {
+  for cand in "${LC_ALL:-}" "${LC_MESSAGES:-}" "${LANG:-}"; do
+    norm="$(normalize_lang "$cand")"
+    if [ "$norm" = "zh" ] || [ "$norm" = "en" ]; then
+      printf '%s' "$norm"
+      return 0
+    fi
+  done
+  if [ "$(uname -s 2>/dev/null || true)" = "Darwin" ] && command -v defaults >/dev/null 2>&1; then
+    apple_loc="$(defaults read -g AppleLocale 2>/dev/null || true)"
+    norm="$(normalize_lang "$apple_loc")"
+    if [ "$norm" = "zh" ] || [ "$norm" = "en" ]; then
+      printf '%s' "$norm"
+      return 0
+    fi
+  fi
+  return 1
+}
+
+resolve_install_lang() {
+  if [ -n "$LANG_PREF" ]; then
+    norm="$(normalize_lang "$LANG_PREF")"
+    if [ "$norm" = "zh" ] || [ "$norm" = "en" ]; then
+      INSTALL_LANG="$norm"
+      LANG_EXPLICIT=1
+      return 0
+    elif [ "$norm" = "auto" ]; then
+      LANG_EXPLICIT=0
+    else
+      echo "Error: invalid --lang / KISEKI_LANG value '$LANG_PREF' (expected zh | en | auto)." >&2
+      echo "错误：无效的语言参数 '$LANG_PREF'（支持 zh | en | auto）。" >&2
+      exit 1
+    fi
+  fi
+
+  if detected="$(detect_system_lang)"; then
+    INSTALL_LANG="$detected"
+    return 0
+  fi
+
+  # Auto-detection found no clear zh/en locale: prompt interactively when a TTY
+  # is reachable (even under `curl ... | sh`), otherwise fall back to English.
+  if [ "$SHOW_HELP" = 0 ] && [ -z "${CI:-}" ] && [ -r /dev/tty ] && [ -w /dev/tty ]; then
+    printf '\n' >/dev/tty
+    printf 'Select language / 请选择安装语言:\n' >/dev/tty
+    printf '  1) 简体中文 (zh)\n' >/dev/tty
+    printf '  2) English (en)\n' >/dev/tty
+    printf 'Enter 1 or 2 [1]: ' >/dev/tty
+    choice=""
+    IFS= read -r choice </dev/tty || choice=""
+    case "$(printf '%s' "$choice" | tr '[:upper:]' '[:lower:]')" in
+      2|en|english)
+        INSTALL_LANG="en"
+        LANG_EXPLICIT=1
+        ;;
+      *)
+        INSTALL_LANG="zh"
+        LANG_EXPLICIT=1
+        ;;
+    esac
+  else
+    INSTALL_LANG="en"
+  fi
+}
+
+msg() {
+  if [ "$INSTALL_LANG" = "zh" ]; then
+    printf '%s\n' "$1"
+  else
+    printf '%s\n' "$2"
+  fi
+}
+
+err() {
+  if [ "$INSTALL_LANG" = "zh" ]; then
+    printf '%s\n' "$1" >&2
+  else
+    printf '%s\n' "$2" >&2
+  fi
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --version|-v)
+      VERSION="${2:-}"
+      shift 2
+      ;;
+    --channel)
+      CHANNEL_PREF="${2:-}"
+      shift 2
+      ;;
+    --channel=*)
+      CHANNEL_PREF="${1#--channel=}"
+      shift
+      ;;
+    --install-dir|-d)
+      INSTALL_DIR="${2:-}"
+      shift 2
+      ;;
+    --mirror)
+      MIRROR_PREF="${2:-}"
+      shift 2
+      ;;
+    --concurrency|-j)
+      CONCURRENCY="${2:-}"
+      shift 2
+      ;;
+    --lang|-l)
+      LANG_PREF="${2:-}"
+      shift 2
+      ;;
+    --lang=*)
+      LANG_PREF="${1#--lang=}"
+      shift
+      ;;
+    --skip-fonts)
+      SKIP_FONTS=1
+      shift
+      ;;
+    --help|-h)
+      SHOW_HELP=1
+      shift
+      ;;
+    *)
+      echo "Unknown option / 未知参数: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+resolve_install_channel() {
+  if [ -z "$CHANNEL_PREF" ]; then
+    INSTALL_CHANNEL="stable"
+    CHANNEL_EXPLICIT=0
+    return 0
+  fi
+  norm_ch="$(printf '%s' "$CHANNEL_PREF" | tr '[:upper:]' '[:lower:]')"
+  case "$norm_ch" in
+    stable|release)
+      INSTALL_CHANNEL="stable"
+      CHANNEL_EXPLICIT=1
+      ;;
+    beta|prerelease|pre)
+      INSTALL_CHANNEL="beta"
+      CHANNEL_EXPLICIT=1
+      ;;
+    *)
+      err "错误：无效的 --channel / KISEKI_CHANNEL 参数 '$CHANNEL_PREF'（支持 stable | beta）。" \
+          "Error: invalid --channel / KISEKI_CHANNEL value '$CHANNEL_PREF' (expected stable | beta)."
+      exit 1
+      ;;
+  esac
+}
+
+resolve_install_lang
+resolve_install_channel
+
+if [ "$SHOW_HELP" = 1 ]; then
+  if [ "$INSTALL_LANG" = "zh" ]; then
+    cat <<'USAGE_ZH'
+Kiseki Terminal v2 独立安装脚本
+
+选项:
+  -l, --lang <zh|en|auto>   安装与界面语言（也可通过 KISEKI_LANG 设置）
+      --channel <stable|beta> 更新渠道：stable（正式版，默认）或 beta（测试版，也可通过 KISEKI_CHANNEL 设置）
+  -v, --version <tag>       安装指定发布标签（例如 v2.0.0-beta.2）
+  -d, --install-dir <dir>   安装目录（默认 ~/.local/bin）
+      --mirror <cn|global>  优先下载镜像区域
+  -j, --concurrency <N>     并行依赖下载线程数（1-16，默认 8）
+      --skip-fonts          跳过全部 4 族主题字体下载
+  -h, --help                显示此帮助信息
+USAGE_ZH
+  else
+    cat <<'USAGE_EN'
+Kiseki Terminal v2 Installer
+
+Options:
+  -l, --lang <zh|en|auto>   Installer & CLI language (also via KISEKI_LANG)
+      --channel <stable|beta> Release channel: stable (default) or beta (also via KISEKI_CHANNEL)
+  -v, --version <tag>       Install a specific release tag (e.g. v2.0.0-beta.2)
+  -d, --install-dir <dir>   Installation directory (default: ~/.local/bin)
+      --mirror <cn|global>  Preferred download mirror region
+  -j, --concurrency <N>     Parallel dependency download workers (1-16, default: 8)
+      --skip-fonts          Skip all four font families
+  -h, --help                Show this help message
+USAGE_EN
+  fi
+  exit 0
+fi
 
 normalize_origin() {
   val="${1%/}"
@@ -93,52 +304,9 @@ build_mirror_origins() {
   printf '%s' "$ordered"
 }
 
-while [ "$#" -gt 0 ]; do
-  case "$1" in
-    --version|-v)
-      VERSION="${2:-}"
-      shift 2
-      ;;
-    --install-dir|-d)
-      INSTALL_DIR="${2:-}"
-      shift 2
-      ;;
-    --mirror)
-      MIRROR_PREF="${2:-}"
-      shift 2
-      ;;
-    --concurrency|-j)
-      CONCURRENCY="${2:-}"
-      shift 2
-      ;;
-    --skip-fonts)
-      SKIP_FONTS=1
-      shift
-      ;;
-    --help|-h)
-      cat <<'USAGE'
-Kiseki Terminal v2 Installer
-
-Options:
-  -v, --version <tag>       Install a specific release tag (e.g. v2.0.0-beta.1)
-  -d, --install-dir <dir>   Installation directory (default: ~/.local/bin)
-      --mirror <cn|global>  Preferred download mirror region
-  -j, --concurrency <N>     Parallel dependency download workers (1-8, default: 4)
-      --skip-fonts          Skip all four font families
-  -h, --help                Show this help message
-USAGE
-      exit 0
-      ;;
-    *)
-      echo "Unknown option: $1" >&2
-      exit 1
-      ;;
-  esac
-done
-
 need_cmd() {
   if ! command -v "$1" >/dev/null 2>&1; then
-    echo "Error: required command '$1' is not installed." >&2
+    err "错误：未找到必需命令 '$1'。" "Error: required command '$1' is not installed."
     exit 1
   fi
 }
@@ -154,7 +322,7 @@ detect_target() {
     Darwin) os_part="apple-darwin" ;;
     Linux)  os_part="unknown-linux-musl" ;;
     *)
-      echo "Error: unsupported OS '$os'. On Windows, use scripts/install.ps1." >&2
+      err "错误：不支持的操作系统 '$os'。Windows 请使用 install.ps1。" "Error: unsupported OS '$os'. On Windows, use scripts/install.ps1."
       exit 1
       ;;
   esac
@@ -163,7 +331,7 @@ detect_target() {
     arm64|aarch64) arch_part="aarch64" ;;
     x86_64|amd64)  arch_part="x86_64" ;;
     *)
-      echo "Error: unsupported CPU architecture '$arch'." >&2
+      err "错误：不支持的 CPU 架构 '$arch'。" "Error: unsupported CPU architecture '$arch'."
       exit 1
       ;;
   esac
@@ -183,7 +351,10 @@ all_origins_loopback() {
 resolve_version() {
   if [ -n "$VERSION" ]; then
     case "$VERSION" in
-      *[!0-9A-Za-z.+v-]*) echo "Error: invalid release tag '$VERSION'." >&2; return 1 ;;
+      *[!0-9A-Za-z.+v-]*)
+        err "错误：无效的发布标签 '$VERSION'。" "Error: invalid release tag '$VERSION'."
+        return 1
+        ;;
       v*) printf '%s' "$VERSION" ;;
       *)  printf 'v%s' "$VERSION" ;;
     esac
@@ -191,25 +362,41 @@ resolve_version() {
   fi
 
   # Try mirrors in priority order, then fall back to the GitHub API.
-  for origin in $MIRROR_ORIGINS; do
-    tag="$(curl -fsSL --connect-timeout 5 --max-time 8 "${origin}/releases/latest.json" 2>/dev/null | sed -nE 's/.*"tag":[[:space:]]*"([^"]+)".*/\1/p' | head -n 1 || true)"
-    case "$tag" in
-      *[!0-9A-Za-z.+-]*|'') ;;
-      v2.*) printf '%s' "$tag"; return ;;
-    esac
+  if [ "$INSTALL_CHANNEL" = "beta" ]; then
+    pointer_paths="releases/prerelease.json releases/latest.json"
+  else
+    pointer_paths="releases/latest.json"
+  fi
+
+  for pointer in $pointer_paths; do
+    for origin in $MIRROR_ORIGINS; do
+      tag="$(curl -fsSL --connect-timeout 5 --max-time 8 "${origin}/${pointer}" 2>/dev/null | sed -nE 's/.*"tag":[[:space:]]*"([^"]+)".*/\1/p' | head -n 1 || true)"
+      case "$tag" in
+        *[!0-9A-Za-z.+-]*|'') ;;
+        v2.*) printf '%s' "$tag"; return ;;
+      esac
+    done
   done
 
   if all_origins_loopback; then
-    echo "Error: could not resolve release tag from configured local mirror." >&2
+    err "错误：无法从配置的本地镜像解析发布标签。" "Error: could not resolve release tag from configured local mirror."
     return 1
   fi
 
   # Fetch latest published v2 release tag (never falls back to branch archives)
   api_url="https://api.github.com/repos/${REPO}/releases"
-  tag="$(curl -fsSL --connect-timeout 10 --max-time 30 "$api_url" | grep -E '"tag_name":[[:space:]]*"v2\.' | head -n 1 | sed -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/')"
+  releases_json="$(curl -fsSL --connect-timeout 10 --max-time 30 "$api_url")"
+  if [ "$INSTALL_CHANNEL" = "stable" ]; then
+    tag="$(printf '%s\n' "$releases_json" | grep -E '"tag_name":[[:space:]]*"v2\.[0-9]+\.[0-9]+"' | head -n 1 | sed -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/' || true)"
+  else
+    tag=""
+  fi
   if [ -z "$tag" ]; then
-    echo "Error: no published v2 release found for ${REPO}." >&2
-    echo "Pass KISEKI_VERSION=v2.0.0-beta.1 once published, or build from source." >&2
+    tag="$(printf '%s\n' "$releases_json" | grep -E '"tag_name":[[:space:]]*"v2\.' | head -n 1 | sed -E 's/.*"tag_name":[[:space:]]*"([^"]+)".*/\1/' || true)"
+  fi
+  if [ -z "$tag" ]; then
+    err "错误：未找到 ${REPO} 已发布的 v2 版本。" "Error: no published v2 release found for ${REPO}."
+    err "发布后可传入 KISEKI_VERSION=v2.0.0-beta.2，或从源码构建。" "Pass KISEKI_VERSION=v2.0.0-beta.2 once published, or build from source."
     exit 1
   fi
   printf '%s' "$tag"
@@ -272,7 +459,7 @@ sha256() {
   elif command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "$1" | awk '{print $1}'
   else
-    echo "Error: neither 'sha256sum' nor 'shasum' is available to verify download integrity." >&2
+    err "错误：未找到 'sha256sum' 或 'shasum'，无法校验下载完整性。" "Error: neither 'sha256sum' nor 'shasum' is available to verify download integrity."
     return 1
   fi
 }
@@ -280,7 +467,7 @@ sha256() {
 verify_sha256() (
   actual="$(sha256 "$1")" || return 1
   if [ -z "$2" ] || [ "$actual" != "$2" ]; then
-    echo "Error: SHA-256 checksum mismatch for $(basename "$1")!" >&2
+    err "错误：$(basename "$1") 的 SHA-256 校验不匹配！" "Error: SHA-256 checksum mismatch for $(basename "$1")!"
     echo "  expected: $2" >&2
     echo "  actual:   $actual" >&2
     return 1
@@ -308,7 +495,7 @@ install_core() {
   # A network failure has a distinct status (2) so an offline rerun can reuse a
   # previously verified installation of this exact tag.
   download_meta "${BASE_URL}/checksums.txt" "$TMP_DIR/checksums.txt" || return 2
-  printf '  ↓ 下载主程序 %s...\n' "$archive" >&2
+  err "  ↓ 下载主程序 ${archive}..." "  ↓ Downloading ${archive}..."
   download_with_progress "${BASE_URL}/${archive}" "$TMP_DIR/$archive" || return 2
   verify_sha256 "$TMP_DIR/$archive" "$(release_checksum "$archive")" || return 1
   tar -xzf "$TMP_DIR/$archive" -C "$TMP_DIR" || return 1
@@ -329,11 +516,18 @@ use_installed_core() {
   [ -n "$installed_tag" ] && { [ -z "$1" ] || [ "$1" = "$installed_tag" ]; } || return 1
   verify_sha256 "$INSTALL_DIR/kiseki" "$installed_hash" && "$INSTALL_DIR/kiseki" --version >/dev/null || return 1
   TAG="$installed_tag"
-  echo "✓ 已保留安装验证过的 Kiseki ${TAG}（无法连接发布服务器）"
+  msg "✓ 已保留安装验证过的 Kiseki ${TAG}（无法连接发布服务器）" "✓ Reusing verified Kiseki ${TAG} (release server unavailable)"
 }
 
 run_stage2_deps() {
-  set -- deps install --version "$TAG" --repo "$REPO"
+  if "${INSTALL_DIR}/kiseki" --lang "$INSTALL_LANG" --version >/dev/null 2>&1; then
+    set -- --lang "$INSTALL_LANG" deps install --version "$TAG" --repo "$REPO"
+    if [ "$LANG_EXPLICIT" = 1 ]; then
+      set -- "$@" --save-lang
+    fi
+  else
+    set -- deps install --version "$TAG" --repo "$REPO"
+  fi
   if [ -r "$TMP_DIR/checksums.txt" ]; then
     set -- "$@" --checksums "$TMP_DIR/checksums.txt"
   fi
@@ -349,8 +543,12 @@ run_stage2_deps() {
   if [ -n "$CONCURRENCY" ]; then
     set -- "$@" --concurrency "$CONCURRENCY"
   fi
-  if ! "${INSTALL_DIR}/kiseki" "$@"; then
-    echo "✗ 部分依赖安装失败，可运行 'kiseki deps install' 重试（见 https://kisekiterm.dev）。" >&2
+  if ! KISEKI_LANG="$INSTALL_LANG" "${INSTALL_DIR}/kiseki" "$@"; then
+    err "✗ 部分依赖安装失败，可运行 'kiseki deps install' 重试（见 https://kisekiterm.dev）。" "✗ Some dependencies failed to install; run 'kiseki deps install' to retry (see https://kisekiterm.dev)."
+  fi
+  if [ "$CHANNEL_EXPLICIT" = 1 ]; then
+    # Persist explicit `--channel` / `KISEKI_CHANNEL` to config.toml (ignored gracefully on older binaries).
+    KISEKI_LANG="$INSTALL_LANG" "${INSTALL_DIR}/kiseki" --quiet update channel "$INSTALL_CHANNEL" >/dev/null 2>&1 || true
   fi
 }
 
@@ -361,20 +559,36 @@ trap 'rm -rf "$TMP_DIR"' 0
 trap 'exit 1' HUP INT TERM
 MIRROR_ORIGINS="$(build_mirror_origins)"
 PRIMARY_MIRROR="${MIRROR_ORIGINS%% *}"
-printf '· Mirror: %s (fallback: GitHub)\n' "${PRIMARY_MIRROR#https://}"
+msg "· 镜像源: ${PRIMARY_MIRROR#https://}（回退: GitHub）" "· Mirror: ${PRIMARY_MIRROR#https://} (fallback: GitHub)"
 
 if TAG="$(resolve_version)"; then
-  echo "Installing Kiseki Terminal ${TAG} (${TARGET})..."
+  case "$TAG" in
+    *-*)
+      if [ "$INSTALL_CHANNEL" = "stable" ] && [ -z "$VERSION" ]; then
+        msg "· 更新渠道: stable（尚无正式版，暂安装测试版 ${TAG}；正式版发布后自动切换）" \
+            "· Update channel: stable (no GA release yet; installing prerelease ${TAG} until GA)"
+      else
+        msg "· 更新渠道: ${INSTALL_CHANNEL}（随时可用 'kiseki update channel' 切换）" \
+            "· Update channel: ${INSTALL_CHANNEL} (change anytime with 'kiseki update channel')"
+      fi
+      ;;
+    *)
+      msg "· 更新渠道: ${INSTALL_CHANNEL}（随时可用 'kiseki update channel' 切换）" \
+          "· Update channel: ${INSTALL_CHANNEL} (change anytime with 'kiseki update channel')"
+      ;;
+  esac
+  msg "正在安装 Kiseki Terminal ${TAG} (${TARGET})..." "Installing Kiseki Terminal ${TAG} (${TARGET})..."
   BASE_URL="https://github.com/${REPO}/releases/download/${TAG}"
   if install_core; then
-    echo "✓ Installed to ${INSTALL_DIR}/kiseki ($("${INSTALL_DIR}/kiseki" --version))"
+    ver="$("${INSTALL_DIR}/kiseki" --version)"
+    msg "✓ 已安装至 ${INSTALL_DIR}/kiseki (${ver})" "✓ Installed to ${INSTALL_DIR}/kiseki (${ver})"
   else
     result="$?"
     if [ "$result" != 2 ] || ! use_installed_core "$TAG"; then exit 1; fi
   fi
   run_stage2_deps
 elif use_installed_core "$VERSION"; then
-  echo "✗ 无法连接发布服务器以检查依赖，请重跑安装脚本（见 https://kisekiterm.dev）。" >&2
+  err "✗ 无法连接发布服务器以检查依赖，请重跑安装脚本（见 https://kisekiterm.dev）。" "✗ Could not reach the release server to check dependencies; rerun the installer (see https://kisekiterm.dev)."
 else
   exit 1
 fi
@@ -383,14 +597,18 @@ case ":${PATH}:" in
   *":${INSTALL_DIR}:"*) ;;
   *)
     echo ""
-    echo "Note: ${INSTALL_DIR} is not currently in your PATH. Add it to your shell profile:"
+    msg "提示：${INSTALL_DIR} 尚未加入 PATH，请将其添加到 Shell 配置文件：" "Note: ${INSTALL_DIR} is not currently in your PATH. Add it to your shell profile:"
     echo "  export PATH=\"${INSTALL_DIR}:\$PATH\""
     ;;
 esac
 
 echo ""
-echo "Next step: run 'kiseki init' to launch the interactive setup wizard."
-"${INSTALL_DIR}/kiseki" deps || echo "✗ 无法读取能力清单，可运行 kiseki deps 重试。" >&2
+msg "下一步：运行 'kiseki init' 启动交互式初始化向导。" "Next step: run 'kiseki init' to launch the interactive setup wizard."
+if "${INSTALL_DIR}/kiseki" --lang "$INSTALL_LANG" --version >/dev/null 2>&1; then
+  KISEKI_LANG="$INSTALL_LANG" "${INSTALL_DIR}/kiseki" --lang "$INSTALL_LANG" deps || err "✗ 无法读取能力清单，可运行 kiseki deps 重试。" "✗ Could not read the capability list; run 'kiseki deps' to retry."
+else
+  "${INSTALL_DIR}/kiseki" deps || err "✗ 无法读取能力清单，可运行 kiseki deps 重试。" "✗ Could not read the capability list; run 'kiseki deps' to retry."
+fi
 if [ "$SKIP_FONTS" = 1 ]; then
-  echo '· 本次未安装字体（已按 --skip-fonts 跳过）。'
+  msg "· 本次未安装字体（已按 --skip-fonts 跳过）。" "· Fonts were skipped for this run (--skip-fonts)."
 fi

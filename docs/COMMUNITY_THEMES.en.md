@@ -1,0 +1,174 @@
+# Kiseki Terminal v2 — Community Theme Authoring Guide
+
+[简体中文](./COMMUNITY_THEMES.md) · **English**
+
+This guide explains how to scaffold, validate, debug, install, and publish a community theme pack for **Kiseki Terminal v2**.
+
+> **Submitting to Kiseki Gallery**: Kiseki Gallery launches alongside **`v2.0.0`** (architecture in [RFC-0006](./rfc/0006-community-theme-gallery.md)). To list your theme, open a **1-file PR** adding `data/themes/<id>.yml` to `nerv-base/kiseki-themes` with **bilingual `description.en` and `description.zh` summaries**—no repository age waiting period. After merge, every tag/release or default-branch push in your repo is automatically probed, validated with `kiseki theme validate`, and published with **zero follow-up PRs**. We also recommend filling `subtitleI18n: { "en": "...", "zh": "..." }` in `manifest.json` so local and `github:` installs show localized subtitles too.
+
+---
+
+## 1. Quickstart (Scaffold & Validate in 30 Seconds)
+
+```bash
+# 1. Generate a validation-ready dark theme pack (--with-shader adds GLSL + HLSL templates)
+kiseki theme init tokyo-midnight \
+  --name "Tokyo Midnight" \
+  --author "Your Name" \
+  --appearance dark \
+  --with-shader
+
+# For a light theme, pass --appearance light
+# kiseki theme init sakura-daylight --appearance light
+
+# 2. Run full validation (whitelist + JSON Schema + naga shader compilation & budget + WCAG 2.1)
+kiseki theme validate ./tokyo-midnight
+
+# 3. Install into your local community store and activate
+kiseki theme install ./tokyo-midnight
+kiseki use tokyo-midnight
+```
+
+Re-install after making changes with `--force`:
+
+```bash
+kiseki theme validate ./tokyo-midnight && kiseki theme install ./tokyo-midnight --force
+kiseki use tokyo-midnight
+```
+
+---
+
+## 2. Pack Directory Specification (Strict Whitelist Sandbox)
+
+To guarantee third-party themes cannot execute arbitrary code, Kiseki enforces a **strict file whitelist** (RFC-0004 §4.2). Any unlisted file, symlink, or executable script is rejected by `kiseki theme validate`:
+
+```text
+my-theme/
+├── manifest.json         # Required: identity, subtitle / subtitleI18n, appearance, layers & provenance
+├── tokens.json           # Required: 5-layer semantic design tokens (only L1 palette is mandatory)
+├── LICENSE               # Required: SPDX-matching license text (e.g. MIT / Apache-2.0)
+├── CREDITS.md            # Required: wallpaper, shader & font attribution / licensing notes
+├── assets/
+│   ├── logo.txt          # Optional: Fastfetch ANSI/TrueColor logo (<= 32 KiB, SGR escapes only)
+│   └── wallpaper.png     # Optional: wallpaper image (.png / .jpg / .jpeg / .webp, <= 8192px)
+├── previews/
+│   └── preview.png       # Optional: real terminal screenshot for Kiseki Gallery
+└── shaders/
+    ├── live.glsl         # Optional: parameterized Ghostty GLSL template (<= 256 KiB)
+    └── live.hlsl         # Optional: parameterized Windows Terminal HLSL template (<= 256 KiB)
+```
+
+### Security & Size Limits
+
+| Rule | Limit |
+| :--- | :--- |
+| File count / unpacked size | Max `64` files, `<= 30 MiB` total |
+| Symlinks & special files | Any symlink, FIFO, or device node is rejected immediately |
+| Executable scripts | Rejects `.sh` / `.zsh` / `.bash` / `.fish` / `.ps1` / `.bat` / `.cmd` / `.py` / `.lua` / `.js` / `.exe`, etc. |
+| Logo terminal safety audit | `assets/logo.txt` permits only standard SGR color sequences (`\x1b[...m`); OSC/CSI control hijack is blocked |
+| Image constraints | `.png` / `.jpg` / `.jpeg` / `.webp` only, max `8192 px` per edge |
+
+---
+
+## 3. Bilingual Metadata (`manifest.json` & Gallery Entry)
+
+To give both English and Chinese users clean localized cards and cross-language search:
+
+- Inside **`manifest.json`** (auto-scaffolded by `kiseki theme init`):
+  ```json
+  "subtitle": "Deep indigo city-pop palette with live glow",
+  "subtitleI18n": {
+    "en": "Deep indigo city-pop palette with live glow",
+    "zh": "深靛蓝都市夜景配色，带柔和动态流光"
+  }
+  ```
+- Inside **`nerv-base/kiseki-themes/data/themes/<id>.yml`** (required by Gallery CI):
+  ```yaml
+  id: tokyo-midnight
+  repo: alice/kiseki-tokyo-midnight
+  subpath: .
+  track: releases
+  description:
+    en: Deep indigo city-pop palette with subtle live shader glow.
+    zh: 深靛蓝都市夜景配色，带柔和动态流光 Shader。
+  ```
+
+---
+
+## 4. 5-Layer Semantic Tokens (`tokens.json`)
+
+Full schemas: [schemas/manifest.v1.schema.json](../schemas/manifest.v1.schema.json) and [schemas/tokens.v1.schema.json](../schemas/tokens.v1.schema.json) (RFC-0002).
+
+| Layer | Keys | Required | Purpose |
+| :--- | :--- | :--- | :--- |
+| **L1** | `palette` | **Yes** | `surfaces` (8-step ramp), `text`, `accents`, `semantic`, `interaction`, `ansi` (16 colors) |
+| **L2** | `syntax` / `diff` / `ui` | Optional | 19 syntax tokens, diff colors, window/tab/statusline chrome (deterministically derived from L1 when omitted) |
+| **L3** | `atmosphere` | Optional | Window opacity/blur/padding, wallpaper path/alignment/`codeSafeZone`, live shader templates & params |
+| **L4** | `typography` | Optional | Recommended font stack (Font Catalog IDs such as `jetbrains-mono-nf`), size, line-height, ligatures |
+| **L5** | `overrides` | Optional | Declarative cursor shape, prompt preset (`tactical-bar` / `shrine-ribbon` / `cinematic-line` / `pixel-frame`), fzf glyphs, Fastfetch title/labels |
+
+> **Zero-code-execution rule**: L5 `overrides.prompt` allows declarative colors and badge labels only—never Oh My Posh `command` segments or Starship `[custom.*]` shell commands.
+
+### WCAG 2.1 Contrast Gate
+
+`kiseki theme validate` computes WCAG 2.1 contrast ratios automatically:
+- Core text, selection, and cursor contrast pairs must meet **WCAG AA minimums** (blocking errors);
+- Low-contrast ANSI/syntax pairs produce warnings;
+- Switching to `kiseki profile accessibility` lifts foreground colors along the OKLCH lightness axis to **WCAG AAA (7.0:1)** and disables wallpapers & shaders.
+
+---
+
+## 5. Parameterized Shaders (GLSL / HLSL)
+
+Ship **one** `shaders/live.glsl` (Ghostty) and **one** `shaders/live.hlsl` (Windows Terminal)—never hardcode theme hex colors or duplicate files per tier.
+
+At compile time, `kiseki-shader` injects:
+- Color macros: `KISEKI_BASE_BG`, `KISEKI_ACCENT_PRIMARY`, `KISEKI_ACCENT_SECONDARY`, `KISEKI_ACCENT_TERTIARY`, `KISEKI_TEXT_PRIMARY`
+- Quality tier macro: `KISEKI_QUALITY_LEVEL` (`1` = Eco, `2` = Balanced, `3` = Ultra)
+- Custom parameter macros: `camelCase` keys in `atmosphere.shader.params` map to `KISEKI_PARAM_<SCREAMING_SNAKE>` (e.g. `pulseSpeed` → `KISEKI_PARAM_PULSE_SPEED`)
+- Helper functions: `kiseki_bg_mask(term, uv)` (preserves crisp code legibility) and `kiseki_narrow_factor(res)` (fades artwork smoothly in narrow split panes).
+
+### `naga` Validation & TDR Guardrails
+
+`kiseki theme validate` compiles shaders through embedded `naga` across `eco`, `balanced`, and `ultra`:
+1. Never invert `smoothstep(a, b, x)` (`a < b` is required);
+2. Never divide by raw `alpha` (use `texel.rgb / max(texel.a, 0.001)`);
+3. No unbounded/dynamic loops; texture samples and loop counts must stay within tier TDR budgets;
+4. Omit `#version` and `void main()` in Ghostty GLSL—implement `void mainImage(out vec4 fragColor, in vec2 fragCoord)` directly.
+
+See reference implementations in [themes/nerv-eva/shaders/live.glsl](../themes/nerv-eva/shaders/live.glsl) and [themes/kyoto-sakura/shaders/live.glsl](../themes/kyoto-sakura/shaders/live.glsl).
+
+---
+
+## 6. Licensing, Provenance & Fonts
+
+1. **Mandatory `LICENSE` and `CREDITS.md`**: Declare `provenance` in `manifest.json` (`wallpaperOrigin`: `original` | `cc0` | `cc-by` | `licensed` | `none`; `shaderOrigin`: `original` | `mit-adapted` | `none`).
+2. **No unlicensed artwork**: Never bundle commercial illustrations, anime screenshots, or third-party wallpapers without explicit permission.
+3. **Never bundle font binaries**: `.ttf` / `.otf` / `.woff2` files are disallowed in theme packs. Reference Font Catalog IDs in `tokens.json` (`typography.families`) — **`kiseki theme install` automatically downloads any missing catalog fonts out of the box**:
+   - **Core 4** (preinstalled by default): `jetbrains-mono-nf`, `maple-mono-nf-cn`, `departure-mono-nf`, `fusion-pixel-12-zh`
+   - **Community On-Demand 12**: `fira-code-nf`, `caskaydia-cove-nf`, `hack-nf`, `meslo-lg-nf`, `iosevka-nf`, `victor-mono-nf`, `geist-mono-nf`, `monaspace-neon-nf`, `ubuntu-mono-nf`, `commit-mono-nf`, `lxgw-wenkai-mono`, `sarasa-term-sc`
+   - **Adding another open-source font**: If your theme uses an open-source font (`OFL-1.1`, `MIT`, `Apache-2.0`, `UFL-1.0`, or `BSD-3-Clause`) not yet in the catalog, simply add **`data/fonts/<font-id>.yml` in the same PR** to `nerv-base/kiseki-themes`. CI verifies the license, builds a trimmed font pack, and publishes it to `fonts/catalog.json` immediately after merge (no CLI release needed).
+
+---
+
+## 7. Pre-Release Checklist
+
+```bash
+# 1. Full static validation (JSON output shows exact contrast ratios & shader budgets)
+kiseki theme validate ./my-theme --json
+
+# 2. Local install & 5-tier rendering verification
+kiseki theme install ./my-theme --force
+kiseki use my-theme --profile balanced
+kiseki profile eco
+kiseki profile ultra
+kiseki profile static
+kiseki profile accessibility
+
+# 3. Cross-theme layer composition test
+kiseki compose --palette my-theme --atmosphere starlight-8bit
+kiseki compose --reset
+
+# 4. End-to-end diagnostics
+kiseki doctor
+```

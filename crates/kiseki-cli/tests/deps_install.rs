@@ -215,13 +215,12 @@ fn handle_connection(
     if reader.read_line(&mut req_line).unwrap_or(0) == 0 {
         return;
     }
-    let path = req_line
-        .split_whitespace()
-        .nth(1)
-        .unwrap_or("/")
-        .to_string();
+    let mut req_parts = req_line.split_whitespace();
+    let method = req_parts.next().unwrap_or("GET").to_string();
+    let path = req_parts.next().unwrap_or("/").to_string();
 
     let mut range_start: Option<usize> = None;
+    let mut range_end: Option<usize> = None;
     loop {
         let mut line = String::new();
         if reader.read_line(&mut line).unwrap_or(0) == 0 {
@@ -234,15 +233,18 @@ fn handle_connection(
         if let Some((k, v)) = trimmed.split_once(':') {
             if k.eq_ignore_ascii_case("range") {
                 if let Some(rest) = v.trim().strip_prefix("bytes=") {
-                    if let Some((start_str, _)) = rest.split_once('-') {
+                    if let Some((start_str, end_str)) = rest.split_once('-') {
                         range_start = start_str.trim().parse::<usize>().ok();
+                        range_end = end_str.trim().parse::<usize>().ok();
                     }
                 }
             }
         }
     }
 
-    stats.requests.lock().unwrap().push(path.clone());
+    if method != "HEAD" {
+        stats.requests.lock().unwrap().push(path.clone());
+    }
     if range_start.is_some() {
         stats.range_requests.fetch_add(1, Ordering::SeqCst);
     }
@@ -261,34 +263,44 @@ fn handle_connection(
 
     match routes.get(&path) {
         Some(MockRoute::Bytes { body, delay_ms }) => {
-            if *delay_ms > 0 {
-                thread::sleep(Duration::from_millis(*delay_ms));
-            }
-            if let Some(start) = range_start {
-                if start < body.len() {
-                    let slice = &body[start..];
-                    let end = body.len() - 1;
-                    let header = format!(
-                        "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nConnection: close\r\n\r\n",
-                        slice.len(),
-                        start,
-                        end,
-                        body.len()
-                    );
-                    let _ = stream.write_all(header.as_bytes());
-                    let _ = stream.write_all(slice);
-                } else {
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                    );
-                }
-            } else {
+            if method == "HEAD" {
                 let header = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = stream.write_all(header.as_bytes());
-                let _ = stream.write_all(body);
+            } else {
+                if *delay_ms > 0 {
+                    thread::sleep(Duration::from_millis(*delay_ms));
+                }
+                if let Some(start) = range_start {
+                    if start < body.len() {
+                        let end = range_end
+                            .map(|e| e.min(body.len() - 1))
+                            .unwrap_or(body.len() - 1);
+                        let slice = &body[start..=end];
+                        let header = format!(
+                            "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {}-{}/{}\r\nConnection: close\r\n\r\n",
+                            slice.len(),
+                            start,
+                            end,
+                            body.len()
+                        );
+                        let _ = stream.write_all(header.as_bytes());
+                        let _ = stream.write_all(slice);
+                    } else {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                } else {
+                    let header = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(header.as_bytes());
+                    let _ = stream.write_all(body);
+                }
             }
         }
         Some(MockRoute::Status(code)) => {
@@ -305,7 +317,11 @@ fn handle_connection(
             cut_at,
             dropped_once,
         }) => {
-            if range_start.is_none() && !dropped_once.swap(true, Ordering::SeqCst) {
+            if method == "HEAD" {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            } else if range_start.is_none() && !dropped_once.swap(true, Ordering::SeqCst) {
                 let header = format!(
                     "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
                     body.len()
@@ -1080,6 +1096,8 @@ fn install_sh_two_stage_bootstrap_and_offline_rerun_work_end_to_end() {
 
     let out = Command::new("sh")
         .arg(&script_path)
+        .arg("--lang")
+        .arg("en")
         .arg("--install-dir")
         .arg(&env.install_dir)
         .arg("--concurrency")
@@ -1107,11 +1125,23 @@ fn install_sh_two_stage_bootstrap_and_offline_rerun_work_end_to_end() {
     assert!(env.font_dir.join("JetBrainsMonoNerdFont-Regular.ttf").is_file());
     assert!(env.font_dir.join("MapleMono-NF-CN-Regular.ttf").is_file());
     assert!(stdout.contains("Installed to"), "stdout:\n{stdout}");
+    assert!(
+        stdout.contains("Dependencies & Capabilities"),
+        "expected Stage 2 English output:\n{stdout}"
+    );
+    let saved_cfg = fs::read_to_string(env.kiseki_home.join("config.toml")).unwrap_or_default();
+    assert!(
+        saved_cfg.contains("lang = \"en\""),
+        "expected --save-lang to persist lang=en in config.toml, got:\n{saved_cfg}"
+    );
 
-    // Verify offline rerun reuses the verified `.kiseki-release` receipt cleanly.
+    // Verify offline rerun reuses the verified `.kiseki-release` receipt cleanly
+    // and respects explicit `--lang zh` / `--lang en`.
     drop(server);
     let offline = Command::new("sh")
         .arg(&script_path)
+        .arg("--lang")
+        .arg("zh")
         .arg("--install-dir")
         .arg(&env.install_dir)
         .env("HOME", env.temp.path())
@@ -1130,7 +1160,27 @@ fn install_sh_two_stage_bootstrap_and_offline_rerun_work_end_to_end() {
     );
     assert!(
         off_stdout.contains("已保留安装验证过的 Kiseki"),
-        "expected offline reuse message, got:\n{off_stdout}"
+        "expected Chinese offline reuse message, got:\n{off_stdout}"
+    );
+
+    let offline_en = Command::new("sh")
+        .arg(&script_path)
+        .arg("--lang")
+        .arg("en")
+        .arg("--install-dir")
+        .arg(&env.install_dir)
+        .env("HOME", env.temp.path())
+        .env("KISEKI_HOME", &env.kiseki_home)
+        .env("KISEKI_DL_BASE", "http://127.0.0.1:1")
+        .env("KISEKI_FONT_DIR", &env.font_dir)
+        .env("KISEKI_DEP_PLATFORM", current_dep_platform())
+        .output()
+        .unwrap();
+    let off_en_stdout = String::from_utf8_lossy(&offline_en.stdout);
+    assert!(offline_en.status.success());
+    assert!(
+        off_en_stdout.contains("Reusing verified Kiseki"),
+        "expected English offline reuse message, got:\n{off_en_stdout}"
     );
 }
 
@@ -1184,6 +1234,327 @@ fn local_manifest_and_checksums_verification_rejects_tampered_manifest() {
         .as_str()
         .unwrap()
         .contains("SHA-256 mismatch for deps.tsv"));
+}
+
+#[test]
+fn multi_range_chunked_download_fetches_parallel_byte_ranges_and_verifies_sha256() {
+    let tag = "v2.0.0-beta.3";
+    let env = TestEnv::new();
+
+    // Build a 384 KiB incompressible payload so the ZIP spans >= 6 chunks of 64 KiB.
+    let mut big_face = vec![0u8; 384 * 1024];
+    let mut state: u32 = 0x1234_5678;
+    for b in &mut big_face {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        *b = (state >> 24) as u8;
+    }
+    let big_zip = make_zip(&[
+        ("MapleMono-NF-CN-Regular.ttf", &big_face),
+        ("LICENSE.txt", b"SIL OFL 1.1"),
+    ]);
+    let big_sha = sha256_hex(&big_zip);
+    let plat = current_dep_platform();
+    let deps_tsv = format!(
+        "# kind\tplatform\turl\tsha256\tdest\tmode\n\
+         # font-dir\tmacos\t~/Library/Fonts\n\
+         # font-dir\tlinux\t~/.local/share/fonts/kiseki\n\
+         # font-dir\twindows\t%LOCALAPPDATA%\\Microsoft\\Windows\\Fonts\n\
+         # font\tmaple-mono-nf-cn\t-(Regular|Medium|Bold|Italic)\\.ttf$\n\
+         font\t{plat}\thttp://127.0.0.1:1/upstream/maple.zip\t{big_sha}\tfonts/maple-mono-nf-cn\t0644\n"
+    );
+    let checksums_txt = format!("{}  deps.tsv\n", sha256_hex(deps_tsv.as_bytes()));
+
+    let mut routes = HashMap::new();
+    routes.insert(
+        format!("/releases/{tag}/checksums.txt"),
+        MockRoute::Bytes {
+            body: checksums_txt.into_bytes(),
+            delay_ms: 0,
+        },
+    );
+    routes.insert(
+        format!("/releases/{tag}/deps.tsv"),
+        MockRoute::Bytes {
+            body: deps_tsv.into_bytes(),
+            delay_ms: 0,
+        },
+    );
+    routes.insert(
+        format!("/deps/{big_sha}"),
+        MockRoute::Bytes {
+            body: big_zip.clone(),
+            delay_ms: 100,
+        },
+    );
+    let server = MockHttpServer::start(routes);
+
+    let (ok, report) = env.run_json(
+        &[
+            "deps",
+            "install",
+            "--version",
+            tag,
+            "--dl-base",
+            &server.base_url,
+            "--font",
+            "maple-mono-nf-cn",
+            "--concurrency",
+            "6",
+            "--json",
+        ],
+        &[("KISEKI_TEST_RANGE_CHUNK_BYTES", "65536")],
+    );
+    assert!(ok, "chunked multi-range download failed: {report:#}");
+    assert_eq!(report["summary"]["installed"], 1);
+    assert_eq!(
+        report["summary"]["downloadedBytes"].as_u64().unwrap(),
+        big_zip.len() as u64
+    );
+    let range_reqs = server.stats.range_requests.load(Ordering::SeqCst);
+    assert!(
+        range_reqs >= 6,
+        "expected >= 6 parallel byte-range requests, got {range_reqs}"
+    );
+    let peak = server.stats.peak_in_flight.load(Ordering::SeqCst);
+    assert!(
+        peak >= 2,
+        "expected concurrent multi-range connections (>= 2), got peak={peak}"
+    );
+    assert_eq!(
+        fs::read(env.font_dir.join("MapleMono-NF-CN-Regular.ttf")).unwrap(),
+        big_face
+    );
+    assert!(env
+        .vendor_root()
+        .join("licenses")
+        .join("maple-mono-nf-cn-LICENSE.txt")
+        .is_file());
+}
+
+#[test]
+fn trimmed_font_pack_preferred_over_full_upstream_and_auto_installs_for_community_themes() {
+    let tag = "v2.0.0-beta.3";
+    let env = TestEnv::new();
+    let assets = MockAssets::build("http://127.0.0.1:1");
+
+    // 1) Create a small trimmed pack for core `maple-mono-nf-cn` + community `fira-code-nf`
+    //    + a brand-new PR-added community font `fantasque-sans-nf` (not in embedded catalog!).
+    let maple_trimmed = make_zip(&[
+        ("MapleMono-NF-CN-Regular.ttf", b"TRIMMED-MAPLE-REGULAR"),
+        ("MapleMono-NF-CN-Bold.ttf", b"TRIMMED-MAPLE-BOLD"),
+        ("LICENSE.txt", b"Maple Mono OFL-1.1"),
+    ]);
+    let maple_trimmed_sha = sha256_hex(&maple_trimmed);
+
+    let fira_pack = make_zip(&[
+        ("FiraCodeNerdFont-Regular.ttf", b"FIRA-CODE-REGULAR"),
+        ("FiraCodeNerdFont-Bold.ttf", b"FIRA-CODE-BOLD"),
+        ("LICENSE.txt", b"FiraCode OFL-1.1"),
+    ]);
+    let fira_sha = sha256_hex(&fira_pack);
+
+    let fantasque_pack = make_zip(&[
+        ("FantasqueSansMNerdFont-Regular.ttf", b"FANTASQUE-REGULAR"),
+        ("LICENSE.txt", b"Fantasque OFL-1.1"),
+    ]);
+    let fantasque_sha = sha256_hex(&fantasque_pack);
+
+    let catalog_json = serde_json::json!({
+        "version": 2,
+        "generatedAt": "2026-11-28T00:00:00Z",
+        "fonts": [
+            {
+                "id": "maple-mono-nf-cn",
+                "displayName": "Maple Mono NF CN",
+                "license": "OFL-1.1",
+                "version": "7.9",
+                "core": true,
+                "filenamePattern": "-(Regular|Medium|Bold|Italic)\\.ttf$",
+                "families": {
+                    "macos": ["Maple Mono NF CN"],
+                    "windows": ["Maple Mono NF CN"],
+                    "linux": ["Maple Mono NF CN"]
+                },
+                "postScriptNames": ["MapleMonoNF-CN-Regular"],
+                "download": {
+                    "url": "",
+                    "fileName": format!("maple-mono-nf-cn-{}.zip", &maple_trimmed_sha[..12]),
+                    "sha256": maple_trimmed_sha,
+                    "packPath": format!("fonts/packs/{maple_trimmed_sha}.zip"),
+                    "sizeBytes": maple_trimmed.len()
+                }
+            },
+            {
+                "id": "fira-code-nf",
+                "displayName": "FiraCode Nerd Font",
+                "license": "OFL-1.1",
+                "version": "3.3.0",
+                "core": false,
+                "filenamePattern": "^FiraCodeNerdFont-(Regular|Medium|Bold|Retina)\\.ttf$",
+                "families": {
+                    "macos": ["FiraCode Nerd Font"],
+                    "windows": ["FiraCode Nerd Font"],
+                    "linux": ["FiraCode Nerd Font"]
+                },
+                "postScriptNames": ["FiraCodeNF-Reg"],
+                "download": {
+                    "url": "",
+                    "fileName": format!("fira-code-nf-{}.zip", &fira_sha[..12]),
+                    "sha256": fira_sha,
+                    "packPath": format!("fonts/packs/{fira_sha}.zip"),
+                    "sizeBytes": fira_pack.len()
+                }
+            },
+            {
+                "id": "fantasque-sans-nf",
+                "displayName": "FantasqueSansM Nerd Font",
+                "license": "OFL-1.1",
+                "version": "3.3.0",
+                "core": false,
+                "filenamePattern": "\\.ttf$",
+                "families": {
+                    "macos": ["FantasqueSansM Nerd Font"],
+                    "windows": ["FantasqueSansM Nerd Font"],
+                    "linux": ["FantasqueSansM Nerd Font"]
+                },
+                "postScriptNames": ["FantasqueSansMNF-Regular"],
+                "download": {
+                    "url": "",
+                    "fileName": format!("fantasque-sans-nf-{}.zip", &fantasque_sha[..12]),
+                    "sha256": fantasque_sha,
+                    "packPath": format!("fonts/packs/{fantasque_sha}.zip"),
+                    "sizeBytes": fantasque_pack.len()
+                }
+            }
+        ]
+    });
+
+    let mut routes = assets.routes(tag, 0);
+    // Make full /deps/<maple_sha> return 500 to PROVE the trimmed pack was used instead!
+    routes.insert(format!("/deps/{}", assets.maple_sha), MockRoute::Status(500));
+    routes.insert(
+        "/fonts/catalog.json".to_string(),
+        MockRoute::Bytes {
+            body: serde_json::to_vec(&catalog_json).unwrap(),
+            delay_ms: 0,
+        },
+    );
+    routes.insert(
+        format!("/fonts/packs/{maple_trimmed_sha}.zip"),
+        MockRoute::Bytes {
+            body: maple_trimmed.clone(),
+            delay_ms: 0,
+        },
+    );
+    routes.insert(
+        format!("/fonts/packs/{fira_sha}.zip"),
+        MockRoute::Bytes {
+            body: fira_pack,
+            delay_ms: 0,
+        },
+    );
+    routes.insert(
+        format!("/fonts/packs/{fantasque_sha}.zip"),
+        MockRoute::Bytes {
+            body: fantasque_pack,
+            delay_ms: 0,
+        },
+    );
+    let server = MockHttpServer::start(routes);
+
+    // A) `kiseki deps install --font maple-mono-nf-cn` picks up the trimmed pack cleanly.
+    let (ok_trim, rep_trim) = env.run_json(
+        &[
+            "deps",
+            "install",
+            "--version",
+            tag,
+            "--dl-base",
+            &server.base_url,
+            "--font",
+            "maple-mono-nf-cn",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(ok_trim, "trimmed pack install failed: {rep_trim:#}");
+    assert_eq!(rep_trim["summary"]["installed"], 1);
+    assert_eq!(
+        fs::read(env.font_dir.join("MapleMono-NF-CN-Regular.ttf")).unwrap(),
+        b"TRIMMED-MAPLE-REGULAR"
+    );
+
+    // B) Scaffold a community theme that declares `fira-code-nf` AND brand-new remote `fantasque-sans-nf`.
+    let theme_dir = env.temp.path().join("community-font-pack");
+    let init_out = env.cmd(
+        &[
+            "theme",
+            "init",
+            "community-font-pack",
+            "--dir",
+            theme_dir.to_str().unwrap(),
+        ],
+        &[],
+    );
+    assert!(
+        init_out.status.success(),
+        "theme init failed: {}",
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    let tokens_path = theme_dir.join("tokens.json");
+    let mut tokens: Value = serde_json::from_str(&fs::read_to_string(&tokens_path).unwrap()).unwrap();
+    tokens["typography"]["families"] = serde_json::json!(["fira-code-nf", "fantasque-sans-nf"]);
+    fs::write(&tokens_path, serde_json::to_string_pretty(&tokens).unwrap()).unwrap();
+
+    // C) `kiseki theme install <dir>` automatically installs BOTH missing community fonts out-of-the-box!
+    let (ok_install, install_rep) = env.run_json(
+        &["theme", "install", theme_dir.to_str().unwrap(), "--json"],
+        &[("KISEKI_DL_BASE", &server.base_url)],
+    );
+    assert!(ok_install, "theme install failed: {install_rep:#}");
+    let installed_fonts: Vec<&str> = install_rep["autoFonts"]["installed"]
+        .as_array()
+        .expect("autoFonts.installed array")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        installed_fonts.contains(&"fira-code-nf") && installed_fonts.contains(&"fantasque-sans-nf"),
+        "expected both community fonts auto-installed, got: {install_rep:#}"
+    );
+    assert!(env.font_dir.join("FiraCodeNerdFont-Regular.ttf").is_file());
+    assert!(env.font_dir.join("FantasqueSansMNerdFont-Regular.ttf").is_file());
+
+    // D) `--no-fonts` opts out of auto font installation.
+    let (ok_no_fonts, no_fonts_rep) = env.run_json(
+        &[
+            "theme",
+            "install",
+            theme_dir.to_str().unwrap(),
+            "--force",
+            "--no-fonts",
+            "--json",
+        ],
+        &[("KISEKI_DL_BASE", &server.base_url)],
+    );
+    assert!(ok_no_fonts);
+    assert!(no_fonts_rep["autoFonts"].is_null());
+
+    // E) `kiseki fonts list --refresh --json` exposes both embedded 16 fonts AND remote `fantasque-sans-nf`.
+    let (ok_list, list_rep) = env.run_json(
+        &["fonts", "list", "--refresh", "--json"],
+        &[("KISEKI_DL_BASE", &server.base_url)],
+    );
+    assert!(ok_list, "fonts list failed: {list_rep:#}");
+    let font_ids: Vec<&str> = list_rep["fonts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["id"].as_str())
+        .collect();
+    assert!(font_ids.contains(&"fira-code-nf"));
+    assert!(font_ids.contains(&"sarasa-term-sc"));
+    assert!(font_ids.contains(&"fantasque-sans-nf"));
 }
 
 // Keep unused imports check clean across platforms.

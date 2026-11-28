@@ -441,7 +441,21 @@ jobs:
           set -euo pipefail
           TAG="${{ needs.prepare.outputs.tag }}"
           VERSION="${{ needs.prepare.outputs.version }}"
-          printf '{"tag":"%s","version":"%s"}\n' "$TAG" "$VERSION" > dist/latest.json
+          PRERELEASE="${{ needs.prepare.outputs.prerelease }}"
+          PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
+
+          node -e '
+            const fs = require("node:fs");
+            const payload = {
+              tag: process.env.TAG,
+              version: process.env.VERSION,
+              prerelease: process.env.PRERELEASE === "true",
+              publishedAt: process.env.PUBLISHED_AT,
+              releaseUrl: process.env.RELEASE_URL,
+            };
+            fs.writeFileSync("dist/release-pointer.json", JSON.stringify(payload) + "\n");
+          ' TAG="$TAG" VERSION="$VERSION" PRERELEASE="$PRERELEASE" PUBLISHED_AT="$PUBLISHED_AT" RELEASE_URL="$RELEASE_URL"
 
           for f in dist/archives/kiseki-* dist/manifests/checksums.txt dist/manifests/deps.tsv; do
             name="$(basename "$f")"
@@ -459,9 +473,100 @@ jobs:
               --cache-control "public, max-age=60" --remote
           done
 
-          npx --yes wrangler@4 r2 object put "kiseki-dl/releases/latest.json" \
-            --file dist/latest.json --content-type "application/json" \
-            --cache-control "public, max-age=60" --remote
+          # Channel pointer isolation:
+          # - `releases/prerelease.json` tracks the highest SemVer across both
+          #   stable and prerelease v2 tags (so beta users graduate cleanly to GA).
+          # - `releases/latest.json` tracks stable v2 tags only once GA ships;
+          #   during the pre-GA window (when no stable v2 exists yet), it points
+          #   to the latest prerelease with `"prerelease": true`.
+          eval "$(node -e '
+            const parse = (raw) => {
+              const clean = String(raw || "").replace(/^v/, "").split("+")[0];
+              const [core, pre = ""] = clean.split("-", 2);
+              const nums = core.split(".").map((n) => Number.parseInt(n, 10));
+              if (nums.length !== 3 || nums.some(Number.isNaN)) return null;
+              return { nums, pre: pre ? pre.split(".") : [] };
+            };
+            const cmp = (a, b) => {
+              for (let i = 0; i < 3; i++) {
+                if (a.nums[i] !== b.nums[i]) return a.nums[i] - b.nums[i];
+              }
+              if (a.pre.length === 0 && b.pre.length === 0) return 0;
+              if (a.pre.length === 0) return 1;
+              if (b.pre.length === 0) return -1;
+              const len = Math.max(a.pre.length, b.pre.length);
+              for (let i = 0; i < len; i++) {
+                if (i >= a.pre.length) return -1;
+                if (i >= b.pre.length) return 1;
+                const x = a.pre[i], y = b.pre[i];
+                const xn = /^\d+$/.test(x), yn = /^\d+$/.test(y);
+                if (xn && yn) {
+                  const d = Number(x) - Number(y);
+                  if (d !== 0) return d;
+                } else if (xn !== yn) {
+                  return xn ? -1 : 1;
+                } else if (x !== y) {
+                  return x < y ? -1 : 1;
+                }
+              }
+              return 0;
+            };
+            const fetchJson = async (url) => {
+              try {
+                const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+                if (!res.ok) return null;
+                return await res.json();
+              } catch { return null; }
+            };
+            (async () => {
+              const cur = parse(process.env.VERSION);
+              const isPre = process.env.PRERELEASE === "true";
+              const existingLatest = await fetchJson("https://dl.kisekiterm.dev/releases/latest.json");
+              const existingPre = await fetchJson("https://dl.kisekiterm.dev/releases/prerelease.json");
+
+              let updateLatest = true;
+              if (existingLatest && existingLatest.version) {
+                const exVer = parse(existingLatest.version);
+                const exIsPre = typeof existingLatest.prerelease === "boolean"
+                  ? existingLatest.prerelease
+                  : (exVer ? exVer.pre.length > 0 : false);
+                if (isPre && !exIsPre) {
+                  updateLatest = false;
+                } else if (!isPre && !exIsPre && exVer && cur && cmp(cur, exVer) < 0) {
+                  updateLatest = false;
+                } else if (isPre && exIsPre && exVer && cur && cmp(cur, exVer) < 0) {
+                  updateLatest = false;
+                }
+              }
+
+              let updatePre = true;
+              if (existingPre && existingPre.version) {
+                const exVer = parse(existingPre.version);
+                if (exVer && cur && cmp(cur, exVer) < 0) {
+                  updatePre = false;
+                }
+              }
+
+              console.log(`UPDATE_LATEST=${updateLatest}`);
+              console.log(`UPDATE_PRERELEASE=${updatePre}`);
+            })();
+          ' VERSION="$VERSION" PRERELEASE="$PRERELEASE")"
+
+          if [ "$UPDATE_PRERELEASE" = "true" ]; then
+            npx --yes wrangler@4 r2 object put "kiseki-dl/releases/prerelease.json" \
+              --file dist/release-pointer.json --content-type "application/json" \
+              --cache-control "public, max-age=60" --remote
+          else
+            echo "Keeping newer releases/prerelease.json on R2"
+          fi
+
+          if [ "$UPDATE_LATEST" = "true" ]; then
+            npx --yes wrangler@4 r2 object put "kiseki-dl/releases/latest.json" \
+              --file dist/release-pointer.json --content-type "application/json" \
+              --cache-control "public, max-age=60" --remote
+          else
+            echo "Keeping existing stable releases/latest.json on R2 (prerelease isolated)"
+          fi
 
           tmp_deps="$(mktemp -d)"
           trap 'rm -rf "$tmp_deps"' EXIT

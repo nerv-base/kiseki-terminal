@@ -72,6 +72,10 @@ mod tests {
             id: id.to_string(),
             name: format!("Theme {id}"),
             subtitle: format!("Community pack {id}"),
+            description: kiseki_types::LocalizedText::new(
+                format!("Community pack {id}"),
+                format!("社区主题包 {id}"),
+            ),
             version: version.to_string(),
             appearance: Appearance::Dark,
             tags: vec!["dark".into(), "live-shader".into()],

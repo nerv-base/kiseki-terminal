@@ -38,17 +38,18 @@ kiseki-tui.workspace = true
 clap.workspace = true
 clap_complete.workspace = true
 crossterm.workspace = true
+flate2.workspace = true
 regex.workspace = true
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+tar.workspace = true
 tempfile.workspace = true
 ureq.workspace = true
 zip.workspace = true
 
 [dev-dependencies]
-flate2.workspace = true
-tar.workspace = true
 tempfile.workspace = true
 
 [[bin]]

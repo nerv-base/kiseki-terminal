@@ -10,10 +10,16 @@ export type ViewMode = 'landing' | 'gallery' | 'docs';
 
 export type GallerySortKey = 'trending' | 'downloads' | 'stars' | 'updated' | 'newest';
 
+export interface LocalizedText {
+  en?: string;
+  zh?: string;
+}
+
 export interface GalleryThemeEntry {
   id: string;
   name: string;
   subtitle: string;
+  description?: LocalizedText;
   version: string;
   appearance: 'dark' | 'light';
   tags: string[];
@@ -168,6 +174,7 @@ export interface ThemeTokens {
       };
     };
     shader: {
+      profiles?: ShaderProfile[];
       defaultProfile?: ShaderProfile;
       params?: Record<string, number>;
     };
@@ -197,6 +204,7 @@ export interface ThemePack {
     id: ThemeId;
     name: string;
     subtitle: string;
+    subtitleI18n?: LocalizedText;
     version: string;
   };
   tokens: ThemeTokens;

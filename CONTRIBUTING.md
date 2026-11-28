@@ -1,5 +1,7 @@
 # Contributing to Kiseki Terminal v2
 
+**简体中文** · [English](./CONTRIBUTING.en.md)
+
 感谢你关注并愿意参与 **Kiseki Terminal** 的共建！无论你是提交 Bug 反馈、补充新的终端/工具适配器、打磨 Shader，还是创作自己的主题包，我们都非常欢迎。
 
 ---
@@ -91,7 +93,7 @@ kiseki theme install ./my-theme
 kiseki use my-theme
 ```
 
-> 注：线上社区主题市场（Kiseki Gallery）将在 `v2.1+` 规划与落地，当前阶段欢迎先通过 GitHub 仓库或本地目录分享和安装主题包。
+> 提示：向 Kiseki Gallery（`nerv-base/kiseki-themes`）投稿社区主题时，请在 `data/themes/<id>.yml` 同时提供 `description.en` 与 `description.zh` 中英双语简介。
 
 ---
 

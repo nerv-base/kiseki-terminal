@@ -14,11 +14,14 @@ pub mod lock;
 pub mod paths;
 pub mod platform;
 
-pub use env::{capture_env, detect, detect_current, EnvSnapshot};
+pub use env::{
+    capture_env, detect, detect_current, detect_system_lang, detect_system_lang_explicit,
+    detect_system_lang_from_env, EnvSnapshot,
+};
 pub use fonts::{
-    catalog, config_families, default_font_dirs, font_status, referenced_catalog_ids,
-    resolve_font_id, FontCatalog, FontCatalogEntry, FontFaceInfo, FontFamilies, FontInventory,
-    FontScanner, FontStatus,
+    catalog, config_families, default_font_dirs, font_status, font_status_with_catalog,
+    referenced_catalog_ids, resolve_font_id, FontCatalog, FontCatalogEntry, FontDownload,
+    FontFaceInfo, FontFamilies, FontInventory, FontScanner, FontStatus,
 };
 pub use fs::{inspect_path, is_protected_prefix, PathKind, SyncMode, WriteOutcome};
 pub use ghostty::{

@@ -111,6 +111,10 @@ fn render_manifest(options: &ScaffoldOptions) -> String {
         "id": options.id.as_str(),
         "name": options.name,
         "subtitle": format!("{} — Community theme for Kiseki Terminal v2", options.name),
+        "subtitleI18n": {
+            "en": format!("{} — Community theme for Kiseki Terminal v2", options.name),
+            "zh": format!("{} — Kiseki Terminal v2 社区主题", options.name)
+        },
         "version": "0.1.0",
         "appearance": options.appearance.as_str(),
         "pairedTheme": null,
@@ -398,6 +402,7 @@ fn render_tokens(options: &ScaffoldOptions) -> String {
             "shader": {
                 "glsl": "shaders/live.glsl",
                 "hlsl": "shaders/live.hlsl",
+                "profiles": ["balanced"],
                 "defaultProfile": "balanced",
                 "params": {
                     "pulseSpeed": 0.8,
@@ -464,7 +469,10 @@ fn render_logo(name: &str) -> String {
 
 const STARTER_GLSL: &str = r#"// Starter Kiseki v2 GLSL shader template (Ghostty postprocess).
 // kiseki-shader automatically injects KISEKI_BASE_BG, KISEKI_ACCENT_PRIMARY,
-// KISEKI_PARAM_*, kiseki_bg_mask() and kiseki_narrow_factor().
+// KISEKI_QUALITY_LEVEL, KISEKI_PARAM_*, kiseki_bg_mask() and kiseki_narrow_factor().
+// Declare supported dynamic tiers in tokens.json#atmosphere.shader.profiles
+// (e.g. ["eco", "balanced"] or ["eco", "balanced", "ultra"]) and gate heavier
+// passes with `#if KISEKI_QUALITY_LEVEL >= 2` / `>= 3`.
 
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 res = max(iResolution.xy, vec2(1.0));

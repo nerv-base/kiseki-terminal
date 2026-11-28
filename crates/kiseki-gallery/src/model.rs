@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use kiseki_platform::{KisekiPaths, Platform};
-use kiseki_types::{Appearance, KisekiError, Result, ThemeId};
+use kiseki_types::{Appearance, KisekiError, Lang, LocalizedText, Result, ThemeId};
 use serde::{Deserialize, Serialize};
 
 /// Schema version of `gallery/index.json` and `gallery-origins.json`.
@@ -62,6 +62,8 @@ pub struct GalleryTheme {
     pub name: String,
     #[serde(default)]
     pub subtitle: String,
+    #[serde(default, skip_serializing_if = "LocalizedText::is_empty")]
+    pub description: LocalizedText,
     #[serde(default)]
     pub version: String,
     #[serde(default)]
@@ -93,6 +95,16 @@ pub struct GalleryTheme {
 
 fn default_subpath() -> String {
     ".".to_string()
+}
+
+impl GalleryTheme {
+    /// Resolves the localized description for `lang`, falling back to the
+    /// alternate language and finally `subtitle`.
+    pub fn subtitle_for(&self, lang: Lang) -> &str {
+        self.description
+            .resolve(lang, Some(self.subtitle.as_str()))
+            .unwrap_or("")
+    }
 }
 
 /// Theme author metadata.
@@ -292,7 +304,7 @@ pub fn filter_and_sort<'a>(
     let needle = filter
         .query
         .as_deref()
-        .map(|q| q.trim().to_ascii_lowercase())
+        .map(|q| q.trim().to_lowercase())
         .filter(|q| !q.is_empty());
     let tag_needle = filter
         .tag
@@ -320,19 +332,20 @@ pub fn filter_and_sort<'a>(
                 }
             }
             if let Some(q) = needle.as_deref() {
-                let in_id = theme.id.to_ascii_lowercase().contains(q);
-                let in_name = theme.name.to_ascii_lowercase().contains(q);
-                let in_sub = theme.subtitle.to_ascii_lowercase().contains(q);
-                let in_repo = theme.repo.to_ascii_lowercase().contains(q);
+                let in_id = theme.id.to_lowercase().contains(q);
+                let in_name = theme.name.to_lowercase().contains(q);
+                let in_sub = theme.subtitle.to_lowercase().contains(q);
+                let in_desc = theme.description.contains_lowercased(q);
+                let in_repo = theme.repo.to_lowercase().contains(q);
                 let in_tags = theme
                     .tags
                     .iter()
-                    .any(|t| t.to_ascii_lowercase().contains(q));
+                    .any(|t| t.to_lowercase().contains(q));
                 let in_authors = theme
                     .authors
                     .iter()
-                    .any(|a| a.name.to_ascii_lowercase().contains(q));
-                if !(in_id || in_name || in_sub || in_repo || in_tags || in_authors) {
+                    .any(|a| a.name.to_lowercase().contains(q));
+                if !(in_id || in_name || in_sub || in_desc || in_repo || in_tags || in_authors) {
                     return false;
                 }
             }

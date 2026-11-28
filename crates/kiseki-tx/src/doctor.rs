@@ -88,7 +88,7 @@ impl DoctorReport {
     }
 }
 
-/// Runs every read-only check.
+/// Runs every read-only check with English diagnostics (backwards-compatible default).
 pub fn doctor(
     platform: &dyn Platform,
     registry: &AdapterRegistry,
@@ -96,6 +96,20 @@ pub fn doctor(
     state: Option<&State>,
     config: Result<Config>,
 ) -> Result<DoctorReport> {
+    doctor_for_lang(platform, registry, env, state, config, kiseki_types::Lang::En)
+}
+
+/// Runs every read-only check with diagnostics localized for `lang`.
+pub fn doctor_for_lang(
+    platform: &dyn Platform,
+    registry: &AdapterRegistry,
+    env: &EnvContext,
+    state: Option<&State>,
+    config: Result<Config>,
+    lang: kiseki_types::Lang,
+) -> Result<DoctorReport> {
+    use kiseki_types::Lang;
+
     let mut report = DoctorReport::new();
     let paths = platform.paths();
 
@@ -104,20 +118,32 @@ pub fn doctor(
         PathKind::Missing => report.push(DoctorCheck::new(
             "paths.config",
             DoctorCheckStatus::Info,
-            format!("{} does not exist yet; `kiseki init` will create it", paths.config_dir().display()),
+            match lang {
+                Lang::Zh => format!("{} 尚未创建；运行 `kiseki init` 后会自动生成", paths.config_dir().display()),
+                Lang::En => format!("{} does not exist yet; `kiseki init` will create it", paths.config_dir().display()),
+            },
         )),
         kind if kind.is_writable() => report.push(DoctorCheck::new(
             "paths.config",
             DoctorCheckStatus::Ok,
-            format!("{} is writable", paths.config_dir().display()),
+            match lang {
+                Lang::Zh => format!("{} 可写", paths.config_dir().display()),
+                Lang::En => format!("{} is writable", paths.config_dir().display()),
+            },
         )),
         kind => report.push(
             DoctorCheck::new(
                 "paths.config",
                 DoctorCheckStatus::Warning,
-                format!("{} is {}", paths.config_dir().display(), kind.label()),
+                match lang {
+                    Lang::Zh => format!("{} 状态为 {}", paths.config_dir().display(), kind.label()),
+                    Lang::En => format!("{} is {}", paths.config_dir().display(), kind.label()),
+                },
             )
-            .with_hint("move KISEKI_HOME to a writable directory or fix permissions"),
+            .with_hint(lang.pick(
+                "请将 KISEKI_HOME 移至可写目录或修复目录权限",
+                "move KISEKI_HOME to a writable directory or fix permissions",
+            )),
         ),
     }
 
@@ -128,20 +154,30 @@ pub fn doctor(
                 report.push(DoctorCheck::new(
                     "config.render-only",
                     DoctorCheckStatus::Info,
-                    "config.toml enables render-only mode",
+                    lang.pick(
+                        "config.toml 已启用 render-only 模式",
+                        "config.toml enables render-only mode",
+                    ),
                 ));
             }
             if config.prompt_policy != kiseki_types::PromptPolicy::ManagedTemplate {
                 report.push(DoctorCheck::new(
                     "config.prompt",
                     DoctorCheckStatus::Info,
-                    format!("prompt policy is {}", config.prompt_policy),
+                    match lang {
+                        Lang::Zh => format!("当前 Prompt 策略为 {}", config.prompt_policy),
+                        Lang::En => format!("prompt policy is {}", config.prompt_policy),
+                    },
                 ));
             }
         }
         Err(error) => report.push(
-            DoctorCheck::new("config.parse", DoctorCheckStatus::Error, error.to_string())
-                .with_hint("fix or delete config.toml; defaults will be used"),
+            DoctorCheck::new("config.parse", DoctorCheckStatus::Error, error.to_string()).with_hint(
+                lang.pick(
+                    "请修复或删除 config.toml，随后将恢复默认配置",
+                    "fix or delete config.toml; defaults will be used",
+                ),
+            ),
         ),
     }
 
@@ -151,29 +187,47 @@ pub fn doctor(
             report.push(DoctorCheck::new(
                 "state.active",
                 DoctorCheckStatus::Ok,
-                format!(
-                    "active theme {} at profile {} (generation {})",
-                    state.active_theme, state.rendering.profile, state.generation
-                ),
+                match lang {
+                    Lang::Zh => format!(
+                        "当前主题 {} · 档位 {}（第 {} 代）",
+                        state.active_theme, state.rendering.profile, state.generation
+                    ),
+                    Lang::En => format!(
+                        "active theme {} at profile {} (generation {})",
+                        state.active_theme, state.rendering.profile, state.generation
+                    ),
+                },
             ));
             match State::read_gen(platform, paths)? {
                 Some(generation) if generation == state.generation => report.push(DoctorCheck::new(
                     "state.gen",
                     DoctorCheckStatus::Ok,
-                    format!("state.gen matches generation {generation}"),
+                    match lang {
+                        Lang::Zh => format!("state.gen 与状态代数 {generation} 一致"),
+                        Lang::En => format!("state.gen matches generation {generation}"),
+                    },
                 )),
                 Some(generation) => report.push(DoctorCheck::new(
                     "state.gen",
                     DoctorCheckStatus::Warning,
-                    format!(
-                        "state.gen says {generation} but state.json says {}",
-                        state.generation
-                    ),
+                    match lang {
+                        Lang::Zh => format!(
+                            "state.gen 记录为 {generation}，但 state.json 为 {}",
+                            state.generation
+                        ),
+                        Lang::En => format!(
+                            "state.gen says {generation} but state.json says {}",
+                            state.generation
+                        ),
+                    },
                 )),
                 None => report.push(DoctorCheck::new(
                     "state.gen",
                     DoctorCheckStatus::Warning,
-                    "state.gen is missing; shell hooks will not refresh",
+                    lang.pick(
+                        "缺少 state.gen，Shell 钩子将无法自动刷新",
+                        "state.gen is missing; shell hooks will not refresh",
+                    ),
                 )),
             }
             if state.appearance_mode == kiseki_state::AppearanceMode::Auto
@@ -183,14 +237,20 @@ pub fn doctor(
                 report.push(DoctorCheck::new(
                     "state.pairing",
                     DoctorCheckStatus::Warning,
-                    "appearance mode is auto but no light/dark pairing is configured",
+                    lang.pick(
+                        "外观模式为 auto，但尚未配置明暗配对主题",
+                        "appearance mode is auto but no light/dark pairing is configured",
+                    ),
                 ));
             }
         }
         None => report.push(DoctorCheck::new(
             "state.load",
             DoctorCheckStatus::Info,
-            "no state.json yet; first `kiseki use` will create it",
+            lang.pick(
+                "尚无 state.json；首次运行 `kiseki use` 后将自动创建",
+                "no state.json yet; first `kiseki use` will create it",
+            ),
         )),
     }
 
@@ -201,19 +261,31 @@ pub fn doctor(
                 report.push(DoctorCheck::new(
                     "preview.active",
                     DoctorCheckStatus::Warning,
-                    format!("a live preview is running (pid {})", recovery.pid),
+                    match lang {
+                        Lang::Zh => format!("存在运行中的实时预览会话（pid {}）", recovery.pid),
+                        Lang::En => format!("a live preview is running (pid {})", recovery.pid),
+                    },
                 ));
             } else {
                 report.push(
                     DoctorCheck::new(
                         "preview.stale",
                         DoctorCheckStatus::Warning,
-                        format!(
-                            "preview from pid {} crashed; it will be restored on the next transaction",
-                            recovery.pid
-                        ),
+                        match lang {
+                            Lang::Zh => format!(
+                                "pid {} 的预览会话异常退出，下次事务将自动恢复",
+                                recovery.pid
+                            ),
+                            Lang::En => format!(
+                                "preview from pid {} crashed; it will be restored on the next transaction",
+                                recovery.pid
+                            ),
+                        },
                     )
-                    .with_hint("run `kiseki recover --safe` to restore immediately"),
+                    .with_hint(lang.pick(
+                        "运行 `kiseki recover --safe` 立即恢复",
+                        "run `kiseki recover --safe` to restore immediately",
+                    )),
                 );
             }
         }
@@ -225,9 +297,21 @@ pub fn doctor(
             DoctorCheck::new(
                 "lock.present",
                 DoctorCheckStatus::Warning,
-                format!("{} exists; another kiseki process may be running", paths.lock_file().display()),
+                match lang {
+                    Lang::Zh => format!(
+                        "锁文件 {} 存在，可能有另一个 kiseki 进程正在运行",
+                        paths.lock_file().display()
+                    ),
+                    Lang::En => format!(
+                        "{} exists; another kiseki process may be running",
+                        paths.lock_file().display()
+                    ),
+                },
             )
-            .with_hint("if no kiseki process is running, delete the stale lock file"),
+            .with_hint(lang.pick(
+                "若确认没有其他 kiseki 进程，可运行 `kiseki doctor --fix` 清理过期锁文件",
+                "if no kiseki process is running, delete the stale lock file",
+            )),
         );
     }
 
@@ -243,12 +327,20 @@ pub fn doctor(
                     } else {
                         DoctorCheckStatus::Info
                     },
-                    format!(
-                        "{}: {} ({})",
-                        adapter.display_name(),
-                        if detection.installed { "installed" } else { "not installed" },
-                        detection.path_kind.label()
-                    ),
+                    match lang {
+                        Lang::Zh => format!(
+                            "{}：{}（{}）",
+                            adapter.display_name(),
+                            if detection.installed { "已安装" } else { "未安装" },
+                            detection.path_kind.label()
+                        ),
+                        Lang::En => format!(
+                            "{}: {} ({})",
+                            adapter.display_name(),
+                            if detection.installed { "installed" } else { "not installed" },
+                            detection.path_kind.label()
+                        ),
+                    },
                 ));
                 for note in &detection.notes {
                     let status = if note.contains("overrides") {
@@ -268,9 +360,15 @@ pub fn doctor(
                             DoctorCheck::new(
                                 format!("{name}.read-only"),
                                 DoctorCheckStatus::Warning,
-                                format!("{} is read-only; adapter runs render-only", path.display()),
+                                match lang {
+                                    Lang::Zh => format!("{} 为只读，适配器将按 render-only 模式运行", path.display()),
+                                    Lang::En => format!("{} is read-only; adapter runs render-only", path.display()),
+                                },
                             )
-                            .with_hint("add the generated include from the render-only hint manually"),
+                            .with_hint(lang.pick(
+                                "请手动添加 render-only 提示中的生成配置引用",
+                                "add the generated include from the render-only hint manually",
+                            )),
                         );
                     }
                 }
@@ -281,7 +379,10 @@ pub fn doctor(
                     DoctorCheckStatus::Error,
                     error.to_string(),
                 )
-                .with_hint("report this at https://github.com/nerv-base/kiseki-terminal/issues"),
+                .with_hint(lang.pick(
+                    "请前往 https://github.com/nerv-base/kiseki-terminal/issues 反馈此问题",
+                    "report this at https://github.com/nerv-base/kiseki-terminal/issues",
+                )),
             ),
         }
     }
@@ -292,13 +393,16 @@ pub fn doctor(
         report.push(DoctorCheck::new(
             "generated.empty",
             DoctorCheckStatus::Info,
-            "no generated artefacts yet",
+            lang.pick("尚无已生成的配置产物", "no generated artefacts yet"),
         ));
     } else {
         report.push(DoctorCheck::new(
             "generated.present",
             DoctorCheckStatus::Ok,
-            format!("{} generated entries", generated.len()),
+            match lang {
+                Lang::Zh => format!("已存在 {} 项生成产物", generated.len()),
+                Lang::En => format!("{} generated entries", generated.len()),
+            },
         ));
     }
 

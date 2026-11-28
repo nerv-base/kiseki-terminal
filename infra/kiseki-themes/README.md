@@ -1,5 +1,7 @@
 # Kiseki Themes Registry (`nerv-base/kiseki-themes`)
 
+**English** · [简体中文](./README.zh.md)
+
 Community theme index for **[Kiseki Terminal v2](https://github.com/nerv-base/kiseki-terminal)** (RFC-0006).
 
 > **How it works**: Submit **one** minimal YAML file (`data/themes/<id>.yml`) via PR to list your theme. Once merged, every future release/commit you push to your own repository is automatically probed, validated with `kiseki theme validate`, and published to the Gallery index — **no follow-up PRs required**.

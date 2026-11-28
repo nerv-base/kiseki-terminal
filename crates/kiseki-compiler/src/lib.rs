@@ -452,10 +452,23 @@ mod tests {
     const LOGO: &str = include_str!("../../../themes/nerv-eva/assets/logo.txt");
 
     fn pack() -> ThemePack {
-        ThemePack {
+        let mut pack = ThemePack {
             manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
             tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+        };
+        if let Some(shader) = pack
+            .tokens
+            .atmosphere
+            .as_mut()
+            .and_then(|atmosphere| atmosphere.shader.as_mut())
+        {
+            shader.profiles = vec![
+                RenderingProfile::Eco,
+                RenderingProfile::Balanced,
+                RenderingProfile::Ultra,
+            ];
         }
+        pack
     }
 
     fn theme(profile: RenderingProfile) -> ResolvedTheme {

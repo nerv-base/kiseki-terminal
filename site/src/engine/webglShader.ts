@@ -234,7 +234,6 @@ export class KisekiShaderStage {
       `#define KISEKI_WINDOW_ALPHA ${(atm.atmosphere.window.opacity ?? 0.94).toFixed(4)}`,
       `#define KISEKI_SAFE_ZONE_END_X ${toGlslFloat(safeEnd)}`,
       `#define KISEKI_NARROW_FADE_ASPECT ${toGlslFloat(narrowAspect)}`,
-      '#define KISEKI_ENABLE_CRT 0',
     ];
 
     const params = atm.atmosphere.shader.params ?? {};

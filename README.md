@@ -10,8 +10,12 @@
   <img src="https://img.shields.io/badge/WCAG_2.1-Verified-3fe08a?style=flat-square" alt="WCAG Verified" />
 </p>
 
+<p align="center">
+  <strong>简体中文</strong> · <a href="./README.en.md">English</a>
+</p>
+
 > **Kiseki Terminal v2** — 面向终端生态的统一视觉与沉浸式主题引擎（Rust 单二进制，零运行时脚本依赖）。  
-> 5 层语义设计 Token · 按层混搭（`compose`）· 参数化 GLSL/HLSL 动态 Shader（内置 `naga` 校验）· 非侵入式事务挂载与一键回滚 · 社区主题包安全沙箱校验。
+> 5 层语义设计 Token · 按层混搭（`compose`）· 参数化 GLSL/HLSL 动态 Shader（内置 `naga` 校验）· 非侵入式事务挂载与一键回滚 · 中英双语 CLI/TUI 与社区主题市场。
 
 ---
 
@@ -64,15 +68,15 @@ brew install nerv-base/tap/kiseki
 cargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli
 ```
 
-### 独立一键安装脚本（含 SHA-256 校验，测试版 & 正式版均可用）
+### 独立一键安装脚本（含 SHA-256 校验，支持中英自动探测与手动切换，测试版 & 正式版均可用）
 
 ```bash
-# macOS / Linux
+# macOS / Linux（自动探测系统语言；可用 --lang zh|en 或 KISEKI_LANG=zh|en 指定）
 curl -fsSL https://kisekiterm.dev/install.sh | sh
 ```
 
 ```powershell
-# Windows PowerShell
+# Windows PowerShell（自动探测系统语言；可用 $env:KISEKI_LANG='zh'|'en' 或 -Lang 指定）
 irm https://kisekiterm.dev/install.ps1 | iex
 ```
 
@@ -93,13 +97,13 @@ kiseki init
 
 ### 主题依赖与字体
 
-Homebrew 会安装 Oh My Posh、Fastfetch、Zsh 语法高亮和 Zsh 自动建议。独立安装脚本从同一版本发布的 `deps.tsv` 读取资产，校验 SHA-256 后将 Oh My Posh 和 Fastfetch 装到 Kiseki 的私有 `vendor/bin`。Shell 和 `kiseki fetch` 优先使用系统工具。Kiseki 在生成配置时写入两个内置 Zsh 插件，供系统插件缺失时使用。
+Homebrew 会安装 Oh My Posh、Fastfetch、Zsh 语法高亮和 Zsh 自动建议。独立安装脚本采用**两阶段并行架构**：Stage 1 下载并校验主程序 `kiseki`，Stage 2 移交原生 Rust 并行下载器（`kiseki deps install`），默认 **8 路并发 + 大文件 8 MiB 多 Range 分片并发 + 实时多行进度条 + 自动断点续传**，无需外部 `unzip`。校验 SHA-256 后将 Oh My Posh 和 Fastfetch 装到 Kiseki 的私有 `vendor/bin`（系统 `PATH` 中的工具优先）。Kiseki 也会写入内置 Zsh 插件供系统插件缺失时兜底。
 
-`cargo binstall` 和源码构建不会自动安装外部依赖或字体。运行 `kiseki deps` 查看主题能力、版本和修复方式。Linux musl ARM64 当前没有上游 Fastfetch 二进制，已有的系统版本仍可使用。
+`cargo binstall` 和源码构建不会自动安装外部依赖或字体，安装后可随时运行 `kiseki deps install` 一键补齐，或运行 `kiseki deps` 查看主题能力、版本和修复方式。Linux musl ARM64 当前没有上游 Fastfetch 二进制，已有的系统版本仍可使用。
 
-独立安装脚本默认安装 JetBrains Mono Nerd Font、Departure Mono Nerd Font、Maple Mono NF CN 和 Fusion Pixel 12px，当前下载量合计约 212 MiB。JetBrains Mono 按文件下载，其余三族从 ZIP 选取主题所需字形。macOS 和 Linux 解压 ZIP 需要 `unzip`。已有字体时，可将上面的 `| sh` 改成 `| sh -s -- --skip-fonts`，或在 PowerShell 通过 `[scriptblock]::Create` 调用安装脚本并传入 `-SkipFonts`。
+默认安装包含 **4 套核心开源字体**（JetBrains Mono Nerd Font、Departure Mono Nerd Font、Maple Mono NF CN、Fusion Pixel 12px），CDN 镜像已做字重子集瘦身（仅打包主题实际用到的字重 + OFL 许可证），并支持幂等凭证跳过重下；已有字体时，可将 `| sh` 改成 `| sh -s -- --skip-fonts`，或在 PowerShell 传入 `-SkipFonts`。此外字体目录还预收录了 **12 套热门社区开源字体**（FiraCode NF、CaskaydiaCove NF、Hack NF、MesloLGS NF、Iosevka NF、VictorMono NF、GeistMono NF、MonaspiceNe NF、UbuntuMono NF、CommitMono NF、霞鹜文楷等宽、更纱黑体等宽简体），并支持从远程 `fonts/catalog.json` 动态扩展：**安装任何社区主题（`kiseki theme install` 或 TUI 市场）时会自动并行安装该主题缺失的目录字体，开箱即用无需额外命令**（加 `--no-fonts` 可跳过）。
 
-安装目录为 macOS 的 `~/Library/Fonts`、Linux 的 `~/.local/share/fonts/kiseki` 和 Windows 的 `%LOCALAPPDATA%\Microsoft\Windows\Fonts`。运行 `kiseki fonts status` 检查当前主题字体，或运行 `kiseki fonts install` 查看重新运行安装脚本的方法。
+安装目录为 macOS 的 `~/Library/Fonts`、Linux 的 `~/.local/share/fonts/kiseki` 和 Windows 的 `%LOCALAPPDATA%\Microsoft\Windows\Fonts`。随时可运行 `kiseki fonts status` 检查状态、`kiseki fonts list` 浏览全部收录字体，或 `kiseki fonts install [theme|all|<font-id>]` 按需并行安装。
 
 ---
 
@@ -107,6 +111,7 @@ Homebrew 会安装 Oh My Posh、Fastfetch、Zsh 语法高亮和 Zsh 自动建议
 
 | 命令 | 说明 |
 | :--- | :--- |
+| `kiseki --lang <auto\|zh\|en>` | 全局指定或覆盖 CLI / TUI / `--help` 显示语言（也支持 `KISEKI_LANG` 与 `config.toml`） |
 | `kiseki init` | 交互式初始化向导（支持 `--non-interactive` / `--render-only`） |
 | `kiseki pick` | 方向键交互式主题选择器（按 `Tab` 懒加载逛社区市场，回车一键安装热切） |
 | `kiseki use <id>` | 直接切换指定主题（`nerv-eva` / `kyoto-sakura` / `shinkai-rain` / `starlight-8bit` 或社区主题；支持 `--only <adapters>` 挂载 Tier 2 工具） |
@@ -116,8 +121,9 @@ Homebrew 会安装 Oh My Posh、Fastfetch、Zsh 语法高亮和 Zsh 自动建议
 | `kiseki bg <0..1\|off\|reset>` | 调整壁纸透明度、关闭或恢复主题默认 |
 | `kiseki font` | 覆盖终端字体栈、字号或锁定字体不被主题覆盖（`--lock` / `--unlock`） |
 | `kiseki status` | 查看当前主题、环境、适配器、产物与依赖摘要（支持 `--json`） |
-| `kiseki deps` | 查看主题能力、工具来源、版本与修复方式（支持 `--json`） |
-| `kiseki fonts status\|install` | 检查主题字体安装状态与重装指引 |
+| `kiseki deps [install]` | 查看主题能力、工具来源与版本，或并行下载安装全部外部工具与核心字体（支持 `--json`） |
+| `kiseki fonts status\|list\|install` | 检查字体状态、浏览 16+ 开源字体目录，或并行按需安装字体（`theme \| all \| <font-id>`） |
+| `kiseki update [check\|channel]` | 检查并自更新 Kiseki 主程序，或切换 `stable` / `beta` 更新渠道 |
 | `kiseki doctor` | 全链路诊断（路径权限、字体、依赖摘要、Shader 与宿主配置验证等） |
 | `kiseki rollback [tx-id]` | 回滚到上一次或指定历史事务快照 |
 | `kiseki recover --safe` | 安全逃生：强制静态模式、关闭 Shader、损坏自动修复 |

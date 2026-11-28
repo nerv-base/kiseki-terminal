@@ -6,6 +6,8 @@
 
 pub mod deps_install;
 pub mod help_i18n;
+pub mod release_net;
+pub mod self_update;
 pub mod ui;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,20 +24,21 @@ use kiseki_gallery::{
 };
 use kiseki_pkg::{ThemeEntry, ThemeLibrary, ThemeSource};
 use kiseki_platform::{
-    capture_env, default_font_dirs, deps, detect, font_status, fonts::FontScanner, FontInventory,
-    KisekiPaths, Platform, SyncMode, SystemPlatform,
+    capture_env, default_font_dirs, deps, detect, detect_system_lang, font_status,
+    fonts::FontScanner, FontInventory, KisekiPaths, Platform, SyncMode, SystemPlatform,
 };
 use kiseki_schema::{Composition, ResolvedTheme, UserOverrides};
-use kiseki_state::{AppearanceMode, Config, GalleryConfig, PreviewSession, State};
+use kiseki_state::{AppearanceMode, Config, GalleryConfig, PreviewSession, State, UpdateChannel};
 use kiseki_tui::{
     GalleryPickerItem, InitWizardChoices, InitWizardInput, PickerAction, PickerItem,
 };
 use kiseki_tx::{
-    doctor, JournalSummary, TargetStatus, TransactionManager, TransactionOptions, TransactionReport,
+    doctor_for_lang, JournalSummary, TargetStatus, TransactionManager, TransactionOptions,
+    TransactionReport,
 };
 use kiseki_types::{
-    Appearance, Diagnostic, DiagnosticSeverity, EnvContext, KisekiError, PromptPolicy,
-    RenderingProfile, Result, ThemeId,
+    Appearance, Diagnostic, DiagnosticSeverity, EnvContext, KisekiError, Lang, LangPreference,
+    PromptPolicy, RenderingProfile, Result, ThemeId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -56,23 +59,26 @@ const CLI_STYLES: Styles = Styles::styled()
     name = "kiseki",
     version,
     styles = CLI_STYLES,
-    about = "Kiseki Terminal — 终端生态统一视觉与沉浸式主题引擎 (https://kisekiterm.dev)",
-    after_help = "快速开始:\n  kiseki init              一键初始化向导（选主题 + 回车即用）\n  kiseki pick              交互式主题选择器\n  kiseki use nerv-eva      切换至指定主题\n  kiseki doctor            诊断终端、字体、Shader 与配置冲突\n  kiseki rollback          回滚到上一次快照\n\n官网与文档: https://kisekiterm.dev",
+    about = "Kiseki Terminal — Universal anime-aesthetic terminal theming engine (https://kisekiterm.dev)",
+    after_help = "Quickstart:\n  kiseki init              Interactive setup wizard (pick a theme + Enter)\n  kiseki pick              Interactive TUI theme picker & Gallery\n  kiseki use nerv-eva      Switch to a specific theme\n  kiseki doctor            Diagnose terminals, fonts, shaders & host configs\n  kiseki rollback          Roll back to the previous snapshot\n\nWebsite & Docs: https://kisekiterm.dev",
     disable_help_subcommand = true
 )]
 pub struct Cli {
-    /// 以机器可读 JSON 格式输出
+    /// Emit machine-readable JSON output.
     #[arg(long, global = true)]
     pub json: bool,
-    /// 静默模式（隐藏常规提示输出）
+    /// Suppress non-essential human-readable output.
     #[arg(long, short, global = true)]
     pub quiet: bool,
-    /// 仅生成配置产物，绝不修改任何宿主配置文件
+    /// Generate artifacts under `generated/` without modifying any host config.
     #[arg(long, global = true)]
     pub render_only: bool,
-    /// 预览变更计划，不写入磁盘
+    /// Preview the transaction plan without writing to disk.
     #[arg(long, global = true)]
     pub dry_run: bool,
+    /// Display language (`auto` | `zh` | `en`; also via `KISEKI_LANG`).
+    #[arg(long, global = true)]
+    pub lang: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -80,59 +86,69 @@ pub struct Cli {
 /// Every subcommand.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// 切换当前主题
+    /// Switch the active theme.
     Use(UseArgs),
-    /// 打开交互式主题选择器（TUI）
+    /// Open the interactive TUI theme picker & Gallery.
     Pick,
-    /// 查看当前主题、环境与适配器状态
+    /// Show active theme, environment, and adapter status.
     Status,
-    /// 按层混搭多个主题的配色、氛围、字体或覆盖项
+    /// Mix palette, syntax, atmosphere, typography, or overrides across themes.
     Compose(ComposeArgs),
-    /// 查看或切换渲染档位（static / eco / balanced / ultra / accessibility）
+    /// Show available profiles for the active theme, or switch the rendering profile.
     Profile {
-        /// static | eco | balanced | ultra | accessibility
+        /// Target profile name (omit to view current & theme-supported profiles).
         profile: Option<String>,
     },
-    /// 开关动态 Shader（balanced ↔ static）
-    Live { action: Option<String> },
-    /// 开关 CRT 扫描线叠加效果（已从官方主题移除，仅保留状态兼容）
-    #[command(hide = true)]
-    Crt { action: Option<String> },
-    /// 调整壁纸透明度（0.0..1.0 / off / reset）
-    Bg { value: String },
-    /// 覆盖终端字体栈或字号
+    /// Toggle live shaders (theme default dynamic tier ↔ `static`).
+    Live {
+        /// Action: `on` | `off` | `toggle`, or a rendering profile name.
+        action: Option<String>,
+    },
+    /// Set wallpaper opacity (`0.0..1.0` / `off` / `reset`).
+    Bg {
+        /// Opacity value (`0.0..1.0`), `off`, or `reset`.
+        value: String,
+    },
+    /// Override terminal font stack or point size.
     Font(FontArgs),
-    /// 一键初始化向导（环境探测、v1 迁移与宿主挂载）
+    /// Launch the interactive setup wizard (detect hosts, migrate v1 & mount).
     Init(InitArgs),
-    /// 诊断终端、字体、Shader 与配置冲突
+    /// Diagnose terminals, fonts, shaders, and configuration conflicts.
     Doctor(DoctorArgs),
-    /// 回滚到历史事务快照
+    /// Roll back to a previous transaction snapshot.
     Rollback(RollbackArgs),
-    /// 安全逃生恢复：强制静态模式、关闭 Shader 并清理预览残留
+    /// Safe escape recovery: force static mode, disable shaders & clear stale previews.
     Recover(RecoverArgs),
-    /// 查看、校验、安装、更新或移除主题包
+    /// List, inspect, validate, scaffold, install, update, or remove theme packs.
+    ///
+    /// Also supports `kiseki theme [theme-id] info`.
     Theme(ThemeArgs),
-    /// 浏览、搜索与刷新 Kiseki Gallery 社区主题市场
+    /// Browse, search, and refresh the Kiseki Gallery community registry.
     Gallery(GalleryArgs),
-    /// 检查主题字体安装状态
+    /// Inspect or install recommended theme fonts.
     Fonts(FontsArgs),
-    /// 检查主题依赖、版本及修复方式
+    /// Inspect or install external tools, versions, and remedies.
     Deps(DepsArgs),
-    /// 探测并迁移 v1 旧版安装
+    /// Detect and reversibly migrate a legacy Kiseki v1 installation.
     Migrate(MigrateArgs),
-    /// 撤销所有宿主挂载（加 --purge 彻底清理）
+    /// Check for and install Kiseki CLI updates, or manage the release channel.
+    Update(UpdateArgs),
+    /// Internal post-update refresh (re-materialize official themes and generated artifacts).
+    #[command(name = "_post-update", hide = true)]
+    PostUpdate,
+    /// Cleanly detach all host mounts (pass `--purge` to delete local data).
     Uninstall(UninstallArgs),
-    /// 输出零 fork Shell 初始化脚本
+    /// Emit the zero-fork shell sync initialization script.
     ShellInit {
         /// zsh | bash | fish | pwsh
         shell: String,
     },
-    /// 输出 Shell 自动补全脚本
+    /// Emit shell completion scripts.
     Completions {
         /// bash | zsh | fish | powershell | elvish
         shell: String,
     },
-    /// 使用当前主题配置运行 Fastfetch
+    /// Run Fastfetch with the active theme configuration.
     Fetch,
 }
 
@@ -239,8 +255,11 @@ pub struct ThemeArgs {
 pub enum ThemeCommand {
     /// List built-in, official and community themes.
     List,
-    /// Show theme metadata and the contrast report.
-    Info { theme: String },
+    /// Show theme metadata, declared profiles, visuals, and WCAG contrast (`theme [id] info` also works).
+    Info {
+        /// Optional theme ID (for example `nerv-eva`; defaults to the active theme).
+        theme: Option<String>,
+    },
     /// Create a starter community theme pack directory that passes `theme validate`.
     Init {
         /// Theme ID (kebab-case, for example `tokyo-midnight`).
@@ -265,11 +284,15 @@ pub enum ThemeCommand {
         force: bool,
     },
     /// Validate a theme pack directory (Schema + security + naga + WCAG).
-    Validate { path: PathBuf },
+    Validate {
+        /// Path to the theme pack directory.
+        path: PathBuf,
+    },
     /// Install a theme from a local directory, `.tar.gz` archive, Gallery short ID, or `github:owner/repo[@ref][#subpath]`.
     Install {
         /// Local path, `.tar.gz` archive, Gallery short ID, or `github:owner/repo[@ref][#subpath]`.
         target: String,
+        /// Overwrite an already-installed theme with the same ID.
         #[arg(long)]
         force: bool,
         /// Treat target strictly as a local directory or archive.
@@ -278,6 +301,9 @@ pub enum ThemeCommand {
         /// Treat target strictly as a Gallery short ID.
         #[arg(long)]
         gallery: bool,
+        /// Skip automatic installation of missing catalog fonts required by this theme.
+        #[arg(long)]
+        no_fonts: bool,
     },
     /// Update one or all community themes installed from Kiseki Gallery.
     Update {
@@ -288,7 +314,10 @@ pub enum ThemeCommand {
         all: bool,
     },
     /// Remove a community theme.
-    Remove { theme: String },
+    Remove {
+        /// Community theme ID to remove.
+        theme: String,
+    },
 }
 
 #[derive(Debug, clap::Args)]
@@ -353,81 +382,90 @@ pub struct DepsArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DepsCommand {
-    /// 并行下载并安装外部工具（Oh My Posh、Fastfetch）与推荐字体
+    /// Download and install external tools (Oh My Posh, Fastfetch) and recommended fonts in parallel.
     Install(DepsInstallArgs),
 }
 
 #[derive(Debug, clap::Args)]
 pub struct DepsInstallArgs {
-    /// 指定发布标签（例如 v2.0.0-beta.1）；默认使用当前版本或最新 v2 版本（也可通过 KISEKI_VERSION 设置）
+    /// Release tag (for example `v2.0.0-beta.2`); defaults to current or latest v2 tag (`KISEKI_VERSION`).
     #[arg(long)]
     pub version: Option<String>,
-    /// 跳过所有字体下载，仅安装命令行工具
+    /// Skip all font downloads and install CLI tools only.
     #[arg(long)]
     pub skip_fonts: bool,
-    /// 仅安装字体，跳过命令行工具
+    /// Install fonts only and skip CLI tools.
     #[arg(long, conflicts_with = "skip_fonts")]
     pub only_fonts: bool,
-    /// 仅安装命令行工具，跳过字体
+    /// Install CLI tools only and skip fonts.
     #[arg(long, conflicts_with = "only_fonts")]
     pub only_tools: bool,
-    /// 仅安装指定字体 ID（可重复，例如 --font maple-mono-nf-cn）
+    /// Install specific font IDs only (repeatable, for example `--font maple-mono-nf-cn`).
     #[arg(long = "font")]
     pub fonts: Vec<String>,
-    /// 强制重新下载并覆盖已安装的依赖
+    /// Force re-downloading and overwriting already-installed dependencies.
     #[arg(long)]
     pub force: bool,
-    /// 最大并行下载数（1-8，默认 4）
+    /// Maximum concurrent downloads (1-16, default 8).
     #[arg(long, default_value_t = deps_install::DEFAULT_CONCURRENCY)]
     pub concurrency: usize,
-    /// 优先镜像区域（cn 或 global；也可通过 KISEKI_MIRROR 设置）
+    /// Preferred mirror region (`cn` or `global`; also via `KISEKI_MIRROR`).
     #[arg(long)]
     pub mirror: Option<String>,
-    /// 自定义镜像源 URL（支持逗号分隔多个镜像；也可通过 KISEKI_DL_BASE 设置）
+    /// Custom mirror URL(s), comma-separated (also via `KISEKI_DL_BASE`).
     #[arg(long)]
     pub dl_base: Option<String>,
-    /// GitHub 仓库（回退源；也可通过 KISEKI_REPO 设置）
+    /// GitHub repository fallback (also via `KISEKI_REPO`).
     #[arg(long)]
     pub repo: Option<String>,
-    /// 使用本地 deps.tsv 清单文件
+    /// Use a local `deps.tsv` manifest file.
     #[arg(long)]
     pub manifest: Option<PathBuf>,
-    /// 使用本地 checksums.txt 校验文件
+    /// Use a local `checksums.txt` file.
     #[arg(long)]
     pub checksums: Option<PathBuf>,
+    /// Persist the selected display language to `config.toml`.
+    #[arg(long)]
+    pub save_lang: bool,
 }
 
 #[derive(Debug, Subcommand)]
 pub enum FontsCommand {
-    /// 查看字体可用性和字体目录匹配结果
+    /// Check local font availability and catalog resolution.
     Status,
-    /// 并行下载并安装推荐字体（theme | all | <font-id>）
+    /// List all curated core and community open-source fonts available for installation.
+    List {
+        /// Bypass local cache and fetch the latest remote font catalog.
+        #[arg(long)]
+        refresh: bool,
+    },
+    /// Download and install recommended fonts in parallel (`theme` | `all` | `<font-id>`).
     Install {
-        /// 安装目标：theme（当前主题所需字体）、all（全部 4 套字体）或字体 ID
+        /// Target: `theme` (fonts for active theme), `all` (all 4 core families), or any catalog font ID.
         #[arg(default_value = "theme")]
         target: String,
-        /// 指定发布标签（默认当前版本或最新 v2 版本）
+        /// Release tag (defaults to current or latest v2 tag).
         #[arg(long)]
         version: Option<String>,
-        /// 强制重新下载并覆盖已安装字体
+        /// Force re-downloading and overwriting installed fonts.
         #[arg(long)]
         force: bool,
-        /// 最大并行下载数（1-8，默认 4）
+        /// Maximum concurrent downloads (1-16, default 8).
         #[arg(long, default_value_t = deps_install::DEFAULT_CONCURRENCY)]
         concurrency: usize,
-        /// 优先镜像区域（cn 或 global）
+        /// Preferred mirror region (`cn` or `global`).
         #[arg(long)]
         mirror: Option<String>,
-        /// 自定义镜像源 URL
+        /// Custom mirror URL(s).
         #[arg(long)]
         dl_base: Option<String>,
-        /// GitHub 仓库（回退源）
+        /// GitHub repository fallback.
         #[arg(long)]
         repo: Option<String>,
-        /// 使用本地 deps.tsv 清单文件
+        /// Use a local `deps.tsv` manifest file.
         #[arg(long)]
         manifest: Option<PathBuf>,
-        /// 使用本地 checksums.txt 校验文件
+        /// Use a local `checksums.txt` file.
         #[arg(long)]
         checksums: Option<PathBuf>,
     },
@@ -441,23 +479,254 @@ pub struct MigrateArgs {
 }
 
 #[derive(Debug, clap::Args)]
+pub struct UpdateArgs {
+    #[command(subcommand)]
+    pub command: Option<UpdateCommand>,
+    /// Check for updates without downloading or modifying the binary.
+    #[arg(long)]
+    pub check: bool,
+    /// Override release channel for this run (`stable` | `beta`; also via `KISEKI_CHANNEL`).
+    #[arg(long, conflicts_with = "prerelease")]
+    pub channel: Option<String>,
+    /// Shortcut for `--channel beta` for this run.
+    #[arg(long, conflicts_with = "channel")]
+    pub prerelease: bool,
+    /// Install a specific release tag (for example `v2.0.0-beta.2`; also via `KISEKI_VERSION`).
+    #[arg(long)]
+    pub version: Option<String>,
+    /// Reinstall the current version or allow downgrading to an older `--version`.
+    #[arg(long)]
+    pub force: bool,
+    /// Skip syncing vendored CLI tools (Oh My Posh, Fastfetch) after updating.
+    #[arg(long)]
+    pub skip_deps: bool,
+    /// Also check and update all 4 curated theme font families after updating.
+    #[arg(long, conflicts_with = "skip_deps")]
+    pub with_fonts: bool,
+    /// Skip refreshing bundled official themes and generated configs after updating.
+    #[arg(long)]
+    pub no_refresh: bool,
+    /// Preferred mirror region (`cn` or `global`; also via `KISEKI_MIRROR`).
+    #[arg(long)]
+    pub mirror: Option<String>,
+    /// Custom mirror URL(s), comma-separated (also via `KISEKI_DL_BASE`).
+    #[arg(long)]
+    pub dl_base: Option<String>,
+    /// GitHub repository fallback (also via `KISEKI_REPO`).
+    #[arg(long)]
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum UpdateCommand {
+    /// Check for available updates without modifying files.
+    Check(UpdateCheckArgs),
+    /// View or switch the persistent release update channel (`stable` | `beta`).
+    Channel(UpdateChannelArgs),
+    /// Disable automatic update notices (`config.toml`: `autoUpdateCheck = false`).
+    Mute,
+    /// Enable automatic update notices (`config.toml`: `autoUpdateCheck = true`).
+    Unmute,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct UpdateCheckArgs {
+    /// Override release channel for this check (`stable` | `beta`; also via `KISEKI_CHANNEL`).
+    #[arg(long, conflicts_with = "prerelease")]
+    pub channel: Option<String>,
+    /// Shortcut for `--channel beta` for this check.
+    #[arg(long, conflicts_with = "channel")]
+    pub prerelease: bool,
+    /// Preferred mirror region (`cn` or `global`; also via `KISEKI_MIRROR`).
+    #[arg(long)]
+    pub mirror: Option<String>,
+    /// Custom mirror URL(s), comma-separated (also via `KISEKI_DL_BASE`).
+    #[arg(long)]
+    pub dl_base: Option<String>,
+    /// GitHub repository fallback (also via `KISEKI_REPO`).
+    #[arg(long)]
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct UpdateChannelArgs {
+    /// Target release channel (`stable` | `beta`); omit to show the current channel.
+    pub channel: Option<String>,
+    /// Immediately check and apply an update after switching the channel.
+    #[arg(long)]
+    pub apply: bool,
+    /// Allow downgrading when `--apply` switches from a newer beta back to `stable`.
+    #[arg(long)]
+    pub force: bool,
+    /// Preferred mirror region (`cn` or `global`; also via `KISEKI_MIRROR`).
+    #[arg(long)]
+    pub mirror: Option<String>,
+    /// Custom mirror URL(s), comma-separated (also via `KISEKI_DL_BASE`).
+    #[arg(long)]
+    pub dl_base: Option<String>,
+    /// GitHub repository fallback (also via `KISEKI_REPO`).
+    #[arg(long)]
+    pub repo: Option<String>,
+}
+
+#[derive(Debug, clap::Args)]
 pub struct UninstallArgs {
     /// Also remove installed themes and the transaction journal.
     #[arg(long)]
     pub purge: bool,
 }
 
+/// Extracts `--lang <value>` or `--lang=<value>` from raw argv prior to full
+/// `clap` parsing so `--help` renders in the requested language.
+fn prescan_lang_arg() -> Option<String> {
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        let Some(s) = arg.to_str() else { continue };
+        if s == "--" {
+            break;
+        }
+        if s == "--lang" {
+            return args.next().and_then(|v| v.to_str().map(str::to_string));
+        }
+        if let Some(val) = s.strip_prefix("--lang=") {
+            return Some(val.to_string());
+        }
+    }
+    None
+}
+
+/// Resolves the active display language before `clap` renders `--help`:
+/// `--lang` > `KISEKI_LANG` > `config.toml` (`lang`) > system locale (`en` fallback).
+pub fn resolve_display_lang(cli_lang: Option<&str>) -> Lang {
+    if let Some(raw) = cli_lang.filter(|s| !s.trim().is_empty()) {
+        if let Ok(pref) = raw.parse::<LangPreference>() {
+            return pref.resolve_with(detect_system_lang);
+        }
+    }
+    if let Ok(raw) = std::env::var("KISEKI_LANG") {
+        if let Ok(pref) = raw.parse::<LangPreference>() {
+            return pref.resolve_with(detect_system_lang);
+        }
+    }
+    let platform = SystemPlatform::detect();
+    let paths = platform.paths().clone();
+    if let Ok(cfg) = Config::load(&platform, &paths) {
+        if let Some(explicit) = cfg.lang.explicit() {
+            return explicit;
+        }
+    }
+    detect_system_lang()
+}
+
+/// Normalizes shorthand argument orders before `clap` parsing.
+///
+/// Specifically rewrites `kiseki theme <theme-id> info [...]` into
+/// `kiseki theme info <theme-id> [...]` so both `kiseki theme info [id]` and
+/// `kiseki theme [id] info` work identically with any combination of global flags.
+pub fn normalize_argv<I, T>(args: I) -> Vec<std::ffi::OsString>
+where
+    I: IntoIterator<Item = T>,
+    T: Into<std::ffi::OsString>,
+{
+    let mut out: Vec<std::ffi::OsString> = args.into_iter().map(Into::into).collect();
+    if out.len() < 4 {
+        return out;
+    }
+
+    // Locate the top-level subcommand, skipping global flags (`--json`, `--lang <v>`, ...).
+    let mut i = 1usize;
+    let mut theme_idx = None;
+    while i < out.len() {
+        let Some(s) = out[i].to_str() else {
+            i += 1;
+            continue;
+        };
+        if s == "--" {
+            break;
+        }
+        if s == "--lang" {
+            i += 2;
+            continue;
+        }
+        if s.starts_with('-') {
+            i += 1;
+            continue;
+        }
+        if s == "theme" {
+            theme_idx = Some(i);
+        }
+        break;
+    }
+
+    let Some(start) = theme_idx else {
+        return out;
+    };
+
+    const THEME_SUBCOMMANDS: &[&str] = &[
+        "list", "info", "init", "validate", "install", "update", "remove", "help",
+    ];
+    let mut positionals = Vec::new();
+    let mut j = start + 1;
+    while j < out.len() && positionals.len() < 2 {
+        let Some(s) = out[j].to_str() else {
+            j += 1;
+            continue;
+        };
+        if s == "--" {
+            break;
+        }
+        if s == "--lang" {
+            j += 2;
+            continue;
+        }
+        if s.starts_with('-') {
+            j += 1;
+            continue;
+        }
+        positionals.push(j);
+        j += 1;
+    }
+
+    if positionals.len() == 2 {
+        let first = out[positionals[0]].to_str().unwrap_or_default();
+        let second = out[positionals[1]].to_str().unwrap_or_default();
+        if second == "info" && !THEME_SUBCOMMANDS.contains(&first) {
+            out.swap(positionals[0], positionals[1]);
+        }
+    }
+
+    out
+}
+
 /// Runs the CLI, returning the process exit code.
 pub fn main_entry() -> i32 {
     kiseki_tui::enable_ansi_support();
-    let cmd = help_i18n::localize_command(Cli::command(), help_i18n::detect_lang());
-    let matches = cmd.get_matches();
+    let prescanned_lang = prescan_lang_arg();
+    let lang = resolve_display_lang(prescanned_lang.as_deref());
+    let cmd = help_i18n::localize_command(Cli::command(), lang);
+    let argv = normalize_argv(std::env::args_os());
+    let matches = cmd.get_matches_from(argv);
     let cli = match Cli::from_arg_matches(&matches) {
         Ok(cli) => cli,
-        Err(error) => error.exit(),
+        Err(err) => err.exit(),
     };
     let json = cli.json;
-    let ui = Ui::new(cli.quiet);
+    // Validate explicit `--lang` so invalid values produce a clear error.
+    let resolved_lang = match cli.lang.as_deref() {
+        Some(raw) => match raw.parse::<LangPreference>() {
+            Ok(pref) => pref.resolve_with(detect_system_lang),
+            Err(error) => {
+                if json {
+                    emit_json(json!({ "ok": false, "error": error.to_string() }));
+                } else {
+                    Ui::with_lang(cli.quiet, lang).error(&error.to_string());
+                }
+                return 1;
+            }
+        },
+        None => lang,
+    };
+    let ui = Ui::with_lang(cli.quiet, resolved_lang);
     let (result, json_emitted) = run_tracked(cli, ui);
     match result {
         Ok(()) => 0,
@@ -482,6 +751,10 @@ pub fn run(cli: Cli, ui: Ui) -> Result<()> {
 }
 
 fn run_tracked(cli: Cli, ui: Ui) -> (Result<()>, bool) {
+    let explicit_lang_pref = cli
+        .lang
+        .as_deref()
+        .and_then(|raw| raw.parse::<LangPreference>().ok());
     let command = cli.command.unwrap_or_else(|| {
         if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
             Command::Pick
@@ -489,15 +762,20 @@ fn run_tracked(cli: Cli, ui: Ui) -> (Result<()>, bool) {
             Command::Status
         }
     });
-    // Rescue and dependency diagnostics can start even when state is unparseable.
+    // Rescue, update, and dependency diagnostics can start even when state is unparseable.
     let rescue = matches!(
         command,
-        Command::Rollback(_) | Command::Recover(_) | Command::Deps(_)
+        Command::Rollback(_)
+            | Command::Recover(_)
+            | Command::Deps(_)
+            | Command::Update(_)
+            | Command::PostUpdate
     );
     let mut app = match App::new(cli.json, cli.render_only, cli.dry_run, ui, rescue) {
         Ok(app) => app,
         Err(error) => return (Err(error), false),
     };
+    app.explicit_lang = explicit_lang_pref;
     let result = match command {
         Command::Use(args) => app.use_theme(args),
         Command::Pick => app.pick(),
@@ -505,7 +783,6 @@ fn run_tracked(cli: Cli, ui: Ui) -> (Result<()>, bool) {
         Command::Compose(args) => app.compose(args),
         Command::Profile { profile } => app.profile_command(profile),
         Command::Live { action } => app.live(action),
-        Command::Crt { action } => app.crt(action),
         Command::Bg { value } => app.bg(value),
         Command::Font(args) => app.font(args),
         Command::Init(args) => app.init(args),
@@ -517,6 +794,8 @@ fn run_tracked(cli: Cli, ui: Ui) -> (Result<()>, bool) {
         Command::Fonts(args) => app.fonts(args),
         Command::Deps(args) => app.deps(args),
         Command::Migrate(args) => app.migrate(args),
+        Command::Update(args) => app.update(args),
+        Command::PostUpdate => app.post_update(),
         Command::Uninstall(args) => app.uninstall(args),
         Command::ShellInit { shell } => app.shell_init(&shell),
         Command::Completions { shell } => app.completions(&shell),
@@ -527,6 +806,7 @@ fn run_tracked(cli: Cli, ui: Ui) -> (Result<()>, bool) {
 
 struct App {
     ui: Ui,
+    explicit_lang: Option<LangPreference>,
     json: bool,
     json_emitted: bool,
     render_only: bool,
@@ -544,10 +824,14 @@ impl App {
     fn new(json: bool, render_only: bool, dry_run: bool, ui: Ui, rescue: bool) -> Result<Self> {
         let platform = SystemPlatform::detect().with_dry_run(dry_run);
         let paths = platform.paths().clone();
+        let lang = ui.lang();
         let config = match Config::load(&platform, &paths) {
             Ok(config) => config,
             Err(error) => {
-                ui.warn(&format!("{error}; using defaults"));
+                ui.warn(&match lang {
+                    Lang::Zh => format!("{error}；已改用默认配置"),
+                    Lang::En => format!("{error}; using defaults"),
+                });
                 Config::default()
             }
         };
@@ -558,7 +842,10 @@ impl App {
             // `rollback` / `recover --safe` exist precisely for a corrupted
             // state: warn and continue with no state rather than refusing.
             Err(error) if rescue => {
-                ui.warn(&format!("{error}; continuing without state (rescue mode)"));
+                ui.warn(&match lang {
+                    Lang::Zh => format!("{error}；将在无状态救援模式下继续"),
+                    Lang::En => format!("{error}; continuing without state (rescue mode)"),
+                });
                 None
             }
             Err(error) => return Err(error),
@@ -566,6 +853,7 @@ impl App {
         let library = ThemeLibrary::open(&platform, &config.theme_dirs);
         Ok(Self {
             ui,
+            explicit_lang: None,
             json,
             json_emitted: false,
             render_only: render_only || config.render_only,
@@ -667,7 +955,6 @@ impl App {
     fn user_overrides(&self, state: &State) -> UserOverrides {
         UserOverrides {
             bg_opacity: state.rendering.bg_opacity_override,
-            crt: Some(state.rendering.crt),
             font_locked: state.typography.locked || self.config.font_locked,
             font_style: state.typography.style_override.clone(),
             font_size_pt: state.typography.size_override_pt,
@@ -774,8 +1061,7 @@ impl App {
         let skip_shader_validation = shader_validated_for_profile
             && composition.atmosphere.is_none()
             && composition.palette.is_none()
-            && state.rendering.bg_opacity_override.is_none()
-            && !state.rendering.crt;
+            && state.rendering.bg_opacity_override.is_none();
         let mut options = CompileOptions::new(self.paths.config_dir(), loaded.root.clone())
             .with_prompt_policy(self.config.prompt_policy)
             .with_aliases(self.config.shell_aliases)
@@ -876,7 +1162,7 @@ impl App {
         let state_before = self.state_or_initial();
         let mut state_after = state_after;
         state_after.active_theme = loaded.pack.manifest.id.clone();
-        state_after.rendering.profile = profile;
+        state_after.rendering.profile = theme.profile;
         let mut options = self.options(command, cli_only, allow_create);
         options.require_all_targets = require_all_targets;
         let manager = TransactionManager::new(&self.platform, AdapterRegistry::standard());
@@ -960,14 +1246,26 @@ impl App {
             }
         }
 
+        let cached_update = if self.config.auto_update_check {
+            self_update::cached_update_notice(
+                &self.platform,
+                &self.paths,
+                self.config.update_channel,
+            )
+        } else {
+            None
+        };
+
         if self.json {
-            self.emit_json(json!({
+            let mut payload = json!({
                 "state": self.state.as_ref().map(state_json),
                 "config": {
                     "promptPolicy": self.config.prompt_policy.as_str(),
                     "renderOnly": self.config.render_only,
                     "aliases": self.config.shell_aliases,
                     "fontLocked": self.config.font_locked,
+                    "updateChannel": self.config.update_channel.as_str(),
+                    "autoUpdateCheck": self.config.auto_update_check,
                 },
                 "environment": env_json(self.env()),
                 "theme": theme.as_ref().map(theme_json),
@@ -986,7 +1284,17 @@ impl App {
                     "cache": self.paths.cache_dir(),
                     "data": self.paths.data_dir(),
                 },
-            }));
+            });
+            if let Some(notice) = cached_update.as_ref() {
+                payload["updateAvailable"] = json!({
+                    "currentVersion": notice.current_version,
+                    "latestVersion": notice.latest_version,
+                    "latestTag": notice.latest_tag,
+                    "channel": notice.channel,
+                    "releaseUrl": notice.release_url,
+                });
+            }
+            self.emit_json(payload);
             return Ok(());
         }
 
@@ -999,6 +1307,7 @@ impl App {
             &adapters,
             &self.paths,
             &deps,
+            cached_update.as_ref(),
         );
         Ok(())
     }
@@ -1015,6 +1324,19 @@ impl App {
                 Ok(())
             }
             Some(DepsCommand::Install(install_args)) => {
+                if install_args.save_lang && !self.dry_run {
+                    let chosen = self.explicit_lang.or_else(|| {
+                        self.platform
+                            .env_var("KISEKI_LANG")
+                            .and_then(|raw| raw.parse::<LangPreference>().ok())
+                    });
+                    if let Some(pref) = chosen {
+                        if !pref.is_auto() && self.config.lang != pref {
+                            self.config.lang = pref;
+                            let _ = self.save_config();
+                        }
+                    }
+                }
                 let opts = deps_install::DepsInstallOptions {
                     version: install_args
                         .version
@@ -1040,6 +1362,7 @@ impl App {
                     dry_run: self.dry_run,
                     json: self.json,
                     quiet: self.ui.quiet(),
+                    lang: self.ui.lang(),
                 };
                 self.run_deps_install(opts)
             }
@@ -1047,6 +1370,7 @@ impl App {
     }
 
     fn run_deps_install(&mut self, opts: deps_install::DepsInstallOptions) -> Result<()> {
+        let lang = self.ui.lang();
         let report = deps_install::install_dependencies(&self.platform, &self.paths, &opts)?;
         if !report.dry_run && report.summary.installed > 0 {
             let deps_cache = self.paths.cache_dir().join("deps-cache.json");
@@ -1055,36 +1379,76 @@ impl App {
         if self.json {
             self.emit_json(serde_json::to_value(&report).unwrap_or_else(|_| json!({})));
         } else if report.dry_run {
-            self.ui.header(&format!(
-                "依赖安装预览 ({} · {})",
-                report.tag, report.platform
-            ));
+            let title = match lang {
+                Lang::Zh => format!("依赖安装预览 ({} · {})", report.tag, report.platform),
+                Lang::En => format!("Dependency Install Preview ({} · {})", report.tag, report.platform),
+            };
+            self.ui.header(&title);
             for item in &report.items {
                 let marker = if item.status == "up-to-date" {
-                    "✓ 已就绪"
+                    lang.pick("✓ 已就绪", "✓ ready")
                 } else {
-                    "↓ 将下载"
+                    lang.pick("↓ 将下载", "↓ download")
                 };
                 self.ui
                     .bullet(&format!("{:<26} {} ({})", item.dest, marker, item.kind));
             }
-            self.ui.info(&format!(
-                "预计下载 {} 项，已就绪 {} 项（--dry-run 未执行写入）",
-                report.summary.planned, report.summary.up_to_date
-            ));
+            let summary_line = match lang {
+                Lang::Zh => format!(
+                    "预计下载 {} 项，已就绪 {} 项（--dry-run 未执行写入）",
+                    report.summary.planned, report.summary.up_to_date
+                ),
+                Lang::En => format!(
+                    "Planned {} download(s), {} already ready (--dry-run: nothing written)",
+                    report.summary.planned, report.summary.up_to_date
+                ),
+            };
+            self.ui.info(&summary_line);
         }
         if !report.ok {
-            return Err(KisekiError::other(format!(
-                "{} 项依赖安装失败，可运行 `kiseki deps install` 重试",
-                report.summary.failed
-            )));
+            let err_msg = match lang {
+                Lang::Zh => format!(
+                    "{} 项依赖安装失败，可运行 `kiseki deps install` 重试",
+                    report.summary.failed
+                ),
+                Lang::En => format!(
+                    "{} dependency item(s) failed; run `kiseki deps install` to retry",
+                    report.summary.failed
+                ),
+            };
+            return Err(KisekiError::other(err_msg));
         }
         Ok(())
+    }
+
+    fn unsupported_profile_error(
+        &self,
+        theme_id: &str,
+        requested: RenderingProfile,
+        available: &[RenderingProfile],
+    ) -> KisekiError {
+        let supported = available
+            .iter()
+            .map(|p| p.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ");
+        let msg = match self.ui.lang() {
+            Lang::Zh => format!(
+                "主题 `{theme_id}` 未声明 `{}` 档位；本主题支持：{supported}（运行 `kiseki theme {theme_id} info` 查看详情）",
+                requested.as_str()
+            ),
+            Lang::En => format!(
+                "theme '{theme_id}' does not declare profile '{}'; supported by this theme: {supported} (run `kiseki theme {theme_id} info` for details)",
+                requested.as_str()
+            ),
+        };
+        KisekiError::other(msg)
     }
 
     // ----------------------------------------------------------------- use
     fn use_theme(&mut self, args: UseArgs) -> Result<()> {
         let id = self.theme_id(&args.theme)?;
+        let explicit_profile = args.profile.is_some();
         let profile = self.resolve_profile(args.profile.as_deref())?;
         let mut loaded = self.load_theme_for_profile(&id, profile)?;
         let mut state = self.state_or_initial();
@@ -1124,10 +1488,33 @@ impl App {
                 )?;
             }
         }
+        if explicit_profile {
+            let atmosphere_id = state
+                .composition
+                .atmosphere
+                .clone()
+                .unwrap_or_else(|| state.active_theme.clone());
+            let atmosphere_pack = if atmosphere_id == loaded.pack.manifest.id {
+                loaded.pack.clone()
+            } else {
+                self.library
+                    .load_readonly_for_profile(&self.platform, &atmosphere_id, profile)?
+                    .pack
+            };
+            let available = atmosphere_pack.available_profiles();
+            if !available.contains(&profile) {
+                return Err(self.unsupported_profile_error(
+                    atmosphere_id.as_str(),
+                    profile,
+                    &available,
+                ));
+            }
+        }
         if args.session {
-            self.ui.warn(
+            self.ui.warn(self.ui.lang().pick(
+                "--session 暂未在当前终端实现，已回退为全局切换",
                 "--session is not yet implemented for the active terminal; applying globally",
-            );
+            ));
         }
         let command = format!("use {}", state.active_theme);
         let (report, resolved) = self.apply_with_resolved(
@@ -1141,6 +1528,23 @@ impl App {
         if self.json {
             self.emit_json(transaction_json(&report));
         } else {
+            if let Some((requested, effective)) = resolved.profile_fallback() {
+                let note = match self.ui.lang() {
+                    Lang::Zh => format!(
+                        "主题 `{}` 未声明 `{}` 档位，已自动使用 `{}`",
+                        resolved.id,
+                        requested.as_str(),
+                        effective.as_str()
+                    ),
+                    Lang::En => format!(
+                        "Theme '{}' does not declare profile '{}'; switched to '{}'",
+                        resolved.id,
+                        requested.as_str(),
+                        effective.as_str()
+                    ),
+                };
+                self.ui.info(&note);
+            }
             let has_problem = report
                 .targets
                 .iter()
@@ -1155,8 +1559,10 @@ impl App {
                 // Clear screen & scrollback so the new theme opens cleanly with
                 // the switch line + Fastfetch pinned to the top (matching v1).
                 print!("\x1b[2J\x1b[3J\x1b[H");
-                self.ui
-                    .use_banner(&resolved, loaded.pack.manifest.subtitle.as_deref());
+                self.ui.use_banner(
+                    &resolved,
+                    loaded.pack.manifest.subtitle_for(self.ui.lang()),
+                );
                 let _ = self.exec_fastfetch_interactive();
             } else {
                 self.ui.use_report(&report, &resolved, self.dry_run);
@@ -1194,42 +1600,50 @@ impl App {
         let items = self.build_picker_items(&entries);
         let client = self.gallery_client();
         let installed_for_loader = installed_ids.clone();
-        let action = kiseki_tui::run_picker_with_gallery(items, active.as_deref(), move || {
-            let loaded = client.load_index(false)?;
-            let mapped = loaded
-                .index
-                .themes
-                .into_iter()
-                .map(|theme| {
-                    let author = theme
-                        .authors
-                        .first()
-                        .map(|a| a.name.clone())
-                        .unwrap_or_default();
-                    let swatch = ui::swatch_from_gallery_palette(&theme.preview.palette);
-                    GalleryPickerItem {
-                        installed: installed_for_loader.contains(&theme.id),
-                        id: theme.id,
-                        name: theme.name,
-                        subtitle: theme.subtitle,
-                        appearance: theme.appearance,
-                        version: theme.version,
-                        author,
-                        repo: theme.repo,
-                        stars: theme.metrics.stars,
-                        downloads: theme.metrics.downloads,
-                        trending_milli: (theme.metrics.trending_score.max(0.0) * 1000.0).round()
-                            as u64,
-                        updated_at: theme.updated_at,
-                        has_wallpaper: theme.capabilities.has_wallpaper,
-                        has_shader: theme.capabilities.has_shader,
-                        wcag_grade: theme.capabilities.wcag_grade,
-                        swatch,
-                    }
-                })
-                .collect();
-            Ok(mapped)
-        })?;
+        let lang = self.ui.lang();
+        let alt_lang = lang.pick(Lang::En, Lang::Zh);
+        let action =
+            kiseki_tui::run_picker_with_gallery(items, active.as_deref(), lang, move || {
+                let loaded = client.load_index(false)?;
+                let mapped = loaded
+                    .index
+                    .themes
+                    .into_iter()
+                    .map(|theme| {
+                        let author = theme
+                            .authors
+                            .first()
+                            .map(|a| a.name.clone())
+                            .unwrap_or_default();
+                        let swatch = ui::swatch_from_gallery_palette(&theme.preview.palette);
+                        let subtitle = theme.subtitle_for(lang).to_string();
+                        let alt = theme.subtitle_for(alt_lang);
+                        let subtitle_alt =
+                            (!alt.is_empty() && alt != subtitle).then(|| alt.to_string());
+                        GalleryPickerItem {
+                            installed: installed_for_loader.contains(&theme.id),
+                            id: theme.id,
+                            name: theme.name,
+                            subtitle,
+                            subtitle_alt,
+                            appearance: theme.appearance,
+                            version: theme.version,
+                            author,
+                            repo: theme.repo,
+                            stars: theme.metrics.stars,
+                            downloads: theme.metrics.downloads,
+                            trending_milli: (theme.metrics.trending_score.max(0.0) * 1000.0)
+                                .round() as u64,
+                            updated_at: theme.updated_at,
+                            has_wallpaper: theme.capabilities.has_wallpaper,
+                            has_shader: theme.capabilities.has_shader,
+                            wcag_grade: theme.capabilities.wcag_grade,
+                            swatch,
+                        }
+                    })
+                    .collect();
+                Ok(mapped)
+            })?;
 
         match action {
             PickerAction::Select(id) => {
@@ -1245,8 +1659,11 @@ impl App {
             PickerAction::InstallGallery(id) => {
                 if !installed_ids.contains(&id) {
                     if !self.json {
-                        self.ui
-                            .info(&format!("正在从 Kiseki Gallery 安装社区主题 `{id}`..."));
+                        let msg = match lang {
+                            Lang::Zh => format!("正在从 Kiseki Gallery 安装社区主题 `{id}`..."),
+                            Lang::En => format!("Installing community theme `{id}` from Kiseki Gallery..."),
+                        };
+                        self.ui.info(&msg);
                     }
                     let client = self.gallery_client();
                     let report = client.install_target(
@@ -1258,16 +1675,26 @@ impl App {
                         self.dry_run,
                     )?;
                     if !self.json && !self.dry_run {
-                        self.ui.success(&format!(
-                            "已安装 `{}`（{} 个文件，{:.1} KiB）",
-                            report.id,
-                            report.file_count,
-                            report.total_bytes as f64 / 1024.0
-                        ));
+                        let msg = match lang {
+                            Lang::Zh => format!(
+                                "已安装 `{}`（{} 个文件，{:.1} KiB）",
+                                report.id,
+                                report.file_count,
+                                report.total_bytes as f64 / 1024.0
+                            ),
+                            Lang::En => format!(
+                                "Installed `{}` ({} files, {:.1} KiB)",
+                                report.id,
+                                report.file_count,
+                                report.total_bytes as f64 / 1024.0
+                            ),
+                        };
+                        self.ui.success(&msg);
                     }
                     if self.dry_run {
                         return Ok(());
                     }
+                    self.maybe_auto_install_fonts_for_theme(&report.id, false);
                 }
                 let args = UseArgs {
                     theme: id,
@@ -1282,7 +1709,10 @@ impl App {
                 if self.json {
                     self.emit_json(json!({ "cancelled": true }));
                 } else {
-                    self.ui.info("已取消，未修改当前主题");
+                    self.ui.info(lang.pick(
+                        "已取消，未修改当前主题",
+                        "Cancelled; active theme unchanged",
+                    ));
                 }
                 Ok(())
             }
@@ -1347,20 +1777,57 @@ impl App {
     }
 
     fn profile_command(&mut self, profile: Option<String>) -> Result<()> {
+        let mut state = self.state_or_initial();
+        let active_id = state.active_theme.clone();
         let Some(raw) = profile else {
             let current = self.resolve_profile(None)?;
+            let loaded = self
+                .library
+                .load_readonly_for_profile(&self.platform, &active_id, current)?;
+            let resolved = self.resolve(&loaded, &state, current)?;
+            let available: Vec<&str> = resolved
+                .available_profiles()
+                .into_iter()
+                .map(RenderingProfile::as_str)
+                .collect();
+            let declared: Vec<&str> = resolved
+                .declared_shader_profiles
+                .iter()
+                .map(|p| p.as_str())
+                .collect();
             if self.json {
-                self.emit_json(json!({ "profile": current.as_str() }));
+                self.emit_json(json!({
+                    "theme": resolved.id.as_str(),
+                    "profile": resolved.profile.as_str(),
+                    "requestedProfile": resolved.requested_profile.as_str(),
+                    "defaultProfile": resolved.default_profile.as_str(),
+                    "declaredShaderProfiles": declared,
+                    "availableProfiles": available,
+                }));
             } else {
-                self.ui.kv("profile", current.as_str());
+                self.ui.profile_overview(
+                    resolved.id.as_str(),
+                    &resolved.name,
+                    &resolved,
+                    true,
+                );
             }
             return Ok(());
         };
         let profile: RenderingProfile = raw.parse()?;
-        let mut state = self.state_or_initial();
+        let loaded = self.load_theme_for_profile(&active_id, profile)?;
+        let preview_resolved = self.resolve(&loaded, &state, profile)?;
+        let available = preview_resolved.available_profiles();
+        if !available.contains(&profile) {
+            let owner = state
+                .composition
+                .atmosphere
+                .as_ref()
+                .map(ThemeId::as_str)
+                .unwrap_or(active_id.as_str());
+            return Err(self.unsupported_profile_error(owner, profile, &available));
+        }
         state.rendering.profile = profile;
-        let id = state.active_theme.clone();
-        let loaded = self.load_theme_for_profile(&id, profile)?;
         let report = self.apply(
             &loaded,
             state,
@@ -1369,86 +1836,100 @@ impl App {
             None,
             false,
         )?;
-        self.after_simple(
-            &report,
-            &format!("渲染档位：{}", ui::profile_label(profile)),
-        );
+        let lang = self.ui.lang();
+        let label = match lang {
+            Lang::Zh => format!("渲染档位：{}", ui::profile_label_for(profile, lang)),
+            Lang::En => format!("Render profile: {}", ui::profile_label_for(profile, lang)),
+        };
+        self.after_simple(&report, &label);
         Ok(())
     }
 
     fn live(&mut self, action: Option<String>) -> Result<()> {
         let mut state = self.state_or_initial();
         let current = state.rendering.profile;
+        let id = state.active_theme.clone();
+        let probe_loaded = self
+            .library
+            .load_readonly_for_profile(&self.platform, &id, current)?;
+        let probe_resolved = self.resolve(&probe_loaded, &state, current)?;
+        let declared = probe_resolved.declared_shader_profiles.clone();
+        let available = probe_resolved.available_profiles();
+        let preferred_dynamic = if probe_resolved.default_profile.is_dynamic() {
+            Some(probe_resolved.default_profile)
+        } else {
+            declared.last().copied()
+        };
+
         let target = match action.as_deref().unwrap_or("toggle") {
-            "on" | "enable" => RenderingProfile::Balanced,
+            "on" | "enable" => preferred_dynamic.ok_or_else(|| {
+                KisekiError::other(match self.ui.lang() {
+                    Lang::Zh => format!("主题 `{id}` 未包含动态 Shader，仅支持 static / accessibility"),
+                    Lang::En => format!("theme '{id}' ships no live shader (supports static / accessibility)"),
+                })
+            })?,
             "off" | "disable" => RenderingProfile::Static,
             "toggle" => {
-                if current == RenderingProfile::Static {
-                    RenderingProfile::Balanced
-                } else {
+                if current.is_dynamic() {
                     RenderingProfile::Static
+                } else {
+                    preferred_dynamic.ok_or_else(|| {
+                        KisekiError::other(match self.ui.lang() {
+                            Lang::Zh => format!("主题 `{id}` 未包含动态 Shader，仅支持 static / accessibility"),
+                            Lang::En => format!("theme '{id}' ships no live shader (supports static / accessibility)"),
+                        })
+                    })?
                 }
             }
-            other => other.parse()?,
+            other => {
+                let parsed: RenderingProfile = other.parse()?;
+                if !available.contains(&parsed) {
+                    let owner = state
+                        .composition
+                        .atmosphere
+                        .as_ref()
+                        .map(ThemeId::as_str)
+                        .unwrap_or(id.as_str());
+                    return Err(self.unsupported_profile_error(owner, parsed, &available));
+                }
+                parsed
+            }
         };
         state.rendering.profile = target;
-        let id = state.active_theme.clone();
         let loaded = self.load_theme_for_profile(&id, target)?;
         let report = self.apply(&loaded, state, target, "live", None, false)?;
+        let lang = self.ui.lang();
         let label = if target == RenderingProfile::Static {
-            "动态 Shader：关闭（已切至 Static 纯静态）".to_string()
+            lang.pick(
+                "动态 Shader：关闭（已切至 Static 纯静态）",
+                "Live shader: off (switched to Static)",
+            )
+            .to_string()
         } else {
-            format!("动态 Shader：开启（{}）", ui::profile_label(target))
+            match lang {
+                Lang::Zh => format!("动态 Shader：开启（{}）", ui::profile_label_for(target, lang)),
+                Lang::En => format!("Live shader: on ({})", ui::profile_label_for(target, lang)),
+            }
         };
         self.after_simple(&report, &label);
         Ok(())
     }
 
-    fn crt(&mut self, action: Option<String>) -> Result<()> {
-        let mut state = self.state_or_initial();
-        let enable = match action.as_deref().unwrap_or("toggle") {
-            "on" | "enable" => true,
-            "off" | "disable" => false,
-            "toggle" => !state.rendering.crt,
-            other => {
-                return Err(KisekiError::other(format!(
-                    "invalid crt action {other:?}; use on|off|toggle"
-                )))
-            }
-        };
-        state.rendering.crt = enable;
-        let mut auto_promoted = false;
-        if enable && state.rendering.profile.quality_level() == 0 {
-            state.rendering.profile = RenderingProfile::Balanced;
-            auto_promoted = true;
-        }
-        let id = state.active_theme.clone();
-        let profile = state.rendering.profile;
-        let loaded = self.load_theme_for_profile(&id, profile)?;
-        let report = self.apply(&loaded, state, profile, "crt", None, false)?;
-        let label = if enable {
-            if auto_promoted {
-                "CRT 叠加：开启（已自动切至 Balanced 档位）"
-            } else {
-                "CRT 叠加：开启"
-            }
-        } else {
-            "CRT 叠加：关闭"
-        };
-        self.after_simple(&report, label);
-        Ok(())
-    }
-
     fn bg(&mut self, value: String) -> Result<()> {
+        let lang = self.ui.lang();
         let mut state = self.state_or_initial();
         let bg_label;
         state.rendering.bg_opacity_override = match value.trim() {
             "off" | "none" => {
-                bg_label = "壁纸透明度：关闭 (0.00)".to_string();
+                bg_label = lang
+                    .pick("壁纸透明度：关闭 (0.00)", "Wallpaper opacity: off (0.00)")
+                    .to_string();
                 Some(0.0)
             }
             "reset" | "default" => {
-                bg_label = "壁纸透明度：恢复主题默认".to_string();
+                bg_label = lang
+                    .pick("壁纸透明度：恢复主题默认", "Wallpaper opacity: reset to theme default")
+                    .to_string();
                 None
             }
             raw => {
@@ -1462,7 +1943,10 @@ impl App {
                         "opacity {parsed} is outside 0.0..=1.0"
                     )));
                 }
-                bg_label = format!("壁纸透明度：{parsed:.2}");
+                bg_label = match lang {
+                    Lang::Zh => format!("壁纸透明度：{parsed:.2}"),
+                    Lang::En => format!("Wallpaper opacity: {parsed:.2}"),
+                };
                 Some(parsed)
             }
         };
@@ -1503,12 +1987,14 @@ impl App {
             // `kiseki use` would still treat the font as locked.
             state.typography.locked = false;
         }
+        let lang = self.ui.lang();
         let font_label = match args.style.as_deref() {
             Some("reset") => {
                 state.typography.style_override = None;
                 state.typography.size_override_pt = None;
                 state.typography.locked = false;
-                "字体设置：恢复主题默认".to_string()
+                lang.pick("字体设置：恢复主题默认", "Font: reset to theme default")
+                    .to_string()
             }
             Some(style) => {
                 state.typography.style_override = Some(style.to_string());
@@ -1521,16 +2007,18 @@ impl App {
                 if self.config.font_locked {
                     state.typography.locked = true;
                 }
-                match state.typography.size_override_pt {
-                    Some(size) => format!("字体设置：{style} · {size:.1}pt"),
-                    None => format!("字体设置：{style}"),
+                match (state.typography.size_override_pt, lang) {
+                    (Some(size), Lang::Zh) => format!("字体设置：{style} · {size:.1}pt"),
+                    (Some(size), Lang::En) => format!("Font: {style} · {size:.1}pt"),
+                    (None, Lang::Zh) => format!("字体设置：{style}"),
+                    (None, Lang::En) => format!("Font: {style}"),
                 }
             }
             None => {
                 if args.lock {
-                    "字体锁定：已开启".to_string()
+                    lang.pick("字体锁定：已开启", "Font lock: enabled").to_string()
                 } else {
-                    "字体锁定：已解除".to_string()
+                    lang.pick("字体锁定：已解除", "Font lock: disabled").to_string()
                 }
             }
         };
@@ -1546,11 +2034,19 @@ impl App {
         if self.json {
             self.emit_json(transaction_json(report));
         } else if self.dry_run {
-            self.ui.info(&format!(
-                "预览变更（未写入）：{summary} · {} · 将影响 {} 个目标",
-                report.state.active_theme,
-                report.targets.len()
-            ));
+            let msg = match self.ui.lang() {
+                Lang::Zh => format!(
+                    "预览变更（未写入）：{summary} · {} · 将影响 {} 个目标",
+                    report.state.active_theme,
+                    report.targets.len()
+                ),
+                Lang::En => format!(
+                    "Dry-run preview (not written): {summary} · {} · {} target(s)",
+                    report.state.active_theme,
+                    report.targets.len()
+                ),
+            };
+            self.ui.info(&msg);
         } else {
             self.ui
                 .success(&format!("{summary} · {}", report.state.active_theme));
@@ -1582,13 +2078,15 @@ impl App {
         // A v1 theme (or a theme persisted by an earlier standalone migrate) can
         // be absent from the installed library; pin the fallback explicitly so an
         // unrelated community theme never hijacks the announced default.
+        let lang = self.ui.lang();
         let v1_theme = v1_theme.map(|theme| {
             if is_available(&theme) {
                 theme
             } else {
-                self.ui.warn(&format!(
-                    "v1 theme '{theme}' is not available in v2; using {fallback_theme}"
-                ));
+                self.ui.warn(&match lang {
+                    Lang::Zh => format!("v1 主题 `{theme}` 在 v2 中不可用，已改用 {fallback_theme}"),
+                    Lang::En => format!("v1 theme '{theme}' is not available in v2; using {fallback_theme}"),
+                });
                 fallback_theme.clone()
             }
         });
@@ -1597,9 +2095,10 @@ impl App {
             if is_available(&id) {
                 id
             } else {
-                self.ui.warn(&format!(
-                    "configured theme '{id}' is not available; using {fallback_theme}"
-                ));
+                self.ui.warn(&match lang {
+                    Lang::Zh => format!("已配置的主题 `{id}` 不可用，已改用 {fallback_theme}"),
+                    Lang::En => format!("configured theme '{id}' is not available; using {fallback_theme}"),
+                });
                 fallback_theme.clone()
             }
         });
@@ -1623,6 +2122,7 @@ impl App {
                 None
             }
         });
+        let lang = self.ui.lang();
         let input = InitWizardInput {
             themes: items,
             detected_terminal: self.env().current_terminal.clone(),
@@ -1636,6 +2136,7 @@ impl App {
                 .as_ref()
                 .map(|state| state.rendering.profile)
                 .or(v1_profile),
+            lang,
         };
         let choices = if args.non_interactive {
             InitWizardChoices::non_interactive(&input)
@@ -1646,7 +2147,10 @@ impl App {
                     if self.json {
                         self.emit_json(json!({ "cancelled": true }));
                     } else {
-                        self.ui.info("已取消初始化，未修改任何文件");
+                        self.ui.info(lang.pick(
+                            "已取消初始化，未修改任何文件",
+                            "Setup cancelled; no files were modified",
+                        ));
                     }
                     return Ok(());
                 }
@@ -1656,6 +2160,9 @@ impl App {
         self.config.prompt_policy = choices.prompt_policy;
         self.config.render_only = choices.render_only || self.render_only;
         self.config.shell_aliases = args.aliases || choices.aliases;
+        if let Some(pref) = self.explicit_lang {
+            self.config.lang = pref;
+        }
         // The transaction engine reads `render_only` from `self`/`env`, so the
         // freshly chosen policy has to reach both before anything runs.
         self.render_only = self.config.render_only;
@@ -1669,7 +2176,10 @@ impl App {
                 // reported but never executed.
                 if !self.json {
                     self.ui.migration_plan(&plan);
-                    self.ui.info("预览变更（未写入）：跳过 v1 迁移");
+                    self.ui.info(lang.pick(
+                        "预览变更（未写入）：跳过 v1 迁移",
+                        "Dry-run preview (not written): skipping v1 migration",
+                    ));
                 }
             } else {
                 if !args.non_interactive && !self.json {
@@ -1734,18 +2244,23 @@ impl App {
             }),
             Err(error) => json!({ "error": error.to_string() }),
         };
-        let mut report = doctor(
+        let lang = self.ui.lang();
+        let mut report = doctor_for_lang(
             &self.platform,
             &self.registry,
             self.env(),
             state.as_ref(),
             config,
+            lang,
         )?;
         if args.fix && self.dry_run {
             report.push(kiseki_tx::DoctorCheck::new(
                 "doctor.fix",
                 kiseki_tx::DoctorCheckStatus::Info,
-                "dry-run: no lock was removed and no preview was recovered",
+                lang.pick(
+                    "预览模式（--dry-run）：未删除锁文件，也未恢复预览会话",
+                    "dry-run: no lock was removed and no preview was recovered",
+                ),
             ));
         } else if args.fix {
             let mut fixed = Vec::new();
@@ -1760,17 +2275,41 @@ impl App {
                     });
                 if owner.is_none_or(|pid| !self.platform.process_alive(pid)) {
                     self.platform.remove_file(&self.paths.lock_file())?;
-                    fixed.push("removed stale lock file".to_string());
+                    fixed.push(
+                        lang.pick("已移除过期的锁文件", "removed stale lock file")
+                            .to_string(),
+                    );
                 } else {
-                    fixed.push("lock is held by a live process; left in place".to_string());
+                    fixed.push(
+                        lang.pick(
+                            "锁文件正由存活进程持有，保持不变",
+                            "lock is held by a live process; left in place",
+                        )
+                        .to_string(),
+                    );
                 }
             }
             if let Some(recovery) = PreviewSession::recover_stale(&self.platform, &self.paths)? {
                 state = State::load(&self.platform, &self.paths)?;
-                fixed.push(format!(
-                    "restored state from crashed preview (pid {})",
-                    recovery.pid
-                ));
+                fixed.push(match lang {
+                    Lang::Zh => format!("已从异常退出的预览会话恢复状态（pid {}）", recovery.pid),
+                    Lang::En => format!(
+                        "restored state from crashed preview (pid {})",
+                        recovery.pid
+                    ),
+                });
+            }
+            if self_update::cleanup_current_stale_old_binary() {
+                fixed.push(match lang {
+                    Lang::Zh => format!(
+                        "已清理残留的旧版二进制备份 {}",
+                        self_update::WINDOWS_OLD_BINARY_NAME
+                    ),
+                    Lang::En => format!(
+                        "removed leftover {} backup",
+                        self_update::WINDOWS_OLD_BINARY_NAME
+                    ),
+                });
             }
             for note in fixed {
                 report.push(kiseki_tx::DoctorCheck::new(
@@ -1795,10 +2334,13 @@ impl App {
                     report.push(kiseki_tx::DoctorCheck::new(
                         "theme.validate",
                         kiseki_tx::DoctorCheckStatus::Error,
-                        format!(
-                            "active theme '{}' cannot be loaded: {error}",
-                            state.active_theme
-                        ),
+                        match lang {
+                            Lang::Zh => format!("当前主题 `{}` 无法加载：{error}", state.active_theme),
+                            Lang::En => format!(
+                                "active theme '{}' cannot be loaded: {error}",
+                                state.active_theme
+                            ),
+                        },
                     ));
                     (None, None)
                 }
@@ -1811,16 +2353,22 @@ impl App {
                 kiseki_tx::DoctorCheck::new(
                     "theme.validate",
                     kiseki_tx::DoctorCheckStatus::Ok,
-                    format!(
-                        "active theme pack is valid ({} files)",
-                        validation.file_count
-                    ),
+                    match lang {
+                        Lang::Zh => format!("当前主题包校验通过（{} 个文件）", validation.file_count),
+                        Lang::En => format!(
+                            "active theme pack is valid ({} files)",
+                            validation.file_count
+                        ),
+                    },
                 )
             } else {
                 kiseki_tx::DoctorCheck::new(
                     "theme.validate",
                     kiseki_tx::DoctorCheckStatus::Error,
-                    "active theme pack has blocking validation errors",
+                    lang.pick(
+                        "当前主题包存在阻断性校验错误",
+                        "active theme pack has blocking validation errors",
+                    ),
                 )
             });
         }
@@ -1839,16 +2387,25 @@ impl App {
                     report.push(kiseki_tx::DoctorCheck::new(
                         "fonts.installed",
                         kiseki_tx::DoctorCheckStatus::Ok,
-                        format!("{} theme font families resolved", statuses.len()),
+                        match lang {
+                            Lang::Zh => format!("主题所需的 {} 套字族均已就绪", statuses.len()),
+                            Lang::En => format!("{} theme font families resolved", statuses.len()),
+                        },
                     ));
                 } else {
                     report.push(
                         kiseki_tx::DoctorCheck::new(
                             "fonts.missing",
                             kiseki_tx::DoctorCheckStatus::Warning,
-                            format!("missing theme fonts: {}", missing.join(", ")),
+                            match lang {
+                                Lang::Zh => format!("缺少主题推荐字体：{}", missing.join(", ")),
+                                Lang::En => format!("missing theme fonts: {}", missing.join(", ")),
+                            },
                         )
-                        .with_hint("the terminal falls back to an installed monospace/CJK font"),
+                        .with_hint(lang.pick(
+                            "可运行 `kiseki fonts install` 下载安装；未安装前将自动回退到系统等宽/CJK 字体",
+                            "the terminal falls back to an installed monospace/CJK font (run `kiseki fonts install` to install)",
+                        )),
                     );
                 }
             }
@@ -1864,25 +2421,40 @@ impl App {
                 Ok(Some(outcome)) if outcome.ok => report.push(kiseki_tx::DoctorCheck::new(
                     "adapter.ghostty.validate",
                     kiseki_tx::DoctorCheckStatus::Ok,
-                    "ghostty +validate-config accepted generated/ghostty.conf",
+                    lang.pick(
+                        "ghostty +validate-config 校验通过 generated/ghostty.conf",
+                        "ghostty +validate-config accepted generated/ghostty.conf",
+                    ),
                 )),
                 Ok(Some(outcome)) => report.push(kiseki_tx::DoctorCheck::new(
                     "adapter.ghostty.validate",
                     kiseki_tx::DoctorCheckStatus::Error,
-                    format!(
-                        "ghostty rejected generated/ghostty.conf: {}",
-                        outcome.stderr.trim()
-                    ),
+                    match lang {
+                        Lang::Zh => format!(
+                            "ghostty 拒绝了 generated/ghostty.conf：{}",
+                            outcome.stderr.trim()
+                        ),
+                        Lang::En => format!(
+                            "ghostty rejected generated/ghostty.conf: {}",
+                            outcome.stderr.trim()
+                        ),
+                    },
                 )),
                 Ok(None) => report.push(kiseki_tx::DoctorCheck::new(
                     "adapter.ghostty.validate",
                     kiseki_tx::DoctorCheckStatus::Info,
-                    "ghostty binary not on PATH; config was linted statically",
+                    lang.pick(
+                        "PATH 中未找到 ghostty，仅进行了静态检查",
+                        "ghostty binary not on PATH; config was linted statically",
+                    ),
                 )),
                 Err(error) => report.push(kiseki_tx::DoctorCheck::new(
                     "adapter.ghostty.validate",
                     kiseki_tx::DoctorCheckStatus::Warning,
-                    format!("could not run ghostty +validate-config: {error}"),
+                    match lang {
+                        Lang::Zh => format!("无法运行 ghostty +validate-config：{error}"),
+                        Lang::En => format!("could not run ghostty +validate-config: {error}"),
+                    },
                 )),
             }
         }
@@ -1896,10 +2468,42 @@ impl App {
                 } else {
                     kiseki_tx::DoctorCheckStatus::Warning
                 },
-                summary.to_string(),
+                summary.format(lang),
             )
-            .with_hint("运行 `kiseki deps` 查看依赖状态与修复方式"),
+            .with_hint(lang.pick(
+                "运行 `kiseki deps` 查看依赖状态与修复方式",
+                "Run `kiseki deps` to inspect dependency status and remedies",
+            )),
         );
+
+        if self.config.auto_update_check {
+            if let Some(notice) = self_update::cached_update_notice(
+                &self.platform,
+                &self.paths,
+                self.config.update_channel,
+            ) {
+                report.push(
+                    kiseki_tx::DoctorCheck::new(
+                        "version.update",
+                        kiseki_tx::DoctorCheckStatus::Info,
+                        match lang {
+                            Lang::Zh => format!(
+                                "发现新版本 v{}（当前 v{} · 渠道 {}）",
+                                notice.latest_version, notice.current_version, notice.channel
+                            ),
+                            Lang::En => format!(
+                                "Update available: v{} (current v{} · channel {})",
+                                notice.latest_version, notice.current_version, notice.channel
+                            ),
+                        },
+                    )
+                    .with_hint(lang.pick(
+                        "运行 `kiseki update` 升级至最新版本",
+                        "Run `kiseki update` to upgrade",
+                    )),
+                );
+            }
+        }
 
         if self.json {
             self.emit_json(json!({
@@ -2033,12 +2637,14 @@ impl App {
     }
 
     fn probe_deps_with_mode(&self, summary_only: bool) -> Vec<deps::ToolProbe> {
+        let lang = self.ui.lang();
         let (cache_path, mut cache) = self.load_deps_cache();
         let mut dirty = false;
         let mut new_versions = Vec::new();
-        let mut probes = deps::probe_all_cached(
+        let mut probes = deps::probe_all_cached_for_lang(
             &self.platform,
             summary_only,
+            lang,
             |spec, path| {
                 let (len, mtime_secs, mtime_nanos) = binary_stamp(path)?;
                 let key = format!("{}:{}", spec.id, path.display());
@@ -2072,9 +2678,12 @@ impl App {
                 prompt.compatible =
                     self.check_prompt_template_cached(binary, &mut cache, &mut dirty);
                 if prompt.compatible == Some(false) && prompt.status == deps::ToolStatus::System {
-                    prompt.remedy =
-                        "更新 PATH 中的 oh-my-posh（Homebrew 使用 `brew upgrade oh-my-posh`）"
-                            .to_owned();
+                    prompt.remedy = lang
+                        .pick(
+                            "更新 PATH 中的 oh-my-posh（Homebrew 使用 `brew upgrade oh-my-posh`）",
+                            "Update oh-my-posh on PATH (`brew upgrade oh-my-posh` on Homebrew)",
+                        )
+                        .to_owned();
                 }
             }
         }
@@ -2194,9 +2803,12 @@ impl App {
                 }) {
                 Ok(output) => Some(output.artifacts),
                 Err(error) => {
-                    self.ui.warn(&format!(
-                        "could not recompile generated artefacts for rollback ({error}); restoring host backups only"
-                    ));
+                    self.ui.warn(&match self.ui.lang() {
+                        Lang::Zh => format!("回滚时无法重新编译生成产物（{error}）；仅恢复宿主配置备份"),
+                        Lang::En => format!(
+                            "could not recompile generated artefacts for rollback ({error}); restoring host backups only"
+                        ),
+                    });
                     None
                 }
             }
@@ -2231,8 +2843,11 @@ impl App {
             if self.json {
                 self.emit_json(json!({ "dryRun": true, "txId": tx_id }));
             } else {
-                self.ui
-                    .info(&format!("预览变更（未写入）：将回滚事务 {tx_id}"));
+                let msg = match self.ui.lang() {
+                    Lang::Zh => format!("预览变更（未写入）：将回滚事务 {tx_id}"),
+                    Lang::En => format!("Dry-run preview (not written): would roll back transaction {tx_id}"),
+                };
+                self.ui.info(&msg);
             }
             return Ok(());
         }
@@ -2275,8 +2890,10 @@ impl App {
                     // A corrupt state.json is exactly what `recover` is for. Read
                     // the newest journal's `state_before` only: rolling back here
                     // would mutate host files (and must never happen on --dry-run).
-                    self.ui
-                        .warn(&format!("{error}; rebuilding state from the last journal"));
+                    self.ui.warn(&match self.ui.lang() {
+                        Lang::Zh => format!("{error}；正在从最近一次事务日志重建状态"),
+                        Lang::En => format!("{error}; rebuilding state from the last journal"),
+                    });
                     manager.latest_journal_state()?
                 }
             }
@@ -2288,7 +2905,6 @@ impl App {
         // Apply the safe profile parameters in memory so both `--dry-run` and
         // real execution preview/apply the exact same theme and composition.
         state.rendering.profile = RenderingProfile::Static;
-        state.rendering.crt = false;
         state.rendering.bg_opacity_override = None;
 
         let mut loaded = match if self.dry_run {
@@ -2303,10 +2919,16 @@ impl App {
             Ok(loaded) => loaded,
             Err(error) => {
                 let fallback = kiseki_pkg::default_theme_id();
-                self.ui.warn(&format!(
-                    "active theme '{}' cannot be loaded ({error}); falling back to {}",
-                    state.active_theme, fallback
-                ));
+                self.ui.warn(&match self.ui.lang() {
+                    Lang::Zh => format!(
+                        "当前主题 `{}` 无法加载（{error}），正在回退至 {fallback}",
+                        state.active_theme
+                    ),
+                    Lang::En => format!(
+                        "active theme '{}' cannot be loaded ({error}); falling back to {}",
+                        state.active_theme, fallback
+                    ),
+                });
                 state.composition.clear();
                 state.active_theme = fallback.clone();
                 if self.dry_run {
@@ -2328,16 +2950,25 @@ impl App {
             if state.composition.is_empty() {
                 return Err(error);
             }
-            self.ui.warn(&format!(
-                "composition cannot be resolved ({error}); clearing it before recovery"
-            ));
+            self.ui.warn(&match self.ui.lang() {
+                Lang::Zh => format!("按层混搭无法解析（{error}），恢复前已自动清除"),
+                Lang::En => format!(
+                    "composition cannot be resolved ({error}); clearing it before recovery"
+                ),
+            });
             state.composition.clear();
             if let Err(error) = self.resolve(&loaded, &state, RenderingProfile::Static) {
                 let fallback = kiseki_pkg::default_theme_id();
-                self.ui.warn(&format!(
-                    "active theme '{}' cannot be resolved ({error}); falling back to {fallback}",
-                    state.active_theme
-                ));
+                self.ui.warn(&match self.ui.lang() {
+                    Lang::Zh => format!(
+                        "当前主题 `{}` 无法解析（{error}），正在回退至 {fallback}",
+                        state.active_theme
+                    ),
+                    Lang::En => format!(
+                        "active theme '{}' cannot be resolved ({error}); falling back to {fallback}",
+                        state.active_theme
+                    ),
+                });
                 state.active_theme = fallback.clone();
                 loaded = if self.dry_run {
                     self.library.load_readonly_for_profile(
@@ -2360,10 +2991,14 @@ impl App {
                     "state": state_json(&state),
                 }));
             } else {
-                self.ui.info(&format!(
-                    "预览变更（未写入）：将恢复为 {} · static",
-                    state.active_theme
-                ));
+                let msg = match self.ui.lang() {
+                    Lang::Zh => format!("预览变更（未写入）：将恢复为 {} · static", state.active_theme),
+                    Lang::En => format!(
+                        "Dry-run preview (not written): would recover {} · static",
+                        state.active_theme
+                    ),
+                };
+                self.ui.info(&msg);
             }
             return Ok(());
         }
@@ -2435,17 +3070,84 @@ impl App {
                 }
             }
             ThemeCommand::Info { theme } => {
-                let id = self.theme_id(&theme)?;
                 let state = self.state_or_initial();
-                let profile = state.rendering.profile;
-                let loaded = self.load_theme_for_profile(&id, profile)?;
-                let resolved = self.resolve(&loaded, &state, profile)?;
+                let id = match theme {
+                    Some(raw) => self.theme_id(&raw)?,
+                    None => state.active_theme.clone(),
+                };
+                let is_active = self
+                    .state
+                    .as_ref()
+                    .is_some_and(|saved| saved.active_theme == id);
+                let probe_profile = if is_active {
+                    state.rendering.profile
+                } else {
+                    RenderingProfile::Balanced
+                };
+                let loaded = self.library.load_readonly_for_profile(
+                    &self.platform,
+                    &id,
+                    probe_profile,
+                )?;
+                let resolved = if is_active {
+                    self.resolve(&loaded, &state, state.rendering.profile)?
+                } else {
+                    let default_prof = loaded.pack.default_rendering_profile();
+                    ResolvedTheme::from_pack(&loaded.pack, default_prof)
+                };
                 let contrast = resolved.contrast_report();
                 if self.json {
+                    let shader_decl = loaded
+                        .pack
+                        .tokens
+                        .atmosphere
+                        .as_ref()
+                        .and_then(|atm| atm.shader.as_ref());
+                    let wallpaper_decl = loaded
+                        .pack
+                        .tokens
+                        .atmosphere
+                        .as_ref()
+                        .and_then(|atm| atm.wallpaper.as_ref());
+                    let declared_profiles: Vec<&str> = resolved
+                        .declared_shader_profiles
+                        .iter()
+                        .map(|p| p.as_str())
+                        .collect();
+                    let available_profiles: Vec<&str> = resolved
+                        .available_profiles()
+                        .into_iter()
+                        .map(RenderingProfile::as_str)
+                        .collect();
                     self.emit_json(json!({
+                        "active": is_active,
                         "manifest": loaded.pack.manifest,
                         "source": loaded.source.as_str(),
                         "root": loaded.root,
+                        "profiles": {
+                            "declaredShaderProfiles": declared_profiles,
+                            "availableProfiles": available_profiles,
+                            "defaultProfile": resolved.default_profile.as_str(),
+                            "requestedProfile": resolved.requested_profile.as_str(),
+                            "effectiveProfile": resolved.profile.as_str(),
+                        },
+                        "shader": {
+                            "enabled": resolved.shader_enabled,
+                            "glsl": shader_decl.and_then(|s| s.glsl.as_deref()),
+                            "hlsl": shader_decl.and_then(|s| s.hlsl.as_deref()),
+                            "params": shader_decl.map(|s| &s.params),
+                        },
+                        "wallpaper": wallpaper_decl.map(|w| json!({
+                            "path": w.path,
+                            "opacity": w.opacity,
+                            "alignment": w.alignment.map(|a| a.as_str()),
+                            "fit": w.fit.map(|f| f.as_str()),
+                        })),
+                        "typography": {
+                            "families": resolved.typography.families,
+                            "sizePt": resolved.typography.size_pt,
+                            "ligatures": resolved.typography.ligatures,
+                        },
                         "contrast": contrast.checks.iter().map(|check| json!({
                             "name": check.name,
                             "ratio": check.ratio,
@@ -2454,7 +3156,14 @@ impl App {
                         })).collect::<Vec<_>>(),
                     }));
                 } else {
-                    self.ui.theme_info(&resolved, &contrast, &loaded.root);
+                    self.ui.theme_info(
+                        &loaded.pack,
+                        loaded.source,
+                        &resolved,
+                        &contrast,
+                        &loaded.root,
+                        is_active,
+                    );
                 }
             }
             ThemeCommand::Init {
@@ -2482,11 +3191,19 @@ impl App {
                             "root": target_dir,
                         }));
                     } else {
-                        self.ui.info(&format!(
-                            "预览变更（未写入）：将在 {} 创建主题脚手架 {}",
-                            target_dir.display(),
-                            theme_id
-                        ));
+                        let msg = match self.ui.lang() {
+                            Lang::Zh => format!(
+                                "预览变更（未写入）：将在 {} 创建主题脚手架 {}",
+                                target_dir.display(),
+                                theme_id
+                            ),
+                            Lang::En => format!(
+                                "Dry-run preview (not written): would scaffold theme {} at {}",
+                                theme_id,
+                                target_dir.display()
+                            ),
+                        };
+                        self.ui.info(&msg);
                     }
                     return Ok(());
                 }
@@ -2508,17 +3225,34 @@ impl App {
                         "files": result.files,
                     }));
                 } else {
-                    self.ui.success(&format!(
-                        "created starter theme `{}` ({} files) at {}",
-                        result.id,
-                        result.files.len(),
-                        result.root.display()
-                    ));
-                    self.ui.info(&format!(
-                        "下一步：运行 `kiseki theme validate {}` 与 `kiseki theme install {}`",
-                        result.root.display(),
-                        result.root.display()
-                    ));
+                    let created_msg = match self.ui.lang() {
+                        Lang::Zh => format!(
+                            "已创建主题脚手架 `{}`（{} 个文件）：{}",
+                            result.id,
+                            result.files.len(),
+                            result.root.display()
+                        ),
+                        Lang::En => format!(
+                            "Created starter theme `{}` ({} files) at {}",
+                            result.id,
+                            result.files.len(),
+                            result.root.display()
+                        ),
+                    };
+                    self.ui.success(&created_msg);
+                    let next_msg = match self.ui.lang() {
+                        Lang::Zh => format!(
+                            "下一步：运行 `kiseki theme validate {}` 与 `kiseki theme install {}`",
+                            result.root.display(),
+                            result.root.display()
+                        ),
+                        Lang::En => format!(
+                            "Next: run `kiseki theme validate {}` and `kiseki theme install {}`",
+                            result.root.display(),
+                            result.root.display()
+                        ),
+                    };
+                    self.ui.info(&next_msg);
                 }
             }
             ThemeCommand::Validate { path } => {
@@ -2550,6 +3284,7 @@ impl App {
                 force,
                 local,
                 gallery,
+                no_fonts,
             } => {
                 let client = self.gallery_client();
                 let report = client.install_target(
@@ -2572,16 +3307,50 @@ impl App {
                             "bytes": report.total_bytes,
                         }));
                     } else {
-                        self.ui.info(&format!(
-                            "预览变更（未写入）：将从 {} 安装 {}（{} 个文件）",
-                            report.source_kind, report.id, report.file_count
-                        ));
+                        let msg = match self.ui.lang() {
+                            Lang::Zh => format!(
+                                "预览变更（未写入）：将从 {} 安装 {}（{} 个文件）",
+                                report.source_kind, report.id, report.file_count
+                            ),
+                            Lang::En => format!(
+                                "Dry-run preview (not written): would install {} from {} ({} files)",
+                                report.id, report.source_kind, report.file_count
+                            ),
+                        };
+                        self.ui.info(&msg);
                     }
                     if !report.valid {
                         return Err(KisekiError::schema("theme pack has blocking errors"));
                     }
                     return Ok(());
                 }
+                if !self.json {
+                    let dest = report
+                        .path
+                        .as_ref()
+                        .map(|p| p.display().to_string())
+                        .unwrap_or_default();
+                    let msg = match self.ui.lang() {
+                        Lang::Zh => format!(
+                            "已从 {} 安装 `{}`（{} 个文件，{:.1} KiB）→ {}",
+                            report.source_kind,
+                            report.id,
+                            report.file_count,
+                            report.total_bytes as f64 / 1024.0,
+                            dest
+                        ),
+                        Lang::En => format!(
+                            "Installed {} from {} ({} files, {:.1} KiB) at {}",
+                            report.id,
+                            report.source_kind,
+                            report.file_count,
+                            report.total_bytes as f64 / 1024.0,
+                            dest
+                        ),
+                    };
+                    self.ui.success(&msg);
+                }
+                let auto_fonts = self.maybe_auto_install_fonts_for_theme(&report.id, no_fonts);
                 if self.json {
                     self.emit_json(json!({
                         "id": report.id,
@@ -2590,21 +3359,8 @@ impl App {
                         "files": report.file_count,
                         "bytes": report.total_bytes,
                         "origin": report.origin,
+                        "autoFonts": auto_fonts,
                     }));
-                } else {
-                    let dest = report
-                        .path
-                        .as_ref()
-                        .map(|p| p.display().to_string())
-                        .unwrap_or_default();
-                    self.ui.success(&format!(
-                        "installed {} from {} ({} files, {:.1} KiB) at {}",
-                        report.id,
-                        report.source_kind,
-                        report.file_count,
-                        report.total_bytes as f64 / 1024.0,
-                        dest
-                    ));
                 }
             }
             ThemeCommand::Update { theme, all } => {
@@ -2629,10 +3385,17 @@ impl App {
                     if self.json {
                         self.emit_json(json!({ "dryRun": true, "removed": theme, "path": path }));
                     } else {
-                        self.ui.info(&format!(
-                            "预览变更（未写入）：将从 {} 移除 {theme}",
-                            path.display()
-                        ));
+                        let msg = match self.ui.lang() {
+                            Lang::Zh => format!(
+                                "预览变更（未写入）：将从 {} 移除 {theme}",
+                                path.display()
+                            ),
+                            Lang::En => format!(
+                                "Dry-run preview (not written): would remove {theme} from {}",
+                                path.display()
+                            ),
+                        };
+                        self.ui.info(&msg);
                     }
                     return Ok(());
                 }
@@ -2641,7 +3404,11 @@ impl App {
                 if self.json {
                     self.emit_json(json!({ "removed": theme, "path": removed }));
                 } else {
-                    self.ui.success(&format!("removed {theme}"));
+                    let msg = match self.ui.lang() {
+                        Lang::Zh => format!("已移除社区主题 `{theme}`"),
+                        Lang::En => format!("Removed community theme `{theme}`"),
+                    };
+                    self.ui.success(&msg);
                 }
             }
         }
@@ -2661,12 +3428,16 @@ impl App {
                         "cacheTtlSecs": self.config.gallery.cache_ttl_secs,
                     }));
                 } else {
-                    self.ui.header("Kiseki Gallery 索引源");
+                    let lang = self.ui.lang();
+                    self.ui.header(lang.pick(
+                        "Kiseki Gallery 索引源",
+                        "Kiseki Gallery Index Sources",
+                    ));
                     for (idx, src) in sources.iter().enumerate() {
                         self.ui.bullet(&format!("[{}] {src}", idx + 1));
                     }
                     if let Some(proxy) = self.config.gallery.github_proxy.as_deref() {
-                        self.ui.kv("GitHub 代理前缀", proxy);
+                        self.ui.kv(lang.pick("GitHub 代理前缀", "GitHub Proxy"), proxy);
                     }
                 }
             }
@@ -2687,11 +3458,19 @@ impl App {
                         "warnings": loaded.warnings,
                     }));
                 } else {
-                    self.ui.success(&format!(
-                        "已刷新社区主题索引：共 {} 套主题（来源 {}）",
-                        loaded.index.themes.len(),
-                        loaded.source
-                    ));
+                    let msg = match self.ui.lang() {
+                        Lang::Zh => format!(
+                            "已刷新社区主题索引：共 {} 套主题（来源 {}）",
+                            loaded.index.themes.len(),
+                            loaded.source
+                        ),
+                        Lang::En => format!(
+                            "Refreshed Gallery index: {} theme(s) from {}",
+                            loaded.index.themes.len(),
+                            loaded.source
+                        ),
+                    };
+                    self.ui.success(&msg);
                 }
             }
             GalleryCommand::Search {
@@ -2750,7 +3529,8 @@ impl App {
                         "themes": matches.iter().map(|theme| json!({
                             "id": theme.id,
                             "name": theme.name,
-                            "subtitle": theme.subtitle,
+                            "subtitle": theme.subtitle_for(self.ui.lang()),
+                            "description": theme.description,
                             "version": theme.version,
                             "appearance": theme.appearance.as_str(),
                             "tags": theme.tags,
@@ -2806,6 +3586,91 @@ impl App {
     }
 
     // --------------------------------------------------------------- fonts
+    fn maybe_auto_install_fonts_for_theme(
+        &mut self,
+        theme_id: &str,
+        no_fonts: bool,
+    ) -> Option<deps_install::AutoThemeFontsReport> {
+        if no_fonts || self.dry_run {
+            return None;
+        }
+        if self
+            .platform
+            .env_var("KISEKI_AUTO_FONTS")
+            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off"))
+        {
+            return None;
+        }
+        let Ok(id) = self.theme_id(theme_id) else {
+            return None;
+        };
+        let state = self.state_or_initial();
+        let Ok(loaded) = self.load_theme_for_profile(&id, state.rendering.profile) else {
+            return None;
+        };
+        let typography = loaded.pack.tokens.typography.as_ref()?;
+        let families = &typography.families;
+        if families.is_empty() {
+            return None;
+        }
+        let (_, inventory) = self.font_inventory();
+        let opts = deps_install::DepsInstallOptions {
+            version: self
+                .platform
+                .env_var("KISEKI_VERSION")
+                .filter(|s| !s.is_empty()),
+            repo: self
+                .platform
+                .env_var("KISEKI_REPO")
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| deps_install::DEFAULT_REPO.to_string()),
+            dl_base: self
+                .platform
+                .env_var("KISEKI_DL_BASE")
+                .filter(|s| !s.is_empty()),
+            mirror: self
+                .platform
+                .env_var("KISEKI_MIRROR")
+                .filter(|s| !s.is_empty()),
+            concurrency: deps_install::DEFAULT_CONCURRENCY,
+            json: self.json,
+            quiet: self.ui.quiet(),
+            lang: self.ui.lang(),
+            ..Default::default()
+        };
+        let report = deps_install::auto_install_theme_fonts(
+            &self.platform,
+            &self.paths,
+            families,
+            &inventory,
+            &opts,
+        );
+        if !self.json && !self.ui.quiet() {
+            let lang = self.ui.lang();
+            if !report.installed.is_empty() {
+                let list = report.installed.join(", ");
+                let msg = match lang {
+                    Lang::Zh => format!("已自动补齐主题所需字体：{list}"),
+                    Lang::En => format!("Automatically installed theme fonts: {list}"),
+                };
+                self.ui.success(&msg);
+            }
+            if !report.failed.is_empty() {
+                let list = report.failed.join(", ");
+                let msg = match lang {
+                    Lang::Zh => format!(
+                        "未能自动下载字体（{list}），可稍后运行 `kiseki fonts install theme` 重试"
+                    ),
+                    Lang::En => format!(
+                        "Could not auto-install fonts ({list}); run `kiseki fonts install theme` later to retry"
+                    ),
+                };
+                self.ui.warn(&msg);
+            }
+        }
+        Some(report)
+    }
+
     fn fonts(&mut self, args: FontsArgs) -> Result<()> {
         match args.command {
             FontsCommand::Status => {
@@ -2814,8 +3679,13 @@ impl App {
                     self.load_theme_for_profile(&state.active_theme, state.rendering.profile)?;
                 let theme = self.resolve(&loaded, &state, state.rendering.profile)?;
                 let (dirs, inventory) = self.font_inventory();
-                let statuses =
-                    font_status(&theme.typography.families, &inventory, self.platform.os());
+                let cat = deps_install::load_cached_font_catalog(&self.paths);
+                let statuses = kiseki_platform::font_status_with_catalog(
+                    &theme.typography.families,
+                    &inventory,
+                    self.platform.os(),
+                    &cat,
+                );
                 if self.json {
                     self.emit_json(json!({
                         "families": statuses.iter().map(|status| json!({
@@ -2831,6 +3701,84 @@ impl App {
                     self.ui.fonts(&statuses, &theme.typography.families);
                 }
             }
+            FontsCommand::List { refresh } => {
+                let timeouts = release_net::IoTimeouts::from_env(&self.platform);
+                let dl_base = self
+                    .platform
+                    .env_var("KISEKI_DL_BASE")
+                    .filter(|s| !s.is_empty());
+                let mirror = self
+                    .platform
+                    .env_var("KISEKI_MIRROR")
+                    .filter(|s| !s.is_empty());
+                let mirrors = release_net::build_mirror_origins(
+                    dl_base.as_deref(),
+                    mirror.as_deref(),
+                    &self.platform,
+                );
+                let loopback_only = release_net::is_loopback_only(dl_base.as_deref());
+                let cat = if refresh {
+                    deps_install::load_effective_font_catalog(
+                        &self.platform,
+                        &self.paths,
+                        &mirrors,
+                        loopback_only,
+                        timeouts,
+                        true,
+                        self.dry_run,
+                    )
+                } else {
+                    deps_install::load_cached_font_catalog(&self.paths)
+                };
+                let (_, inventory) = self.font_inventory();
+                let os = self.platform.os();
+                let rows: Vec<_> = cat
+                    .fonts
+                    .iter()
+                    .map(|entry| {
+                        let st = kiseki_platform::font_status_with_catalog(
+                            std::slice::from_ref(&entry.id),
+                            &inventory,
+                            os,
+                            &cat,
+                        );
+                        let installed = st.first().is_some_and(|s| s.installed);
+                        (entry, installed)
+                    })
+                    .collect();
+                if self.json {
+                    self.emit_json(json!({
+                        "version": cat.version,
+                        "fonts": rows.iter().map(|(e, installed)| json!({
+                            "id": e.id,
+                            "displayName": e.display_name,
+                            "license": e.license,
+                            "version": e.version,
+                            "core": e.core,
+                            "installed": installed,
+                            "sizeBytes": e.download.as_ref().and_then(|d| d.size_bytes),
+                        })).collect::<Vec<_>>(),
+                    }));
+                } else {
+                    let lang = self.ui.lang();
+                    self.ui.header(lang.pick(
+                        "Kiseki 开源字体目录",
+                        "Kiseki Open-Source Font Catalog",
+                    ));
+                    for (entry, installed) in &rows {
+                        let mark = if *installed { "✓" } else { "○" };
+                        let tier = if entry.core {
+                            lang.pick("核心", "core")
+                        } else {
+                            lang.pick("社区按需", "community")
+                        };
+                        self.ui.bullet(&format!(
+                            "{mark} {:<22} {:<28} [{} · {}]",
+                            entry.id, entry.display_name, tier, entry.license
+                        ));
+                    }
+                }
+            }
             FontsCommand::Install {
                 target,
                 version,
@@ -2842,6 +3790,10 @@ impl App {
                 manifest,
                 checksums,
             } => {
+                let effective_dl_base = dl_base
+                    .or_else(|| self.platform.env_var("KISEKI_DL_BASE").filter(|s| !s.is_empty()));
+                let effective_mirror = mirror
+                    .or_else(|| self.platform.env_var("KISEKI_MIRROR").filter(|s| !s.is_empty()));
                 let fonts = if target.eq_ignore_ascii_case("all") {
                     Vec::new()
                 } else if target.eq_ignore_ascii_case("theme") {
@@ -2851,11 +3803,31 @@ impl App {
                         state.rendering.profile,
                     )?;
                     let theme = self.resolve(&loaded, &state, state.rendering.profile)?;
-                    let known: BTreeSet<&str> = deps::FONTS.iter().map(|f| f.id).collect();
+                    let timeouts = release_net::IoTimeouts::from_env(&self.platform);
+                    let mirrors = release_net::build_mirror_origins(
+                        effective_dl_base.as_deref(),
+                        effective_mirror.as_deref(),
+                        &self.platform,
+                    );
+                    let loopback_only = release_net::is_loopback_only(effective_dl_base.as_deref());
+                    let cat = if manifest.is_none() {
+                        deps_install::load_effective_font_catalog(
+                            &self.platform,
+                            &self.paths,
+                            &mirrors,
+                            loopback_only,
+                            timeouts,
+                            false,
+                            self.dry_run,
+                        )
+                    } else {
+                        kiseki_platform::catalog().clone()
+                    };
+                    let os = self.platform.os();
                     let mut ids = Vec::new();
                     for fam in &theme.typography.families {
-                        if let Some(entry) = kiseki_platform::resolve_font_id(fam) {
-                            if known.contains(entry.id.as_str()) && !ids.contains(&entry.id) {
+                        if let Some(entry) = cat.resolve_id_or_family(fam, os) {
+                            if !ids.contains(&entry.id) {
                                 ids.push(entry.id.clone());
                             }
                         }
@@ -2877,7 +3849,10 @@ impl App {
                                 "items": []
                             }));
                         } else {
-                            self.ui.info("当前主题未声明需要下载的目录字体");
+                            self.ui.info(self.ui.lang().pick(
+                                "当前主题未声明需要下载的目录字体",
+                                "Active theme declares no downloadable catalog fonts",
+                            ));
                         }
                         return Ok(());
                     }
@@ -2892,10 +3867,8 @@ impl App {
                     repo: repo
                         .or_else(|| self.platform.env_var("KISEKI_REPO").filter(|s| !s.is_empty()))
                         .unwrap_or_else(|| deps_install::DEFAULT_REPO.to_string()),
-                    dl_base: dl_base
-                        .or_else(|| self.platform.env_var("KISEKI_DL_BASE").filter(|s| !s.is_empty())),
-                    mirror: mirror
-                        .or_else(|| self.platform.env_var("KISEKI_MIRROR").filter(|s| !s.is_empty())),
+                    dl_base: effective_dl_base,
+                    mirror: effective_mirror,
                     skip_fonts: false,
                     only_fonts: true,
                     only_tools: false,
@@ -2907,6 +3880,7 @@ impl App {
                     dry_run: self.dry_run,
                     json: self.json,
                     quiet: self.ui.quiet(),
+                    lang: self.ui.lang(),
                 };
                 self.run_deps_install(opts)?;
             }
@@ -2920,7 +3894,10 @@ impl App {
             if self.json {
                 self.emit_json(json!({ "detected": false }));
             } else {
-                self.ui.info("no v1 installation detected");
+                self.ui.info(self.ui.lang().pick(
+                    "未检测到 v1 旧版安装",
+                    "No v1 installation detected",
+                ));
             }
             return Ok(());
         };
@@ -2935,7 +3912,10 @@ impl App {
                 }));
             } else {
                 self.ui.migration_plan(&plan);
-                self.ui.info("预览变更（未写入）：跳过迁移执行");
+                self.ui.info(self.ui.lang().pick(
+                    "预览变更（未写入）：跳过迁移执行",
+                    "Dry-run preview (not written): skipping migration execution",
+                ));
             }
         } else if args.apply {
             let report = plan.execute_with_options(&self.platform, self.render_only)?;
@@ -2963,6 +3943,287 @@ impl App {
         Ok(())
     }
 
+    // -------------------------------------------------------------- update
+    fn resolve_update_channel(
+        &self,
+        cli_channel: Option<&str>,
+        prerelease: bool,
+    ) -> Result<UpdateChannel> {
+        if prerelease {
+            return Ok(UpdateChannel::Beta);
+        }
+        if let Some(raw) = cli_channel.filter(|s| !s.trim().is_empty()) {
+            return raw.parse();
+        }
+        if let Some(env_raw) = self
+            .platform
+            .env_var("KISEKI_CHANNEL")
+            .filter(|s| !s.trim().is_empty())
+        {
+            return env_raw.parse();
+        }
+        Ok(self.config.update_channel)
+    }
+
+    fn update(&mut self, args: UpdateArgs) -> Result<()> {
+        let lang = self.ui.lang();
+        match args.command {
+            Some(UpdateCommand::Mute) => {
+                self.config.auto_update_check = false;
+                self.save_config()?;
+                if self.json {
+                    self.emit_json(json!({
+                        "ok": true,
+                        "dryRun": self.dry_run,
+                        "autoUpdateCheck": false,
+                    }));
+                } else {
+                    self.ui.success(lang.pick(
+                        "已关闭自动更新提示（可随时运行 `kiseki update check` 手动检查）",
+                        "Auto update notices disabled (run `kiseki update check` anytime)",
+                    ));
+                }
+                Ok(())
+            }
+            Some(UpdateCommand::Unmute) => {
+                self.config.auto_update_check = true;
+                self.save_config()?;
+                if self.json {
+                    self.emit_json(json!({
+                        "ok": true,
+                        "dryRun": self.dry_run,
+                        "autoUpdateCheck": true,
+                    }));
+                } else {
+                    self.ui.success(lang.pick(
+                        "已开启自动更新提示（在 `kiseki status` / `doctor` 显示缓存的新版提醒）",
+                        "Auto update notices enabled (`kiseki status` / `doctor` will show cached update notices)",
+                    ));
+                }
+                Ok(())
+            }
+            Some(UpdateCommand::Channel(ch_args)) => {
+                let (binary_path, install_source) =
+                    self_update::detect_current_install_source(&self.platform)?;
+                let previous = self.config.update_channel;
+                let Some(raw_target) = ch_args.channel.as_deref() else {
+                    if self.json {
+                        self.emit_json(json!({
+                            "ok": true,
+                            "channel": previous.as_str(),
+                            "currentVersion": env!("CARGO_PKG_VERSION"),
+                            "installSource": install_source.as_str(),
+                            "binaryPath": binary_path,
+                            "autoUpdateCheck": self.config.auto_update_check,
+                            "hint": install_source.upgrade_hint(lang),
+                        }));
+                    } else {
+                        self.ui.update_channel(
+                            previous,
+                            None,
+                            &install_source,
+                            &binary_path,
+                            self.config.auto_update_check,
+                            self.dry_run,
+                        );
+                    }
+                    return Ok(());
+                };
+
+                let chosen: UpdateChannel = raw_target.parse()?;
+                if !self.dry_run && self.config.update_channel != chosen {
+                    self.config.update_channel = chosen;
+                    self.save_config()?;
+                }
+
+                if ch_args.apply {
+                    let opts = self_update::UpdateOptions {
+                        channel: chosen,
+                        version: None,
+                        repo: ch_args
+                            .repo
+                            .or(args.repo)
+                            .or_else(|| {
+                                self.platform
+                                    .env_var("KISEKI_REPO")
+                                    .filter(|s| !s.is_empty())
+                            })
+                            .unwrap_or_else(|| release_net::DEFAULT_REPO.to_string()),
+                        dl_base: ch_args
+                            .dl_base
+                            .or(args.dl_base)
+                            .or_else(|| {
+                                self.platform
+                                    .env_var("KISEKI_DL_BASE")
+                                    .filter(|s| !s.is_empty())
+                            }),
+                        mirror: ch_args
+                            .mirror
+                            .or(args.mirror)
+                            .or_else(|| {
+                                self.platform
+                                    .env_var("KISEKI_MIRROR")
+                                    .filter(|s| !s.is_empty())
+                            }),
+                        check_only: false,
+                        force: ch_args.force || args.force,
+                        skip_deps: args.skip_deps,
+                        with_fonts: args.with_fonts,
+                        no_refresh: args.no_refresh,
+                        dry_run: self.dry_run,
+                        json: self.json,
+                        quiet: self.ui.quiet(),
+                        lang,
+                    };
+                    return self.execute_self_update(opts);
+                }
+
+                if self.json {
+                    self.emit_json(json!({
+                        "ok": true,
+                        "dryRun": self.dry_run,
+                        "previousChannel": previous.as_str(),
+                        "channel": chosen.as_str(),
+                        "currentVersion": env!("CARGO_PKG_VERSION"),
+                        "installSource": install_source.as_str(),
+                        "binaryPath": binary_path,
+                        "autoUpdateCheck": self.config.auto_update_check,
+                        "hint": install_source.upgrade_hint(lang),
+                    }));
+                } else {
+                    self.ui.update_channel(
+                        chosen,
+                        Some(previous),
+                        &install_source,
+                        &binary_path,
+                        self.config.auto_update_check,
+                        self.dry_run,
+                    );
+                }
+                Ok(())
+            }
+            Some(UpdateCommand::Check(check_args)) => {
+                let channel = self.resolve_update_channel(
+                    check_args.channel.as_deref().or(args.channel.as_deref()),
+                    check_args.prerelease || args.prerelease,
+                )?;
+                let opts = self_update::UpdateOptions {
+                    channel,
+                    version: args.version.or_else(|| {
+                        self.platform
+                            .env_var("KISEKI_VERSION")
+                            .filter(|s| !s.is_empty())
+                    }),
+                    repo: check_args
+                        .repo
+                        .or(args.repo)
+                        .or_else(|| {
+                            self.platform
+                                .env_var("KISEKI_REPO")
+                                .filter(|s| !s.is_empty())
+                        })
+                        .unwrap_or_else(|| release_net::DEFAULT_REPO.to_string()),
+                    dl_base: check_args.dl_base.or(args.dl_base).or_else(|| {
+                        self.platform
+                            .env_var("KISEKI_DL_BASE")
+                            .filter(|s| !s.is_empty())
+                    }),
+                    mirror: check_args.mirror.or(args.mirror).or_else(|| {
+                        self.platform
+                            .env_var("KISEKI_MIRROR")
+                            .filter(|s| !s.is_empty())
+                    }),
+                    check_only: true,
+                    force: args.force,
+                    skip_deps: true,
+                    with_fonts: false,
+                    no_refresh: true,
+                    dry_run: self.dry_run,
+                    json: self.json,
+                    quiet: self.ui.quiet(),
+                    lang,
+                };
+                self.execute_self_update(opts)
+            }
+            None => {
+                let channel =
+                    self.resolve_update_channel(args.channel.as_deref(), args.prerelease)?;
+                let opts = self_update::UpdateOptions {
+                    channel,
+                    version: args.version.or_else(|| {
+                        self.platform
+                            .env_var("KISEKI_VERSION")
+                            .filter(|s| !s.is_empty())
+                    }),
+                    repo: args
+                        .repo
+                        .or_else(|| {
+                            self.platform
+                                .env_var("KISEKI_REPO")
+                                .filter(|s| !s.is_empty())
+                        })
+                        .unwrap_or_else(|| release_net::DEFAULT_REPO.to_string()),
+                    dl_base: args.dl_base.or_else(|| {
+                        self.platform
+                            .env_var("KISEKI_DL_BASE")
+                            .filter(|s| !s.is_empty())
+                    }),
+                    mirror: args.mirror.or_else(|| {
+                        self.platform
+                            .env_var("KISEKI_MIRROR")
+                            .filter(|s| !s.is_empty())
+                    }),
+                    check_only: args.check,
+                    force: args.force,
+                    skip_deps: args.skip_deps,
+                    with_fonts: args.with_fonts,
+                    no_refresh: args.no_refresh,
+                    dry_run: self.dry_run,
+                    json: self.json,
+                    quiet: self.ui.quiet(),
+                    lang,
+                };
+                self.execute_self_update(opts)
+            }
+        }
+    }
+
+    fn execute_self_update(&mut self, opts: self_update::UpdateOptions) -> Result<()> {
+        let report = self_update::run_self_update(&self.platform, &self.paths, &opts)?;
+        if self.json {
+            self.emit_json(serde_json::to_value(&report).unwrap_or_else(|_| json!({})));
+        } else {
+            self.ui.update_report(&report);
+        }
+        if !report.ok {
+            let err_msg = report.hint.unwrap_or_else(|| {
+                format!(
+                    "update did not complete (status: {})",
+                    report.status
+                )
+            });
+            return Err(KisekiError::other(err_msg));
+        }
+        Ok(())
+    }
+
+    fn post_update(&mut self) -> Result<()> {
+        if self.dry_run {
+            return Ok(());
+        }
+        // Refresh any bundled official themes whose embedded version advanced.
+        let _ = self.library.materialize_official(&self.platform)?;
+        // Recompile and re-apply the current active state verbatim (preserving
+        // unlocked font overrides, composition, bg opacity, and profile).
+        let Some(state) = self.state.clone() else {
+            return Ok(());
+        };
+        let profile = state.rendering.profile;
+        let loaded = self.load_theme_for_profile(&state.active_theme, profile)?;
+        let _ = self.apply(&loaded, state, profile, "post-update", None, false)?;
+        Ok(())
+    }
+
     // ----------------------------------------------------------- uninstall
     fn uninstall(&mut self, args: UninstallArgs) -> Result<()> {
         let state = self.state_or_initial();
@@ -2986,9 +4247,10 @@ impl App {
             )
         });
         if incomplete && !self.dry_run {
-            self.ui.warn(
+            self.ui.warn(self.ui.lang().pick(
+                "部分宿主文件未能撤销挂载，已保留恢复产物（generated/、journal/、wt-baseline.json）——请修复权限后重新运行 `kiseki uninstall`",
                 "some host files could not be unhooked; recovery artifacts (generated/, journal/, wt-baseline.json) were kept — fix the permissions and re-run `kiseki uninstall`",
-            );
+            ));
         }
 
         if !self.dry_run {
@@ -3013,6 +4275,7 @@ impl App {
                 remove_dir_all(self.paths.data_dir())?;
                 remove_dir_all(self.paths.cache_dir())?;
             }
+            let _ = self_update::cleanup_current_stale_old_binary();
             self.state = None;
         }
         let purged = args.purge && !incomplete;
@@ -3062,7 +4325,7 @@ impl App {
             }
         };
         let mut buffer = Vec::new();
-        let mut cmd = help_i18n::localize_command(Cli::command(), help_i18n::detect_lang());
+        let mut cmd = help_i18n::localize_command(Cli::command(), self.ui.lang());
         clap_complete::generate(generator, &mut cmd, "kiseki", &mut buffer);
         let mut script = String::from_utf8_lossy(&buffer).into_owned();
         if matches!(generator, clap_complete::Shell::PowerShell) {
@@ -3098,7 +4361,10 @@ impl App {
             if self.json {
                 self.emit_json(json!({ "installed": false, "config": config }));
             } else {
-                self.ui.warn("fastfetch is not installed");
+                self.ui.warn(self.ui.lang().pick(
+                    "未安装 fastfetch（可运行 `kiseki deps install` 安装）",
+                    "fastfetch is not installed (run `kiseki deps install` to install it)",
+                ));
                 self.ui.bullet(&config.display().to_string());
             }
             return Ok(());
@@ -3192,11 +4458,11 @@ impl App {
                             .as_ref()
                             .is_some_and(|state| state.active_theme == entry.id),
                     );
-                if let Some(tagline) = &entry.tagline {
+                if let Some(tagline) = entry.tagline_for(self.ui.lang()) {
                     item = item.with_subtitle(tagline);
                 }
                 if entry.source == ThemeSource::Bundled {
-                    item = item.with_badge("内置");
+                    item = item.with_badge(self.ui.lang().pick("内置", "built-in"));
                 }
                 // Read-only: launching `kiseki init` and pressing Esc must
                 // write nothing, so never materialise a bundled pack here.
@@ -3346,7 +4612,6 @@ fn state_json(state: &State) -> serde_json::Value {
         "composition": composition_json(state),
         "rendering": {
             "profile": state.rendering.profile.as_str(),
-            "crt": state.rendering.crt,
             "bgOpacityOverride": state.rendering.bg_opacity_override,
         },
         "typography": {
@@ -3382,13 +4647,26 @@ fn env_json(env: &EnvContext) -> serde_json::Value {
 }
 
 fn theme_json(theme: &ResolvedTheme) -> serde_json::Value {
+    let available: Vec<&str> = theme
+        .available_profiles()
+        .into_iter()
+        .map(RenderingProfile::as_str)
+        .collect();
+    let declared: Vec<&str> = theme
+        .declared_shader_profiles
+        .iter()
+        .map(|p| p.as_str())
+        .collect();
     json!({
         "id": theme.id,
         "name": theme.name,
         "appearance": theme.appearance.as_str(),
         "profile": theme.profile.as_str(),
+        "requestedProfile": theme.requested_profile.as_str(),
+        "defaultProfile": theme.default_profile.as_str(),
+        "declaredShaderProfiles": declared,
+        "availableProfiles": available,
         "shaderEnabled": theme.shader_enabled,
-        "crtEnabled": theme.crt_enabled,
         "wallpaperOpacity": theme.wallpaper_opacity,
         "windowOpacity": theme.window_opacity,
         "base": theme.palette.surfaces.base.to_hex(),

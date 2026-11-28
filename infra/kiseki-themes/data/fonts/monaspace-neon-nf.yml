@@ -1,0 +1,15 @@
+id: monaspace-neon-nf
+displayName: "MonaspiceNe Nerd Font"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/githubnext/monaspace/main/LICENSE
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: false
+assetPattern: "^Monaspace\\.zip$"
+filenamePattern: "^MonaspiceNeNerdFont-(Regular|Medium|Bold|Italic)\\.otf$"
+families:
+  macos: ["MonaspiceNe Nerd Font","MonaspiceNe Nerd Font Mono","Monaspace Neon"]
+  windows: ["MonaspiceNe Nerd Font","MonaspiceNe Nerd Font Mono","Monaspace Neon"]
+  linux: ["MonaspiceNe Nerd Font","MonaspiceNe Nerd Font Mono","Monaspace Neon"]
+postScriptNames: ["MonaspiceNeNF-Regular"]

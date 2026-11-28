@@ -12,7 +12,7 @@ use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
-use kiseki_types::{Appearance, KisekiError, Result};
+use kiseki_types::{Appearance, KisekiError, Lang, Result};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -252,6 +252,7 @@ fn draw_picker(
     tick: usize,
 ) {
     let area = frame.area();
+    let lang = session.lang();
     let swatch = session.active_swatch();
 
     let mut title_spans = vec![
@@ -280,19 +281,28 @@ fn draw_picker(
             Style::default().fg(swatch.r_muted())
         };
         title_spans.push(Span::styled(
-            format!("本地主题 ({})", session.items().len()),
+            match lang {
+                Lang::Zh => format!("本地主题 ({})", session.items().len()),
+                Lang::En => format!("Local ({})", session.items().len()),
+            },
             local_style,
         ));
         title_spans.push(Span::styled("  │  ", Style::default().fg(swatch.r_muted())));
-        let gallery_label = match session.gallery_state() {
-            GalleryLoadState::Ready(list) => format!("✦ 社区市场 ({})", list.len()),
-            GalleryLoadState::Loading => "✦ 社区市场 (加载中...)".to_string(),
-            _ => "✦ 社区市场 [Tab]".to_string(),
+        let gallery_label = match (session.gallery_state(), lang) {
+            (GalleryLoadState::Ready(list), Lang::Zh) => format!("✦ 社区市场 ({})", list.len()),
+            (GalleryLoadState::Ready(list), Lang::En) => format!("✦ Gallery ({})", list.len()),
+            (GalleryLoadState::Loading, Lang::Zh) => "✦ 社区市场 (加载中...)".to_string(),
+            (GalleryLoadState::Loading, Lang::En) => "✦ Gallery (loading...)".to_string(),
+            (_, Lang::Zh) => "✦ 社区市场 [Tab]".to_string(),
+            (_, Lang::En) => "✦ Gallery [Tab]".to_string(),
         };
         title_spans.push(Span::styled(gallery_label, gallery_style));
         title_spans.push(Span::raw(" "));
     } else {
-        title_spans.push(Span::styled("主题选择器 ", Style::default().fg(swatch.r_fg())));
+        title_spans.push(Span::styled(
+            lang.pick("主题选择器 ", "Theme Picker "),
+            Style::default().fg(swatch.r_fg()),
+        ));
     }
 
     let outer = Block::default()
@@ -312,8 +322,11 @@ fn draw_picker(
     frame.render_widget(outer, area);
 
     if inner.height < 6 || inner.width < 24 {
-        let fallback = Paragraph::new("窗口过小，请拉宽终端后重试（Esc 退出）")
-            .style(Style::default().fg(swatch.r_fg()));
+        let fallback = Paragraph::new(lang.pick(
+            "窗口过小，请拉宽终端后重试（Esc 退出）",
+            "Window too small — widen terminal (Esc to quit)",
+        ))
+        .style(Style::default().fg(swatch.r_fg()));
         frame.render_widget(fallback, inner);
         return;
     }
@@ -401,7 +414,7 @@ fn draw_brand_panel(
                 );
                 let mut caps = Vec::new();
                 if item.has_wallpaper {
-                    caps.push("壁纸");
+                    caps.push(session.lang().pick("壁纸", "Wallpaper"));
                 }
                 if item.has_shader {
                     caps.push("Shader");
@@ -493,6 +506,7 @@ fn draw_search_bar(
     query: &str,
     search_mode: bool,
     swatch: &ThemeSwatch,
+    lang: Lang,
 ) {
     let search_border = if search_mode {
         swatch.r_accent()
@@ -511,7 +525,7 @@ fn draw_search_bar(
                 .borders(Borders::ALL)
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(search_border))
-                .title(" 搜索主题 "),
+                .title(lang.pick(" 搜索主题 ", " Search Themes ")),
         );
     frame.render_widget(search, area);
 }
@@ -524,6 +538,7 @@ fn draw_local_list_panel(
     previewed: Option<&str>,
     swatch: &ThemeSwatch,
 ) {
+    let lang = session.lang();
     let constraints = if search_mode || !session.query().is_empty() {
         vec![Constraint::Length(3), Constraint::Min(3)]
     } else {
@@ -535,7 +550,7 @@ fn draw_local_list_panel(
         .split(area);
 
     if rows[0].height > 0 {
-        draw_search_bar(frame, rows[0], session.query(), search_mode, swatch);
+        draw_search_bar(frame, rows[0], session.query(), search_mode, swatch, lang);
     }
 
     let visible = session.visible_indices();
@@ -582,7 +597,7 @@ fn draw_local_list_panel(
             ];
             if previewed == Some(item.id.as_str()) && !item.active {
                 line1.push(Span::styled(
-                    "  (预览)",
+                    lang.pick("  (预览)", "  (preview)"),
                     Style::default().fg(swatch.r_secondary()),
                 ));
             }
@@ -590,7 +605,10 @@ fn draw_local_list_panel(
         })
         .collect();
 
-    let count_title = format!(" 本地主题 ({}/{}) ", visible.len(), session.items().len());
+    let count_title = match lang {
+        Lang::Zh => format!(" 本地主题 ({}/{}) ", visible.len(), session.items().len()),
+        Lang::En => format!(" Local Themes ({}/{}) ", visible.len(), session.items().len()),
+    };
     let list_block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
@@ -598,9 +616,12 @@ fn draw_local_list_panel(
         .title(Span::styled(count_title, Style::default().fg(swatch.r_fg())));
 
     if list_items.is_empty() {
-        let empty = Paragraph::new("未找到匹配的主题，按 Esc 清除搜索词")
-            .style(Style::default().fg(swatch.r_muted()))
-            .block(list_block);
+        let empty = Paragraph::new(lang.pick(
+            "未找到匹配的主题，按 Esc 清除搜索词",
+            "No matching themes. Press Esc to clear filter.",
+        ))
+        .style(Style::default().fg(swatch.r_muted()))
+        .block(list_block);
         frame.render_widget(empty, rows[1]);
         return;
     }
@@ -621,6 +642,7 @@ fn draw_gallery_list_panel(
     swatch: &ThemeSwatch,
     tick: usize,
 ) {
+    let lang = session.lang();
     let constraints = if search_mode || !session.query().is_empty() {
         vec![Constraint::Length(3), Constraint::Min(3)]
     } else {
@@ -632,10 +654,10 @@ fn draw_gallery_list_panel(
         .split(area);
 
     if rows[0].height > 0 {
-        draw_search_bar(frame, rows[0], session.query(), search_mode, swatch);
+        draw_search_bar(frame, rows[0], session.query(), search_mode, swatch, lang);
     }
 
-    let sort_label = session.gallery_sort().label();
+    let sort_label = session.gallery_sort().label_for(lang);
     let list_block = |title: String| {
         Block::default()
             .borders(Borders::ALL)
@@ -647,35 +669,68 @@ fn draw_gallery_list_panel(
     match session.gallery_state() {
         GalleryLoadState::Idle | GalleryLoadState::Loading => {
             let spinner = SPINNER[tick % SPINNER.len()];
-            let msg = Paragraph::new(format!(
-                "\n  {spinner} 正在从 Kiseki Gallery 加载社区主题索引...\n\n  按 Tab 可随时切回本地主题。"
-            ))
-            .style(Style::default().fg(swatch.r_muted()))
-            .block(list_block(format!(" ✦ 社区市场 · 排序: {sort_label} ")));
+            let text = match lang {
+                Lang::Zh => format!(
+                    "\n  {spinner} 正在从 Kiseki Gallery 加载社区主题索引...\n\n  按 Tab 可随时切回本地主题。"
+                ),
+                Lang::En => format!(
+                    "\n  {spinner} Loading community themes from Kiseki Gallery...\n\n  Press Tab anytime to return to Local themes."
+                ),
+            };
+            let title = match lang {
+                Lang::Zh => format!(" ✦ 社区市场 · 排序: {sort_label} "),
+                Lang::En => format!(" ✦ Gallery · Sort: {sort_label} "),
+            };
+            let msg = Paragraph::new(text)
+                .style(Style::default().fg(swatch.r_muted()))
+                .block(list_block(title));
             frame.render_widget(msg, rows[1]);
         }
         GalleryLoadState::Failed(err) => {
-            let msg = Paragraph::new(format!(
-                "\n  暂无法加载社区市场索引：\n  {err}\n\n  可检查网络/代理或运行 `kiseki gallery refresh`，按 Tab 返回本地主题。"
-            ))
-            .style(Style::default().fg(swatch.r_muted()))
-            .wrap(Wrap { trim: true })
-            .block(list_block(" ✦ 社区市场 (离线) ".to_string()));
+            let text = match lang {
+                Lang::Zh => format!(
+                    "\n  暂无法加载社区市场索引：\n  {err}\n\n  可检查网络/代理或运行 `kiseki gallery refresh`，按 Tab 返回本地主题。"
+                ),
+                Lang::En => format!(
+                    "\n  Unable to load Gallery index:\n  {err}\n\n  Check network/proxy or run `kiseki gallery refresh`. Press Tab for Local."
+                ),
+            };
+            let msg = Paragraph::new(text)
+                .style(Style::default().fg(swatch.r_muted()))
+                .wrap(Wrap { trim: true })
+                .block(list_block(
+                    lang.pick(" ✦ 社区市场 (离线) ", " ✦ Gallery (offline) ")
+                        .to_string(),
+                ));
             frame.render_widget(msg, rows[1]);
         }
         GalleryLoadState::Ready(all) => {
             let visible = session.visible_gallery_indices();
-            let block = list_block(format!(
-                " ✦ 社区市场 ({}/{}) · 排序: {} [s] ",
-                visible.len(),
-                all.len(),
-                sort_label
-            ));
+            let block = list_block(match lang {
+                Lang::Zh => format!(
+                    " ✦ 社区市场 ({}/{}) · 排序: {} [s] ",
+                    visible.len(),
+                    all.len(),
+                    sort_label
+                ),
+                Lang::En => format!(
+                    " ✦ Gallery ({}/{}) · Sort: {} [s] ",
+                    visible.len(),
+                    all.len(),
+                    sort_label
+                ),
+            });
             if visible.is_empty() {
                 let empty = Paragraph::new(if all.is_empty() {
-                    "\n  社区市场目前还没有收录主题。\n  运行 `kiseki theme init my-theme` 成为首批创作者！"
+                    lang.pick(
+                        "\n  社区市场目前还没有收录主题。\n  运行 `kiseki theme init my-theme` 成为首批创作者！",
+                        "\n  No community themes listed yet.\n  Run `kiseki theme init my-theme` to be among the first creators!",
+                    )
                 } else {
-                    "\n  未找到匹配的社区主题，按 Esc 清除搜索词。"
+                    lang.pick(
+                        "\n  未找到匹配的社区主题，按 Esc 清除搜索词。",
+                        "\n  No matching Gallery themes. Press Esc to clear search.",
+                    )
                 })
                 .style(Style::default().fg(swatch.r_muted()))
                 .block(block);
@@ -743,14 +798,27 @@ fn draw_footer(
     search_mode: bool,
     swatch: &ThemeSwatch,
 ) {
+    let lang = session.lang();
     let hint = if search_mode {
-        "输入关键词筛选 · ↑/↓ 移动 · Enter 确认筛选 · Tab 切页 · Esc 退出搜索"
+        lang.pick(
+            "输入关键词筛选 · ↑/↓ 移动 · Enter 确认筛选 · Tab 切页 · Esc 退出搜索",
+            "Type to filter · ↑/↓ move · Enter confirm · Tab switch · Esc clear",
+        )
     } else if session.tab() == PickerTab::Gallery {
-        "↑/↓ (j/k) 浏览 · Enter 安装并启用 · s 切换排序 · / 搜索 · Tab 回本地 · q/Esc 退出"
+        lang.pick(
+            "↑/↓ (j/k) 浏览 · Enter 安装并启用 · s 切换排序 · / 搜索 · Tab 回本地 · q/Esc 退出",
+            "↑/↓ browse · Enter install & use · s sort · / search · Tab local · q quit",
+        )
     } else if session.gallery_enabled() {
-        "↑/↓ (j/k) 选择 · Enter 切换 · Tab 逛社区市场 · / 搜索 · Space 预览 · q/Esc 取消"
+        lang.pick(
+            "↑/↓ (j/k) 选择 · Enter 切换 · Tab 逛社区市场 · / 搜索 · Space 预览 · q/Esc 取消",
+            "↑/↓ select · Enter apply · Tab gallery · / search · Space preview · q quit",
+        )
     } else {
-        "↑/↓ (j/k) 选择 · Enter 切换主题 · / 搜索 · Space 标记预览 · q/Esc 取消"
+        lang.pick(
+            "↑/↓ (j/k) 选择 · Enter 切换主题 · / 搜索 · Space 标记预览 · q/Esc 取消",
+            "↑/↓ select · Enter apply · / search · Space preview · q/Esc cancel",
+        )
     };
     let line = Line::from(vec![
         Span::styled(" ", Style::default()),

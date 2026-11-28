@@ -11,7 +11,7 @@ pub mod wizard;
 
 use std::io::IsTerminal;
 
-use kiseki_types::{Appearance, PromptPolicy, RenderingProfile, Result};
+use kiseki_types::{Appearance, Lang, PromptPolicy, RenderingProfile, Result};
 
 pub use logo::{render_mini_cli_logo, ThemeSwatch};
 pub use wizard::{InitWizardSession, WizardEvent, WizardOutcome};
@@ -54,11 +54,18 @@ impl GallerySortMode {
     }
 
     pub const fn label(self) -> &'static str {
-        match self {
-            Self::Trending => "热门",
-            Self::Downloads => "下载",
-            Self::Stars => "Star",
-            Self::Updated => "最新",
+        self.label_for(Lang::Zh)
+    }
+
+    pub const fn label_for(self, lang: Lang) -> &'static str {
+        match (self, lang) {
+            (Self::Trending, Lang::Zh) => "热门",
+            (Self::Trending, Lang::En) => "Trending",
+            (Self::Downloads, Lang::Zh) => "下载",
+            (Self::Downloads, Lang::En) => "Downloads",
+            (Self::Stars, _) => "Stars",
+            (Self::Updated, Lang::Zh) => "最新",
+            (Self::Updated, Lang::En) => "Updated",
         }
     }
 }
@@ -126,6 +133,8 @@ pub struct GalleryPickerItem {
     pub id: String,
     pub name: String,
     pub subtitle: String,
+    /// Optional alternate-language subtitle included in cross-language search.
+    pub subtitle_alt: Option<String>,
     pub appearance: Appearance,
     pub version: String,
     pub author: String,
@@ -195,6 +204,7 @@ pub struct PickerSession {
     gallery_state: GalleryLoadState,
     gallery_cursor: usize,
     gallery_sort: GallerySortMode,
+    lang: Lang,
 }
 
 impl PickerSession {
@@ -213,12 +223,22 @@ impl PickerSession {
             gallery_state: GalleryLoadState::Idle,
             gallery_cursor: 0,
             gallery_sort: GallerySortMode::Trending,
+            lang: Lang::Zh,
         }
     }
 
     pub fn with_gallery_enabled(mut self, enabled: bool) -> Self {
         self.gallery_enabled = enabled;
         self
+    }
+
+    pub fn with_lang(mut self, lang: Lang) -> Self {
+        self.lang = lang;
+        self
+    }
+
+    pub fn lang(&self) -> Lang {
+        self.lang
     }
 
     pub fn items(&self) -> &[PickerItem] {
@@ -317,17 +337,21 @@ impl PickerSession {
         let GalleryLoadState::Ready(list) = &self.gallery_state else {
             return Vec::new();
         };
-        let needle = self.query.trim().to_ascii_lowercase();
+        let needle = self.query.trim().to_lowercase();
         let mut indices: Vec<usize> = list
             .iter()
             .enumerate()
             .filter(|(_, item)| {
                 needle.is_empty()
-                    || item.id.to_ascii_lowercase().contains(&needle)
-                    || item.name.to_ascii_lowercase().contains(&needle)
-                    || item.subtitle.to_ascii_lowercase().contains(&needle)
-                    || item.author.to_ascii_lowercase().contains(&needle)
-                    || item.repo.to_ascii_lowercase().contains(&needle)
+                    || item.id.to_lowercase().contains(&needle)
+                    || item.name.to_lowercase().contains(&needle)
+                    || item.subtitle.to_lowercase().contains(&needle)
+                    || item
+                        .subtitle_alt
+                        .as_deref()
+                        .is_some_and(|alt| alt.to_lowercase().contains(&needle))
+                    || item.author.to_lowercase().contains(&needle)
+                    || item.repo.to_lowercase().contains(&needle)
             })
             .map(|(idx, _)| idx)
             .collect();
@@ -556,12 +580,15 @@ pub fn run_picker(items: Vec<PickerItem>, active: Option<&str>) -> Result<Picker
 pub fn run_picker_with_gallery<F>(
     items: Vec<PickerItem>,
     active: Option<&str>,
+    lang: Lang,
     loader: F,
 ) -> Result<PickerAction>
 where
     F: FnOnce() -> Result<Vec<GalleryPickerItem>> + Send + 'static,
 {
-    let mut session = PickerSession::new(items, active).with_gallery_enabled(true);
+    let mut session = PickerSession::new(items, active)
+        .with_gallery_enabled(true)
+        .with_lang(lang);
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Ok(PickerAction::Cancel);
     }
@@ -579,6 +606,7 @@ pub struct InitWizardInput {
     pub default_render_only: bool,
     pub default_theme: Option<String>,
     pub default_profile: Option<RenderingProfile>,
+    pub lang: Lang,
 }
 
 /// The choices `init` returns to the CLI.
@@ -653,6 +681,7 @@ mod tests {
                 id: "tokyo-midnight".into(),
                 name: "Tokyo Midnight".into(),
                 subtitle: "City pop indigo".into(),
+                subtitle_alt: Some("深靛蓝都市夜景".into()),
                 appearance: Appearance::Dark,
                 version: "1.2.0".into(),
                 author: "Alice".into(),
@@ -671,6 +700,7 @@ mod tests {
                 id: "snow-lotus".into(),
                 name: "Snow Lotus".into(),
                 subtitle: "Clean daylight".into(),
+                subtitle_alt: Some("清爽浅色日光".into()),
                 appearance: Appearance::Light,
                 version: "1.0.0".into(),
                 author: "Bob".into(),

@@ -141,19 +141,23 @@ export function validateThemeEntry(entry, expectedFilenameSlug, denylist = { ids
   }
 
   const description = {};
-  if (entry.description !== undefined) {
-    if (typeof entry.description !== 'object' || entry.description === null) {
-      errors.push('description must be a mapping with en/zh keys');
-    } else {
-      for (const [k, v] of Object.entries(entry.description)) {
-        if (!ALLOWED_DESC_KEYS.has(k)) {
-          errors.push(`unknown description key "${k}"`);
-        } else if (typeof v !== 'string' || v.includes('\n') || v.length > 240) {
-          errors.push(`description.${k} must be a single line (<= 240 chars)`);
-        } else {
-          description[k] = v.trim();
-        }
+  if (typeof entry.description !== 'object' || entry.description === null) {
+    errors.push('description is required and must be a mapping with both en and zh keys');
+  } else {
+    for (const [k, v] of Object.entries(entry.description)) {
+      if (!ALLOWED_DESC_KEYS.has(k)) {
+        errors.push(`unknown description key "${k}"`);
+      } else if (typeof v !== 'string' || v.includes('\n') || v.length > 240) {
+        errors.push(`description.${k} must be a single line (<= 240 chars)`);
+      } else {
+        description[k] = v.trim();
       }
+    }
+    if (!description.en) {
+      errors.push('description.en is required (non-empty single-line English summary)');
+    }
+    if (!description.zh) {
+      errors.push('description.zh is required (non-empty single-line Chinese summary)');
     }
   }
 

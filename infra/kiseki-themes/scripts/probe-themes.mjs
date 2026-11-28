@@ -278,10 +278,17 @@ async function main() {
         mirrorArchive = true;
       }
 
+      const descEn = entry.description?.en || manifest.subtitleI18n?.en || manifest.subtitle || '';
+      const descZh = entry.description?.zh || manifest.subtitleI18n?.zh || manifest.subtitle || descEn;
+
       probeState[entry.id] = {
         id: entry.id,
         name: manifest.name,
-        subtitle: entry.description?.en || manifest.subtitle || '',
+        subtitle: descEn || descZh,
+        description: {
+          ...(descEn ? { en: descEn } : {}),
+          ...(descZh ? { zh: descZh } : {}),
+        },
         version: manifest.version || '0.1.0',
         appearance: manifest.appearance || 'dark',
         tags: Array.isArray(manifest.tags) ? manifest.tags : [],
@@ -295,7 +302,11 @@ async function main() {
         capabilities: {
           hasWallpaper,
           hasShader,
-          shaderProfiles: hasShader ? ['eco', 'balanced', 'ultra'] : [],
+          shaderProfiles: hasShader
+            ? Array.isArray(tokens?.atmosphere?.shader?.profiles) && tokens.atmosphere.shader.profiles.length > 0
+              ? tokens.atmosphere.shader.profiles
+              : ['eco', 'balanced']
+            : [],
           wcagGrade: computeWcagGrade(validation.contrast),
         },
         download: {

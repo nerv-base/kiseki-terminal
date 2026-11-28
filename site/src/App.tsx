@@ -37,6 +37,28 @@ const ALL_LAYERS_DEFAULT: LayerState = {
   typography: DEFAULT_OPENING_THEME,
 };
 
+const LANG_STORAGE_KEY = 'kiseki-lang';
+
+function detectInitialLang(): Lang {
+  if (typeof window === 'undefined') return 'zh';
+  try {
+    const param = new URLSearchParams(window.location.search).get('lang')?.toLowerCase();
+    if (param === 'zh' || param === 'en') return param;
+  } catch {
+    // Ignore malformed query string
+  }
+  try {
+    const saved = window.localStorage.getItem(LANG_STORAGE_KEY);
+    if (saved === 'zh' || saved === 'en') return saved;
+  } catch {
+    // Ignore storage access errors in private mode
+  }
+  const nav = (navigator.language || '').toLowerCase();
+  if (nav.startsWith('zh')) return 'zh';
+  if (nav.startsWith('en')) return 'en';
+  return 'en';
+}
+
 function parseHashRoute(): { view: ViewMode; docChapter?: DocChapterId } {
   if (typeof window === 'undefined') return { view: 'landing' };
   const h = window.location.hash.replace(/^#/, '');
@@ -62,7 +84,20 @@ export const App: FC = () => {
   const [bootDone, setBootDone] = useState(prefersReducedMotion);
   const [scrolled, setScrolled] = useState(false);
   const [view, setView] = useState<ViewMode>(initialRoute.view);
-  const [lang, setLang] = useState<Lang>('zh');
+  const [lang, setLang] = useState<Lang>(() => detectInitialLang());
+
+  useEffect(() => {
+    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    document.title =
+      lang === 'zh'
+        ? 'KISEKI TERMINAL v2 — 奇蹟端末 · 官网 / 安装 / 文档'
+        : 'KISEKI TERMINAL v2 — Universal Anime Terminal Theming Engine';
+    try {
+      window.localStorage.setItem(LANG_STORAGE_KEY, lang);
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [lang]);
   const [activeTheme, setActiveTheme] = useState<ThemeId>(DEFAULT_OPENING_THEME);
   const [layers, setLayers] = useState<LayerState>(ALL_LAYERS_DEFAULT);
   const [profile, setProfile] = useState<ShaderProfile>(prefersReducedMotion ? 'static' : 'balanced');
@@ -497,7 +532,12 @@ export const App: FC = () => {
           }}
           onToggleSplit={() => setNarrowSplit((s) => !s)}
           onCycleShader={() => {
-            const order: ShaderProfile[] = ['static', 'eco', 'balanced', 'ultra'];
+            const declared =
+              KISEKI_BUNDLE.themes[layers.atmosphere].tokens.atmosphere.shader.profiles ?? [
+                'eco',
+                'balanced',
+              ];
+            const order: ShaderProfile[] = ['static', ...declared];
             setProfile((p) => order[(order.indexOf(p) + 1) % order.length]!);
           }}
         />

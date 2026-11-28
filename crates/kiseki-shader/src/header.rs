@@ -1,8 +1,8 @@
 //! `KISEKI_*` macro header generation (RFC-0004 §1.2).
 //!
 //! Every theme-specific constant becomes a preprocessor macro so a single
-//! template covers all three dynamic quality tiers, and so `kiseki bg`,
-//! `kiseki crt` and `kiseki compose` only need to re-emit this header.
+//! template covers every declared dynamic quality tier, and so `kiseki bg`
+//! and `kiseki compose` only need to re-emit this header.
 
 use kiseki_schema::ResolvedTheme;
 
@@ -33,8 +33,6 @@ pub struct HeaderParams {
     pub bg_opacity: f64,
     /// Alpha of the composited background layer, `0.0..=1.0`.
     pub window_alpha: f64,
-    /// Emit `KISEKI_ENABLE_CRT 1`.
-    pub crt: bool,
 }
 
 impl HeaderParams {
@@ -43,7 +41,6 @@ impl HeaderParams {
         Self {
             bg_opacity: theme.wallpaper_opacity.unwrap_or(1.0).clamp(0.0, 1.0),
             window_alpha: theme.window_opacity.clamp(0.0, 1.0),
-            crt: theme.crt_enabled,
         }
     }
 }
@@ -84,10 +81,6 @@ pub fn build_header(theme: &ResolvedTheme, params: HeaderParams, language: Shade
     out.push_str(&format!(
         "#define KISEKI_NARROW_FADE_ASPECT {:.4}\n",
         theme.narrow_fade_aspect()
-    ));
-    out.push_str(&format!(
-        "#define KISEKI_ENABLE_CRT {}\n",
-        u8::from(params.crt)
     ));
 
     // Theme custom params, sorted by name for reproducible output.
@@ -162,7 +155,7 @@ mod tests {
     use kiseki_types::RenderingProfile;
 
     fn theme(profile: RenderingProfile) -> ResolvedTheme {
-        let pack: kiseki_schema::ThemePack = kiseki_schema::ThemePack {
+        let mut pack: kiseki_schema::ThemePack = kiseki_schema::ThemePack {
             manifest: serde_json::from_str(include_str!(
                 "../../../themes/nerv-eva/manifest.json"
             ))
@@ -170,6 +163,18 @@ mod tests {
             tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
                 .unwrap(),
         };
+        if let Some(shader) = pack
+            .tokens
+            .atmosphere
+            .as_mut()
+            .and_then(|atmosphere| atmosphere.shader.as_mut())
+        {
+            shader.profiles = vec![
+                RenderingProfile::Eco,
+                RenderingProfile::Balanced,
+                RenderingProfile::Ultra,
+            ];
+        }
         ResolvedTheme::from_pack(&pack, profile)
     }
 
@@ -186,7 +191,6 @@ mod tests {
             "KISEKI_WINDOW_ALPHA",
             "KISEKI_SAFE_ZONE_END_X",
             "KISEKI_NARROW_FADE_ASPECT",
-            "KISEKI_ENABLE_CRT",
             "KISEKI_PARAM_SCAN_PERIOD_SEC",
             "KISEKI_PARAM_GLITCH_INTERVAL_SEC",
             "KISEKI_PARAM_HEARTBEAT_HZ",
@@ -249,20 +253,19 @@ mod tests {
     }
 
     #[test]
-    fn crt_and_opacity_overrides_reach_the_header() {
+    fn opacity_overrides_reach_the_header() {
         let theme = theme(RenderingProfile::Balanced);
         let header = build_header(
             &theme,
             HeaderParams {
                 bg_opacity: 0.55,
                 window_alpha: 0.9,
-                crt: true,
             },
             ShaderLanguage::Glsl,
         );
         assert!(header.contains("#define KISEKI_BG_OPACITY 0.5500"));
         assert!(header.contains("#define KISEKI_WINDOW_ALPHA 0.9000"));
-        assert!(header.contains("#define KISEKI_ENABLE_CRT 1"));
+        assert!(!header.contains("KISEKI_ENABLE_CRT"));
     }
 
     #[test]

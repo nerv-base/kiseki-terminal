@@ -1,0 +1,15 @@
+id: departure-mono-nf
+displayName: "DepartureMono Nerd Font"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/rektdeckard/departure-mono/main/LICENSE
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: true
+assetPattern: "^DepartureMono\\.zip$"
+filenamePattern: "\\.(otf|ttf)$"
+families:
+  macos: ["DepartureMono Nerd Font","DepartureMono Nerd Font Mono","Departure Mono"]
+  windows: ["DepartureMono Nerd Font","DepartureMono Nerd Font Mono","Departure Mono"]
+  linux: ["DepartureMono Nerd Font","DepartureMono Nerd Font Mono","Departure Mono"]
+postScriptNames: ["DepartureMonoNF-Regular"]

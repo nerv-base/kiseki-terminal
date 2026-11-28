@@ -181,6 +181,10 @@ impl KisekiPaths {
         self.cache.join("fonts.json")
     }
 
+    pub fn font_catalog_cache_file(&self) -> PathBuf {
+        self.cache.join("font-catalog.json")
+    }
+
     /// Path of a generated artefact by its slash-separated relative name.
     pub fn generated(&self, relative: &str) -> PathBuf {
         let mut path = self.generated_dir();

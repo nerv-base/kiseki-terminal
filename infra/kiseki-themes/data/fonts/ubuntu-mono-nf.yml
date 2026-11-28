@@ -1,0 +1,15 @@
+id: ubuntu-mono-nf
+displayName: "UbuntuMono Nerd Font"
+license: UFL-1.0
+licenseUrl: https://ubuntu.com/legal/font-licence
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: false
+assetPattern: "^UbuntuMono\\.zip$"
+filenamePattern: "^UbuntuMonoNerdFont-(Regular|Bold|Italic|BoldItalic)\\.ttf$"
+families:
+  macos: ["UbuntuMono Nerd Font","UbuntuMono Nerd Font Mono","Ubuntu Mono"]
+  windows: ["UbuntuMono Nerd Font","UbuntuMono Nerd Font Mono","Ubuntu Mono"]
+  linux: ["UbuntuMono Nerd Font","UbuntuMono Nerd Font Mono","Ubuntu Mono"]
+postScriptNames: ["UbuntuMonoNF-Regular"]

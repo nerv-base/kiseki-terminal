@@ -4,6 +4,10 @@
   "id": "starlight-8bit",
   "name": "Starlight 8-Bit",
   "subtitle": "星屑 8-Bit · 复古二次元像素夜空",
+  "subtitleI18n": {
+    "zh": "星屑 8-Bit · 复古二次元像素夜空",
+    "en": "Starlight 8-Bit · Retro anime pixel night sky & shooting stars"
+  },
   "version": "2.0.3",
   "appearance": "dark",
   "pairedTheme": null,

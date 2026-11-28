@@ -47,6 +47,7 @@ export const DOC_CHAPTERS_META: DocChapterMeta[] = [
 ];
 
 export const CLI_COMMANDS: Array<[string, string, string]> = [
+  ['kiseki --lang <auto|zh|en>', '全局指定或覆盖 CLI / TUI / 帮助文档显示语言（也可通过 KISEKI_LANG 或 config.toml 配置）', 'Override CLI / TUI / --help display language (also via KISEKI_LANG or config.toml)'],
   ['kiseki init', '交互式初始化向导（支持 --non-interactive / --render-only）', 'Interactive setup wizard (--non-interactive / --render-only)'],
   ['kiseki pick', '方向键交互式主题选择器（实时预览，Esc 零副作用撤回）', 'Interactive TUI picker with live preview & Esc cancel'],
   ['kiseki use <id>', '切换指定主题（支持 --only <adapters> 启用 Tier 2 生态工具）', 'Switch active theme (pass --only <adapters> for Tier 2 opt-in)'],
@@ -56,13 +57,14 @@ export const CLI_COMMANDS: Array<[string, string, string]> = [
   ['kiseki bg <0..1|off|reset>', '调整壁纸透明度、关闭或恢复主题默认值', 'Set wallpaper opacity, disable, or reset'],
   ['kiseki font', '覆盖字体栈或字号，支持 --lock / --unlock 锁定不被主题覆盖', 'Override font stack/size (--lock / --unlock)'],
   ['kiseki status [--json]', '查看当前主题、混搭层、适配器、依赖摘要与产物状态', 'Show active theme, adapters, deps summary & artifacts (--json)'],
-  ['kiseki deps [--json]', '查看外部工具来源（system / vendored / missing）、版本与修复指引', 'Inspect tool sources (system / vendored / missing), versions & remedies'],
-  ['kiseki fonts status', '检查当前主题推荐字体的本机匹配与安装状态', 'Check local font availability and catalog resolution'],
+  ['kiseki deps [install]', '查看外部工具状态，或高并发分片并行下载工具与精简核心字体', 'Inspect tool status, or install tools and trimmed core fonts in parallel'],
+  ['kiseki fonts status|list|install', '检查字体状态、浏览 16+ 开源字体目录或按需并行安装（theme | all | <id>）', 'Check font status, browse the 16+ font catalog, or install in parallel (theme | all | <id>)'],
+  ['kiseki update [check|channel]', '检查并自更新 Kiseki 主程序，或切换 stable / beta 渠道', 'Self-update Kiseki or switch between stable and beta release channels'],
   ['kiseki doctor', '全链路诊断：路径权限、字体、依赖、naga 校验与宿主配置验证', 'Full diagnostics: paths, fonts, deps, naga shaders & host configs'],
   ['kiseki rollback [tx-id]', '回滚到上一次或指定历史事务快照', 'Restore previous or specific atomic transaction snapshot'],
   ['kiseki recover --safe', '安全逃生：强制静态模式、关闭 Shader、修复损坏挂载', 'Safe escape: force static mode, disable shader, repair state'],
   ['kiseki gallery <subcmd>', 'search | info | refresh | sources 浏览社区市场（按热门/下载/Star/最新排序）', 'search | info | refresh | sources — browse Kiseki Gallery by trending/downloads/stars'],
-  ['kiseki theme <subcmd>', 'init | list | info | validate | install <id|path|github:...> | update | remove', 'init | list | info | validate | install <id|path|github:...> | update | remove'],
+  ['kiseki theme <subcmd>', 'init | list | info | validate | install（自动补齐缺失字体）| update | remove', 'init | list | info | validate | install (auto-installs missing fonts) | update | remove'],
   ['kiseki shell-init <shell>', '输出零 fork Shell 初始化脚本（zsh / bash / fish / pwsh）', 'Emit zero-fork shell sync hook (zsh / bash / fish / pwsh)'],
   ['kiseki completions <shell>', '生成 bash / zsh / fish / powershell / elvish 自动补全脚本', 'Generate completions for bash / zsh / fish / powershell / elvish'],
   ['kiseki fetch', '使用当前主题配置渲染 Fastfetch 系统信息卡', 'Render themed Fastfetch system banner'],

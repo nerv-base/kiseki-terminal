@@ -55,10 +55,18 @@ export function buildGalleryIndex(rootDir, now = new Date()) {
       recency: recencyFactor(probed.updatedAt, now.getTime()),
     });
 
+    const descEn = entry.description?.en || probed.description?.en || probed.subtitle || '';
+    const descZh = entry.description?.zh || probed.description?.zh || probed.subtitle || descEn;
+    const description = {
+      ...(descEn ? { en: descEn } : {}),
+      ...(descZh ? { zh: descZh } : {}),
+    };
+
     themes.push({
       id: probed.id,
       name: probed.name,
-      subtitle: entry.description?.en || probed.subtitle || '',
+      subtitle: descEn || descZh || '',
+      description,
       version: probed.version,
       appearance: probed.appearance,
       tags: probed.tags,

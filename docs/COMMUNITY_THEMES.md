@@ -1,8 +1,10 @@
-# Kiseki Terminal v2 — Community Theme Authoring Guide
+# Kiseki Terminal v2 — 社区主题包开发指南
+
+**简体中文** · [English](./COMMUNITY_THEMES.en.md)
 
 本文档说明如何从零创建、校验、调试并在本地安装一套符合 **Kiseki Terminal v2** 规范的主题包。
 
-> **关于社区市场（Kiseki Gallery）**：Kiseki Gallery 随 **`v2.0.0`** 同步上线（完整架构见 [RFC-0006](./rfc/0006-community-theme-gallery.md)）。首次上架只需向独立索引仓 `nerv-base/kiseki-themes` 提交 **1 个独立 YAML 文件 PR**（`data/themes/<id>.yml`），不设仓库创建时长门槛；合入后你只需在自己仓库发 Tag/Release 或推送默认分支，市场定时探测会自动校验并更新，**后续发版永远无需再提 PR**。用户可通过官网 `#gallery`、终端 TUI（`kiseki` 按 `Tab`）或 `kiseki theme install <id>` 一键安装。
+> **关于社区市场（Kiseki Gallery）**：Kiseki Gallery 随 **`v2.0.0`** 同步上线（完整架构见 [RFC-0006](./rfc/0006-community-theme-gallery.md)）。首次上架只需向独立索引仓 `nerv-base/kiseki-themes` 提交 **1 个独立 YAML 文件 PR**（`data/themes/<id>.yml`），**必填中英双语 `description.en` 与 `description.zh`**，不设仓库创建时长门槛；合入后你只需在自己仓库发 Tag/Release 或推送默认分支，市场定时探测会自动校验并更新，**后续发版永远无需再提 PR**。此外也推荐在 `manifest.json` 填写 `subtitleI18n: { "en": "...", "zh": "..." }`，让本地和 `github:` 直装用户同样获得双语简介。用户可通过官网 `#gallery`、终端 TUI（`kiseki` 按 `Tab`）或 `kiseki theme install <id>` 一键安装。
 
 ---
 
@@ -120,7 +122,10 @@ my-theme/
 
 1. **必填 `LICENSE` 与 `CREDITS.md`**：所有主题包都必须包含清晰的许可证和素材署名；`manifest.json` 需填写 `provenance`（`wallpaperOrigin`: `original` | `cc0` | `cc-by` | `licensed` | `none`，`shaderOrigin`: `original` | `mit-adapted` | `none`）。
 2. **禁止侵权素材**：严禁在主题包中打包未经授权的商用插画、动漫截图或无明确许可的第三方壁纸。
-3. **严禁在主题包中塞入字体文件**：`.ttf` / `.otf` / `.woff2` 不在主题包允许扩展名之列。请在 `tokens.json` 的 `typography.families` 中引用 Font Catalog ID（`jetbrains-mono-nf`、`maple-mono-nf-cn`、`departure-mono-nf`、`fusion-pixel-12-zh`）或通用字体族名，引擎会自动按本机已装字体回退匹配。
+3. **严禁在主题包中塞入字体文件**：`.ttf` / `.otf` / `.woff2` 不在主题包允许扩展名之列。请在 `tokens.json` 的 `typography.families` 中引用 Font Catalog ID（或字面字体名 + 目录兜底），**用户执行 `kiseki theme install` 时会自动并行补齐缺失的目录字体，开箱即用**：
+   - **核心 4 套**（随安装器默认预装）：`jetbrains-mono-nf`、`maple-mono-nf-cn`、`departure-mono-nf`、`fusion-pixel-12-zh`
+   - **社区高频按需 12 套**：`fira-code-nf`、`caskaydia-cove-nf`、`hack-nf`、`meslo-lg-nf`、`iosevka-nf`、`victor-mono-nf`、`geist-mono-nf`、`monaspace-neon-nf`、`ubuntu-mono-nf`、`commit-mono-nf`、`lxgw-wenkai-mono`、`sarasa-term-sc`
+   - **收录其他开源字体**：如果你的主题使用了上述列表之外的开源字体（允许 `OFL-1.1` / `MIT` / `Apache-2.0` / `UFL-1.0` / `BSD-3-Clause`），只需在向 `nerv-base/kiseki-themes` 提交主题 PR 时，**在同一个 PR 中顺便新增 `data/fonts/<font-id>.yml`**；CI 门禁会自动校验许可证、裁剪精简字重包并发布至远程 `fonts/catalog.json`，合并后无需等待 CLI 发版即可自动下载生效。
 
 ---
 

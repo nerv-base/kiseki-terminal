@@ -81,6 +81,25 @@ pub fn validate_manifest(manifest: &ThemeManifest) -> ValidationOutcome {
         );
     }
 
+    if let Some(sub_i18n) = &manifest.subtitle_i18n {
+        for (lang_key, value) in [("en", &sub_i18n.en), ("zh", &sub_i18n.zh)] {
+            if let Some(text) = value {
+                if text.chars().count() > 120 {
+                    outcome.error(
+                        "schema.manifest.subtitle-i18n",
+                        format!("subtitleI18n.{lang_key} exceeds 120 characters"),
+                    );
+                }
+                if text.chars().any(char::is_control) {
+                    outcome.error(
+                        "schema.manifest.subtitle-i18n",
+                        format!("subtitleI18n.{lang_key} contains control characters"),
+                    );
+                }
+            }
+        }
+    }
+
     if manifest.authors.is_empty() {
         outcome.error("schema.manifest.authors", "at least one author is required");
     }
@@ -312,6 +331,50 @@ pub fn validate_tokens(tokens: &ThemeTokens) -> ValidationOutcome {
                         outcome.error(
                             "schema.tokens.shader-extension",
                             format!("shader.{label} {path:?} is invalid: {reason}"),
+                        );
+                    }
+                }
+            }
+            if !shader.profiles.is_empty() {
+                if !shader.has_shader() {
+                    outcome.error(
+                        "schema.tokens.shader-profiles",
+                        "shader.profiles requires at least one of shader.glsl or shader.hlsl",
+                    );
+                }
+                let mut seen = BTreeSet::new();
+                for &profile in &shader.profiles {
+                    if !profile.is_dynamic() {
+                        outcome.push(
+                            Diagnostic::error(
+                                "schema.tokens.shader-profiles",
+                                format!(
+                                    "shader.profiles must only list dynamic profiles (eco/balanced/ultra), not '{}'",
+                                    profile.as_str()
+                                ),
+                            )
+                            .with_hint("static and accessibility are always provided by the engine"),
+                        );
+                    } else if !seen.insert(profile) {
+                        outcome.error(
+                            "schema.tokens.shader-profiles",
+                            format!("duplicate shader profile '{}'", profile.as_str()),
+                        );
+                    }
+                }
+                if let Some(default_profile) = shader.default_profile {
+                    if default_profile.is_dynamic() && !shader.profiles.contains(&default_profile) {
+                        outcome.push(
+                            Diagnostic::error(
+                                "schema.tokens.shader-default-profile",
+                                format!(
+                                    "shader.defaultProfile '{}' is not listed in shader.profiles",
+                                    default_profile.as_str()
+                                ),
+                            )
+                            .with_hint(
+                                "add the defaultProfile to shader.profiles or pick one from shader.profiles",
+                            ),
                         );
                     }
                 }
@@ -774,5 +837,28 @@ mod tests {
         manifest.layers.retain(|layer| *layer != LayerKind::Palette);
         let outcome = validate_manifest(&manifest);
         assert!(outcome.has_fatal());
+    }
+
+    #[test]
+    fn shader_profiles_reject_builtin_duplicates_and_mismatched_default() {
+        let mut tokens = nerv_eva_tokens();
+        let shader = tokens.atmosphere.as_mut().unwrap().shader.as_mut().unwrap();
+        shader.profiles = vec![
+            kiseki_types::RenderingProfile::Static,
+            kiseki_types::RenderingProfile::Eco,
+            kiseki_types::RenderingProfile::Eco,
+        ];
+        shader.default_profile = Some(kiseki_types::RenderingProfile::Balanced);
+        let outcome = validate_tokens(&tokens);
+        assert!(outcome.has_fatal());
+        let codes: Vec<&str> = outcome
+            .with_severity(DiagnosticSeverity::Error)
+            .map(|d| d.code.as_str())
+            .collect();
+        assert!(codes.contains(&"schema.tokens.shader-profiles"), "{codes:?}");
+        assert!(
+            codes.contains(&"schema.tokens.shader-default-profile"),
+            "{codes:?}"
+        );
     }
 }

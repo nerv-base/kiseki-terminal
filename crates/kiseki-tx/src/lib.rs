@@ -35,7 +35,7 @@ use kiseki_types::{
 };
 use sha2::{Digest, Sha256};
 
-pub use doctor::{doctor, DoctorCheck, DoctorCheckStatus, DoctorReport};
+pub use doctor::{doctor, doctor_for_lang, DoctorCheck, DoctorCheckStatus, DoctorReport};
 pub use journal::{JournalEntry, JournalManifest, JournalSummary, JOURNAL_SCHEMA_VERSION};
 
 /// Everything that influences a transaction but is not theme data.
@@ -648,7 +648,7 @@ impl<'a> TransactionManager<'a> {
                 Err(error) => {
                     diagnostics.push(Diagnostic::warning(
                         "deps.vendor-zsh",
-                        format!("无法写入 Zsh 插件资源 {}（{error}）", path.display()),
+                        format!("failed to write vendored Zsh plugin {} ({error})", path.display()),
                     ));
                     break;
                 }
@@ -1139,13 +1139,12 @@ impl<'a> TransactionManager<'a> {
             .acquire_lock(&paths.lock_file(), LOCK_TIMEOUT)?;
         let _ = PreviewSession::abort(self.platform, paths)?;
         state.rendering.profile = RenderingProfile::Static;
-        state.rendering.crt = false;
         state.rendering.bg_opacity_override = None;
         Ok(())
     }
 
-    /// Emergency recovery: abort any preview, force static, clear CRT/opacity
-    /// and commit the recovered state.
+    /// Emergency recovery: abort any preview, force static, clear opacity
+    /// overrides and commit the recovered state.
     pub fn recover_safe(&self, state: &mut State) -> Result<()> {
         self.prepare_safe_state(state)?;
         state.commit(self.platform, self.platform.paths())?;
@@ -1901,7 +1900,6 @@ mod tests {
         let fixture = fixture();
         let mut state = initial_state(&fixture.platform);
         state.rendering.profile = RenderingProfile::Ultra;
-        state.rendering.crt = true;
         state.save(&fixture.platform, fixture.platform.paths()).unwrap();
         state.write_gen(&fixture.platform, fixture.platform.paths()).unwrap();
         let manager = TransactionManager::new(&fixture.platform, AdapterRegistry::milestone1());
@@ -1947,11 +1945,10 @@ mod tests {
     }
 
     #[test]
-    fn recover_safe_forces_static_and_clears_crt() {
+    fn recover_safe_forces_static_and_clears_opacity_override() {
         let fixture = fixture();
         let mut state = initial_state(&fixture.platform);
         state.rendering.profile = RenderingProfile::Ultra;
-        state.rendering.crt = true;
         state.rendering.bg_opacity_override = Some(0.4);
         state.save(&fixture.platform, fixture.platform.paths()).unwrap();
         state.write_gen(&fixture.platform, fixture.platform.paths()).unwrap();
@@ -1959,7 +1956,6 @@ mod tests {
         let manager = TransactionManager::new(&fixture.platform, AdapterRegistry::milestone1());
         manager.recover_safe(&mut state).unwrap();
         assert_eq!(state.rendering.profile, RenderingProfile::Static);
-        assert!(!state.rendering.crt);
         assert_eq!(state.rendering.bg_opacity_override, None);
         let loaded = State::load(&fixture.platform, fixture.platform.paths()).unwrap().unwrap();
         assert_eq!(loaded.rendering.profile, RenderingProfile::Static);
@@ -2050,7 +2046,7 @@ mod tests {
         let env = EnvContext::local();
         let state_before = initial_state(&fixture.platform);
         let mut state_after = state_before.clone();
-        state_after.rendering.crt = true;
+        state_after.rendering.bg_opacity_override = Some(0.42);
         let manager = TransactionManager::new(&fixture.platform, AdapterRegistry::milestone1());
         let report = manager
             .apply(request(
@@ -2069,7 +2065,7 @@ mod tests {
             .unwrap()
             .expect("a journal exists");
         assert_eq!(recovered.active_theme, state_before.active_theme);
-        assert!(!recovered.rendering.crt);
+        assert_eq!(recovered.rendering.bg_opacity_override, None);
         assert_eq!(recovered.generation, state_before.generation);
         // Reading the journal never rewrites state.json.
         assert_eq!(fixture.platform.read_bytes(&state_path).unwrap(), before);

@@ -59,30 +59,43 @@ jobs:
             const pull_number = Number('${{ steps.pr.outputs.number }}');
             const headSha = '${{ github.event.workflow_run.head_sha }}';
             const outDir = '/tmp/kiseki-pr-entries';
+            const fontOutDir = '/tmp/kiseki-pr-fonts';
             fs.rmSync(outDir, { recursive: true, force: true });
+            fs.rmSync(fontOutDir, { recursive: true, force: true });
             fs.mkdirSync(outDir, { recursive: true });
+            fs.mkdirSync(fontOutDir, { recursive: true });
 
             const files = await github.paginate(github.rest.pulls.listFiles, {
               owner, repo, pull_number, per_page: 100,
             });
             for (const f of files) {
               if (f.status === 'removed') continue;
-              if (!f.filename.startsWith('data/themes/') || !f.filename.endsWith('.yml')) continue;
+              const isTheme = f.filename.startsWith('data/themes/') && f.filename.endsWith('.yml');
+              const isFont = f.filename.startsWith('data/fonts/') && f.filename.endsWith('.yml');
+              if (!isTheme && !isFont) continue;
               const { data } = await github.rest.repos.getContent({
                 owner, repo, path: f.filename, ref: headSha,
               });
               if (data && 'content' in data) {
                 const buf = Buffer.from(data.content, 'base64');
-                fs.writeFileSync(path.join(outDir, path.basename(f.filename)), buf);
+                const targetDir = isTheme ? outDir : fontOutDir;
+                fs.writeFileSync(path.join(targetDir, path.basename(f.filename)), buf);
               }
             }
 
-      - name: Install latest Kiseki validator binary
+      - name: Install latest Kiseki validator binary and archive tools
         if: steps.pr.outputs.found == 'true'
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq p7zip-full zip unzip
           curl -fsSL https://dl.kisekiterm.dev/install.sh | sh -s -- --skip-fonts
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           echo "$HOME/.config/kiseki/bin" >> "$GITHUB_PATH"
+
+      - name: Validate submitted open-source fonts
+        if: steps.pr.outputs.found == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node scripts/gate-fonts.mjs --fonts-dir /tmp/kiseki-pr-fonts
 
       - name: Validate submitted themes with `kiseki theme validate`
         if: steps.pr.outputs.found == 'true'

@@ -65,8 +65,6 @@ impl Composition {
 pub struct UserOverrides {
     /// `kiseki bg <0.0..1.0>` — overrides wallpaper and shader opacity.
     pub bg_opacity: Option<f64>,
-    /// `kiseki crt on|off`.
-    pub crt: Option<bool>,
     /// When true, a theme switch must not replace the user's font.
     ///
     /// It never suppresses `font_style`/`font_size_pt`: those overrides *are*
@@ -92,7 +90,16 @@ pub struct ResolvedTheme {
     pub id: ThemeId,
     pub name: String,
     pub appearance: Appearance,
+    /// Effective rendering profile applied after matching against the theme's
+    /// declared shader profiles.
     pub profile: RenderingProfile,
+    /// Rendering profile originally requested by the caller/state before any
+    /// per-theme fallback.
+    pub requested_profile: RenderingProfile,
+    /// Dynamic shader profiles declared by the active atmosphere layer.
+    pub declared_shader_profiles: Vec<RenderingProfile>,
+    /// Default rendering profile declared by the active atmosphere layer.
+    pub default_profile: RenderingProfile,
     pub palette: PaletteTokens,
     pub syntax: SyntaxTokens,
     pub diff: DiffTokens,
@@ -105,8 +112,6 @@ pub struct ResolvedTheme {
     pub accessibility_adjusted: bool,
     /// True when a dynamic shader should be mounted.
     pub shader_enabled: bool,
-    /// True when CRT post-processing is layered on.
-    pub crt_enabled: bool,
     /// Effective wallpaper opacity after profile and user overrides.
     pub wallpaper_opacity: Option<f64>,
     /// Effective window opacity after profile and user overrides.
@@ -232,10 +237,35 @@ impl ResolvedTheme {
         let mut accessibility_adjusted = false;
 
         // --- 3. Rendering-profile transform ---------------------------------
-        let mut shader_enabled = profile.is_dynamic();
-        let mut crt_enabled = user.crt.unwrap_or(false);
+        let requested_profile = profile;
+        let declared_shader_profiles = atmosphere
+            .shader
+            .as_ref()
+            .map(|shader| shader.declared_profiles())
+            .unwrap_or_default();
+        let default_profile = atmosphere
+            .shader
+            .as_ref()
+            .filter(|shader| shader.has_shader())
+            .map(|shader| shader.effective_default_profile())
+            .unwrap_or(RenderingProfile::Static);
 
-        if profile.is_accessibility() {
+        let effective_profile = if requested_profile.is_dynamic() {
+            atmosphere
+                .shader
+                .as_ref()
+                .and_then(|shader| shader.resolve_dynamic_profile(requested_profile))
+                .unwrap_or(RenderingProfile::Static)
+        } else {
+            requested_profile
+        };
+        let mut shader_enabled = effective_profile.is_dynamic()
+            && atmosphere
+                .shader
+                .as_ref()
+                .is_some_and(|shader| shader.has_shader());
+
+        if effective_profile.is_accessibility() {
             // Force every required pair to WCAG AAA by lifting OKLCH lightness.
             let adjusted = repair_palette_for_aaa(&mut palette);
             accessibility_adjusted = adjusted;
@@ -246,7 +276,6 @@ impl ResolvedTheme {
             // syntax color must not be the one thing that stays illegible.
             accessibility_adjusted |= repair_layer_colors(&palette, &mut syntax, &mut diff, &mut ui);
             shader_enabled = false;
-            crt_enabled = false;
             // No wallpaper, blur or transparency at all.
             atmosphere.wallpaper = None;
             if let Some(window) = atmosphere.window.as_mut() {
@@ -257,9 +286,8 @@ impl ResolvedTheme {
             }
             atmosphere.shader = None;
         } else if !shader_enabled {
-            // `static`: keep the wallpaper, drop the shader.
+            // `static` (or a shaderless theme): keep the wallpaper, drop the shader.
             atmosphere.shader = None;
-            crt_enabled = false;
         }
 
         // --- 4. Explicit user overrides -------------------------------------
@@ -283,9 +311,6 @@ impl ResolvedTheme {
             // Keep the shader's compositing in sync with the visible wallpaper.
             window_opacity = window_opacity.max(opacity);
         }
-        if let Some(crt) = user.crt {
-            crt_enabled = crt && shader_enabled;
-        }
         // A font lock pins the user's choice: it means "do not let a theme
         // switch replace my font", never "ignore my own override". The
         // overrides below therefore always win over the theme's typography.
@@ -296,17 +321,14 @@ impl ResolvedTheme {
             typography.size_pt = Some(size.clamp(6.0, 36.0));
         }
 
-        // A `static` profile still honours an explicit CRT request only when a
-        // shader is mounted; `recover --safe` relies on that being impossible.
-        if !shader_enabled {
-            crt_enabled = false;
-        }
-
         Self {
             id: pack.manifest.id.clone(),
             name: pack.manifest.name.clone(),
             appearance: pack.manifest.appearance,
-            profile,
+            profile: effective_profile,
+            requested_profile,
+            declared_shader_profiles,
+            default_profile,
             palette,
             syntax,
             diff,
@@ -316,9 +338,28 @@ impl ResolvedTheme {
             overrides,
             accessibility_adjusted,
             shader_enabled,
-            crt_enabled,
             wallpaper_opacity,
             window_opacity,
+        }
+    }
+
+    /// All rendering profiles supported by this resolved theme: engine built-ins
+    /// (`static`, `accessibility`) plus the atmosphere's declared dynamic tiers.
+    pub fn available_profiles(&self) -> Vec<RenderingProfile> {
+        let mut out = Vec::with_capacity(self.declared_shader_profiles.len() + 2);
+        out.push(RenderingProfile::Static);
+        out.extend_from_slice(&self.declared_shader_profiles);
+        out.push(RenderingProfile::Accessibility);
+        out
+    }
+
+    /// Returns `Some((requested, effective))` when the theme does not declare
+    /// `requested` and gracefully fell back to `effective`.
+    pub fn profile_fallback(&self) -> Option<(RenderingProfile, RenderingProfile)> {
+        if self.profile != self.requested_profile {
+            Some((self.requested_profile, self.profile))
+        } else {
+            None
         }
     }
 
@@ -576,10 +617,15 @@ mod tests {
     fn balanced_resolution_mounts_shader_and_wallpaper() {
         let theme = ResolvedTheme::from_pack(&nerv_eva_pack(), RenderingProfile::Balanced);
         assert!(theme.shader_enabled);
+        assert_eq!(theme.profile, RenderingProfile::Balanced);
+        assert_eq!(theme.profile_fallback(), None);
+        assert_eq!(
+            theme.declared_shader_profiles,
+            vec![RenderingProfile::Eco, RenderingProfile::Balanced]
+        );
         assert_eq!(theme.glsl_path(), Some("shaders/live.glsl"));
         assert_eq!(theme.hlsl_path(), Some("shaders/live.hlsl"));
         assert_eq!(theme.wallpaper_path(), Some("assets/wallpaper.png"));
-        assert!(!theme.crt_enabled);
         assert!(!theme.accessibility_adjusted);
     }
 
@@ -589,7 +635,10 @@ mod tests {
         assert!(!theme.shader_enabled);
         assert_eq!(theme.glsl_path(), None);
         assert_eq!(theme.wallpaper_path(), Some("assets/wallpaper.png"));
-        assert!(!theme.crt_enabled);
+        assert_eq!(
+            theme.declared_shader_profiles,
+            vec![RenderingProfile::Eco, RenderingProfile::Balanced]
+        );
     }
 
     #[test]
@@ -599,7 +648,6 @@ mod tests {
         assert_eq!(theme.wallpaper_path(), None);
         assert_eq!(theme.wallpaper_opacity, None);
         assert_eq!(theme.window_opacity, 1.0);
-        assert!(!theme.crt_enabled);
         let window = theme.atmosphere.window.as_ref().unwrap();
         assert!(!window.blur);
         assert!(!window.use_mica);
@@ -649,21 +697,29 @@ mod tests {
     }
 
     #[test]
-    fn crt_requires_a_mounted_shader() {
+    fn undeclared_dynamic_profile_falls_back_gracefully() {
+        // `nerv-eva` declares `["eco", "balanced"]`, so requesting `ultra`
+        // gracefully resolves to `balanced` while preserving the fallback info.
         let pack = nerv_eva_pack();
-        let user = UserOverrides {
-            crt: Some(true),
-            ..Default::default()
-        };
-        let balanced =
-            ResolvedTheme::resolve(&pack, RenderingProfile::Balanced, &Composition::default(), &user, &[])
-                .unwrap();
-        assert!(balanced.crt_enabled);
+        let resolved = ResolvedTheme::from_pack(&pack, RenderingProfile::Ultra);
+        assert_eq!(resolved.requested_profile, RenderingProfile::Ultra);
+        assert_eq!(resolved.profile, RenderingProfile::Balanced);
+        assert_eq!(
+            resolved.profile_fallback(),
+            Some((RenderingProfile::Ultra, RenderingProfile::Balanced))
+        );
+        assert!(resolved.shader_enabled);
 
-        let static_theme =
-            ResolvedTheme::resolve(&pack, RenderingProfile::Static, &Composition::default(), &user, &[])
-                .unwrap();
-        assert!(!static_theme.crt_enabled, "static must never enable CRT");
+        // A shaderless pack always falls back to `static` when dynamic is requested.
+        let mut shaderless = nerv_eva_pack();
+        shaderless.tokens.atmosphere.as_mut().unwrap().shader = None;
+        let resolved = ResolvedTheme::from_pack(&shaderless, RenderingProfile::Balanced);
+        assert_eq!(resolved.profile, RenderingProfile::Static);
+        assert!(!resolved.shader_enabled);
+        assert_eq!(
+            resolved.available_profiles(),
+            vec![RenderingProfile::Static, RenderingProfile::Accessibility]
+        );
     }
 
     #[test]

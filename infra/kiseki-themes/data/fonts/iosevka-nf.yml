@@ -1,0 +1,15 @@
+id: iosevka-nf
+displayName: "Iosevka Nerd Font"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/be5invis/Iosevka/main/LICENSE.md
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: false
+assetPattern: "^Iosevka\\.zip$"
+filenamePattern: "^IosevkaNerdFont-(Regular|Medium|Bold|Italic)\\.ttf$"
+families:
+  macos: ["Iosevka Nerd Font","Iosevka Nerd Font Mono","Iosevka"]
+  windows: ["Iosevka Nerd Font","Iosevka Nerd Font Mono","Iosevka"]
+  linux: ["Iosevka Nerd Font","Iosevka Nerd Font Mono","Iosevka"]
+postScriptNames: ["IosevkaNF-Regular"]

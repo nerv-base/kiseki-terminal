@@ -5,6 +5,7 @@ import type {
   GallerySortKey,
   GalleryThemeEntry,
   GalleryUpdatesPayload,
+  Lang,
 } from '../types/theme';
 
 export const GALLERY_REGISTRY_REPO = 'https://github.com/nerv-base/kiseki-themes';
@@ -15,6 +16,13 @@ export const GALLERY_INDEX_URLS: string[] = [
   'https://nerv-base.github.io/kiseki-themes/index.json',
 ];
 
+/** Resolve a Gallery theme's localized subtitle with safe cross-language fallback. */
+export function resolveGallerySubtitle(item: GalleryThemeEntry, lang: Lang): string {
+  const primary = lang === 'zh' ? item.description?.zh : item.description?.en;
+  const secondary = lang === 'zh' ? item.description?.en : item.description?.zh;
+  return (primary || secondary || item.subtitle || '').trim();
+}
+
 /** Official 4 built-in themes adapted into Gallery cards so the storefront is always rich. */
 export const OFFICIAL_GALLERY_THEMES: GalleryThemeEntry[] = THEME_ORDER.map((id, idx) => {
   const pack = KISEKI_BUNDLE.themes[id];
@@ -22,10 +30,16 @@ export const OFFICIAL_GALLERY_THEMES: GalleryThemeEntry[] = THEME_ORDER.map((id,
   const p = pack.tokens.palette;
   const s = pack.tokens.syntax;
   const pr = pack.tokens.overrides.prompt;
+  const descZh = pack.manifest.subtitleI18n?.zh || pack.manifest.subtitle;
+  const descEn = pack.manifest.subtitleI18n?.en || pack.manifest.subtitle;
   return {
     id,
     name: pack.manifest.name,
-    subtitle: pack.manifest.subtitle,
+    subtitle: descEn || descZh,
+    description: {
+      en: descEn,
+      zh: descZh,
+    },
     version: pack.manifest.version,
     appearance: 'dark',
     tags: ['official', 'built-in', 'live-shader', meta.shortEn.toLowerCase()],
@@ -39,7 +53,11 @@ export const OFFICIAL_GALLERY_THEMES: GalleryThemeEntry[] = THEME_ORDER.map((id,
     capabilities: {
       hasWallpaper: Boolean(pack.wallpaperUrl),
       hasShader: Boolean(pack.shaderGlsl),
-      shaderProfiles: ['eco', 'balanced', 'ultra'],
+      shaderProfiles: pack.shaderGlsl
+        ? (pack.tokens.atmosphere.shader.profiles?.length
+            ? pack.tokens.atmosphere.shader.profiles
+            : ['eco', 'balanced'])
+        : [],
       wcagGrade: 'AA',
     },
     metrics: {
@@ -156,6 +174,8 @@ export function filterAndSortGallery(
         item.id,
         item.name,
         item.subtitle,
+        item.description?.en ?? '',
+        item.description?.zh ?? '',
         item.repo,
         ...item.tags,
         ...item.authors.map((a) => a.name),

@@ -1,0 +1,15 @@
+id: sarasa-term-sc
+displayName: "Sarasa Term SC"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/be5invis/Sarasa-Gothic/main/LICENSE
+upstreamRepo: be5invis/Sarasa-Gothic
+version: "1.0.44"
+tag: v1.0.44
+core: false
+assetPattern: "^SarasaTermSC-TTF-1\\.0\\.44\\.7z$"
+filenamePattern: "^SarasaTermSC-(Regular|Bold|Italic|BoldItalic)\\.ttf$"
+families:
+  macos: ["Sarasa Term SC","更纱黑体 Term SC","Sarasa Mono SC"]
+  windows: ["Sarasa Term SC","更纱黑体 Term SC","Sarasa Mono SC"]
+  linux: ["Sarasa Term SC","更纱黑体 Term SC","Sarasa Mono SC"]
+postScriptNames: ["Sarasa-Term-SC-Regular"]

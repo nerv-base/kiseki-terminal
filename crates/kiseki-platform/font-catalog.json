@@ -1,16 +1,19 @@
 {
-  "version": 1,
-  "generatedAt": "2026-11-26",
+  "version": 2,
+  "generatedAt": "2026-11-28",
   "fonts": [
     {
       "id": "jetbrains-mono-nf",
       "displayName": "JetBrainsMono Nerd Font",
       "license": "OFL-1.1",
-      "version": "3.3.0",
+      "licenseUrl": "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/master/OFL.txt",
+      "version": "3.5.1",
+      "core": true,
+      "filenamePattern": "^JetBrainsMonoNerdFont-(Regular|Medium|Bold|Italic)\\.ttf$",
       "families": {
-        "macos": ["JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrainsMonoNF"],
-        "windows": ["JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrainsMonoNF"],
-        "linux": ["JetBrainsMono Nerd Font", "JetBrainsMono NF", "JetBrainsMonoNF"]
+        "macos": ["JetBrainsMono Nerd Font", "JetBrainsMono Nerd Font Mono", "JetBrainsMonoNF"],
+        "windows": ["JetBrainsMono Nerd Font", "JetBrainsMono Nerd Font Mono", "JetBrainsMonoNF"],
+        "linux": ["JetBrainsMono Nerd Font", "JetBrainsMono Nerd Font Mono", "JetBrainsMonoNF"]
       },
       "postScriptNames": ["JetBrainsMonoNF-Regular"],
       "download": {
@@ -23,15 +26,18 @@
       "id": "maple-mono-nf-cn",
       "displayName": "Maple Mono NF CN",
       "license": "OFL-1.1",
-      "version": "7.5",
+      "licenseUrl": "https://raw.githubusercontent.com/subframe7536/maple-font/variable/OFL.txt",
+      "version": "7.9",
+      "core": true,
+      "filenamePattern": "-(Regular|Medium|Bold|Italic)\\.ttf$",
       "families": {
         "macos": ["Maple Mono NF CN", "Maple Mono NF"],
         "windows": ["Maple Mono NF CN", "Maple Mono NF"],
         "linux": ["Maple Mono NF CN", "Maple Mono NF"]
       },
-      "postScriptNames": ["MapleMono-NF-CN-Regular", "MapleMonoNF-CN-Regular"],
+      "postScriptNames": ["MapleMonoNF-CN-Regular", "MapleMono-NF-CN-Regular"],
       "download": {
-        "url": "https://github.com/subframe7536/maple-font/releases/download/v7.5/MapleMono-NF-CN.zip",
+        "url": "https://github.com/subframe7536/maple-font/releases/download/v7.9/MapleMono-NF-CN.zip",
         "fileName": "MapleMono-NF-CN.zip",
         "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
       }
@@ -40,13 +46,16 @@
       "id": "departure-mono-nf",
       "displayName": "DepartureMono Nerd Font",
       "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/rektdeckard/departure-mono/main/LICENSE",
       "version": "1.1.0",
+      "core": true,
+      "filenamePattern": "\\.(otf|ttf)$",
       "families": {
-        "macos": ["DepartureMono Nerd Font", "DepartureMono NF", "DepartureMonoNF", "Departure Mono"],
-        "windows": ["DepartureMono Nerd Font", "DepartureMono NF", "DepartureMonoNF", "Departure Mono"],
-        "linux": ["DepartureMono Nerd Font", "DepartureMono NF", "DepartureMonoNF", "Departure Mono"]
+        "macos": ["DepartureMono Nerd Font", "DepartureMono Nerd Font Mono", "Departure Mono"],
+        "windows": ["DepartureMono Nerd Font", "DepartureMono Nerd Font Mono", "Departure Mono"],
+        "linux": ["DepartureMono Nerd Font", "DepartureMono Nerd Font Mono", "Departure Mono"]
       },
-      "postScriptNames": ["DepartureMonoNF", "DepartureMonoNF-Regular"],
+      "postScriptNames": ["DepartureMonoNF-Regular"],
       "download": {
         "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/DepartureMono.zip",
         "fileName": "DepartureMono.zip",
@@ -57,7 +66,10 @@
       "id": "fusion-pixel-12-zh",
       "displayName": "Fusion Pixel 12px Mono zh-Hans",
       "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/TakWolf/fusion-pixel-font/master/LICENSE-OFL",
       "version": "2026.11.10",
+      "core": true,
+      "filenamePattern": "(zh_hans|ja)\\.ttf$",
       "families": {
         "macos": ["Fusion Pixel 12px Mono zh-Hans", "Fusion Pixel 12px Mono ja", "Fusion Pixel 12px Monospaced zh_hans", "Fusion Pixel 12px Monospaced"],
         "windows": ["Fusion Pixel 12px Mono zh-Hans", "Fusion Pixel 12px Mono ja", "Fusion Pixel 12px Monospaced zh_hans", "Fusion Pixel 12px Monospaced"],
@@ -67,6 +79,246 @@
       "download": {
         "url": "https://github.com/TakWolf/fusion-pixel-font/releases/download/2026.11.10/fusion-pixel-font-12px-monospaced-ttf-v2026.11.10.zip",
         "fileName": "fusion-pixel-font-12px-monospaced-ttf-v2026.11.10.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "fira-code-nf",
+      "displayName": "FiraCode Nerd Font",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/tonsky/FiraCode/master/LICENSE",
+      "version": "3.3.0",
+      "core": false,
+      "filenamePattern": "^FiraCodeNerdFont-(Regular|Medium|Bold|Retina)\\.ttf$",
+      "families": {
+        "macos": ["FiraCode Nerd Font", "FiraCode Nerd Font Mono", "Fira Code"],
+        "windows": ["FiraCode Nerd Font", "FiraCode Nerd Font Mono", "Fira Code"],
+        "linux": ["FiraCode Nerd Font", "FiraCode Nerd Font Mono", "Fira Code"]
+      },
+      "postScriptNames": ["FiraCodeNF-Reg", "FiraCodeNFM-Reg"],
+      "download": {
+        "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/FiraCode.zip",
+        "fileName": "FiraCode.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "caskaydia-cove-nf",
+      "displayName": "CaskaydiaCove Nerd Font",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/microsoft/cascadia-code/main/LICENSE",
+      "version": "3.3.0",
+      "core": false,
+      "filenamePattern": "^CaskaydiaCoveNerdFont-(Regular|Bold|Italic|BoldItalic)\\.ttf$",
+      "families": {
+        "macos": ["CaskaydiaCove Nerd Font", "CaskaydiaCove Nerd Font Mono", "Cascadia Code"],
+        "windows": ["CaskaydiaCove Nerd Font", "CaskaydiaCove Nerd Font Mono", "Cascadia Code"],
+        "linux": ["CaskaydiaCove Nerd Font", "CaskaydiaCove Nerd Font Mono", "Cascadia Code"]
+      },
+      "postScriptNames": ["CaskaydiaCoveNF-Regular"],
+      "download": {
+        "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/CascadiaCode.zip",
+        "fileName": "CascadiaCode.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "hack-nf",
+      "displayName": "Hack Nerd Font",
+      "license": "MIT",
+      "licenseUrl": "https://raw.githubusercontent.com/source-foundry/Hack/master/LICENSE.md",
+      "version": "3.3.0",
+      "core": false,
+      "filenamePattern": "^HackNerdFont-(Regular|Bold|Italic|BoldItalic)\\.ttf$",
+      "families": {
+        "macos": ["Hack Nerd Font", "Hack Nerd Font Mono", "Hack"],
+        "windows": ["Hack Nerd Font", "Hack Nerd Font Mono", "Hack"],
+        "linux": ["Hack Nerd Font", "Hack Nerd Font Mono", "Hack"]
+      },
+      "postScriptNames": ["HackNF-Regular"],
+      "download": {
+        "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/Hack.zip",
+        "fileName": "Hack.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "meslo-lg-nf",
+      "displayName": "MesloLGS Nerd Font",
+      "license": "Apache-2.0",
+      "licenseUrl": "https://www.apache.org/licenses/LICENSE-2.0.txt",
+      "version": "3.3.0",
+      "core": false,
+      "filenamePattern": "^MesloLGSNerdFont-(Regular|Bold|Italic|BoldItalic)\\.ttf$",
+      "families": {
+        "macos": ["MesloLGS Nerd Font", "MesloLGS Nerd Font Mono", "MesloLGS NF"],
+        "windows": ["MesloLGS Nerd Font", "MesloLGS Nerd Font Mono", "MesloLGS NF"],
+        "linux": ["MesloLGS Nerd Font", "MesloLGS Nerd Font Mono", "MesloLGS NF"]
+      },
+      "postScriptNames": ["MesloLGSNF-Regular"],
+      "download": {
+        "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/Meslo.zip",
+        "fileName": "Meslo.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "iosevka-nf",
+      "displayName": "Iosevka Nerd Font",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/be5invis/Iosevka/main/LICENSE.md",
+      "version": "3.3.0",
+      "core": false,
+      "filenamePattern": "^IosevkaNerdFont-(Regular|Medium|Bold|Italic)\\.ttf$",
+      "families": {
+        "macos": ["Iosevka Nerd Font", "Iosevka Nerd Font Mono", "Iosevka"],
+        "windows": ["Iosevka Nerd Font", "Iosevka Nerd Font Mono", "Iosevka"],
+        "linux": ["Iosevka Nerd Font", "Iosevka Nerd Font Mono", "Iosevka"]
+      },
+      "postScriptNames": ["IosevkaNF-Regular"],
+      "download": {
+        "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/Iosevka.zip",
+        "fileName": "Iosevka.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "victor-mono-nf",
+      "displayName": "VictorMono Nerd Font",
+      "license": "MIT",
+      "licenseUrl": "https://raw.githubusercontent.com/rubjo/victor-mono/master/LICENSE",
+      "version": "3.3.0",
+      "core": false,
+      "filenamePattern": "^VictorMonoNerdFont-(Regular|Medium|Bold|Italic)\\.ttf$",
+      "families": {
+        "macos": ["VictorMono Nerd Font", "VictorMono Nerd Font Mono", "Victor Mono"],
+        "windows": ["VictorMono Nerd Font", "VictorMono Nerd Font Mono", "Victor Mono"],
+        "linux": ["VictorMono Nerd Font", "VictorMono Nerd Font Mono", "Victor Mono"]
+      },
+      "postScriptNames": ["VictorMonoNF-Regular"],
+      "download": {
+        "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/VictorMono.zip",
+        "fileName": "VictorMono.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "geist-mono-nf",
+      "displayName": "GeistMono Nerd Font",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/vercel/geist-font/main/LICENSE.txt",
+      "version": "3.3.0",
+      "core": false,
+      "filenamePattern": "^GeistMonoNerdFont-(Regular|Medium|Bold|SemiBold)\\.otf$",
+      "families": {
+        "macos": ["GeistMono Nerd Font", "GeistMono Nerd Font Mono", "Geist Mono"],
+        "windows": ["GeistMono Nerd Font", "GeistMono Nerd Font Mono", "Geist Mono"],
+        "linux": ["GeistMono Nerd Font", "GeistMono Nerd Font Mono", "Geist Mono"]
+      },
+      "postScriptNames": ["GeistMonoNF-Regular"],
+      "download": {
+        "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/GeistMono.zip",
+        "fileName": "GeistMono.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "monaspace-neon-nf",
+      "displayName": "MonaspiceNe Nerd Font",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/githubnext/monaspace/main/LICENSE",
+      "version": "3.3.0",
+      "core": false,
+      "filenamePattern": "^MonaspiceNeNerdFont-(Regular|Medium|Bold|Italic)\\.otf$",
+      "families": {
+        "macos": ["MonaspiceNe Nerd Font", "MonaspiceNe Nerd Font Mono", "Monaspace Neon"],
+        "windows": ["MonaspiceNe Nerd Font", "MonaspiceNe Nerd Font Mono", "Monaspace Neon"],
+        "linux": ["MonaspiceNe Nerd Font", "MonaspiceNe Nerd Font Mono", "Monaspace Neon"]
+      },
+      "postScriptNames": ["MonaspiceNeNF-Regular"],
+      "download": {
+        "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/Monaspace.zip",
+        "fileName": "Monaspace.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "ubuntu-mono-nf",
+      "displayName": "UbuntuMono Nerd Font",
+      "license": "UFL-1.0",
+      "licenseUrl": "https://ubuntu.com/legal/font-licence",
+      "version": "3.3.0",
+      "core": false,
+      "filenamePattern": "^UbuntuMonoNerdFont-(Regular|Bold|Italic|BoldItalic)\\.ttf$",
+      "families": {
+        "macos": ["UbuntuMono Nerd Font", "UbuntuMono Nerd Font Mono", "Ubuntu Mono"],
+        "windows": ["UbuntuMono Nerd Font", "UbuntuMono Nerd Font Mono", "Ubuntu Mono"],
+        "linux": ["UbuntuMono Nerd Font", "UbuntuMono Nerd Font Mono", "Ubuntu Mono"]
+      },
+      "postScriptNames": ["UbuntuMonoNF-Regular"],
+      "download": {
+        "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/UbuntuMono.zip",
+        "fileName": "UbuntuMono.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "commit-mono-nf",
+      "displayName": "CommitMono Nerd Font",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/eigilnikolajsen/commit-mono/main/LICENSE",
+      "version": "3.3.0",
+      "core": false,
+      "filenamePattern": "^CommitMonoNerdFont-(Regular|Bold|Italic|BoldItalic)\\.otf$",
+      "families": {
+        "macos": ["CommitMono Nerd Font", "CommitMono Nerd Font Mono", "CommitMono"],
+        "windows": ["CommitMono Nerd Font", "CommitMono Nerd Font Mono", "CommitMono"],
+        "linux": ["CommitMono Nerd Font", "CommitMono Nerd Font Mono", "CommitMono"]
+      },
+      "postScriptNames": ["CommitMonoNF-Regular"],
+      "download": {
+        "url": "https://github.com/ryanoasis/nerd-fonts/releases/download/v3.3.0/CommitMono.zip",
+        "fileName": "CommitMono.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "lxgw-wenkai-mono",
+      "displayName": "LXGW WenKai Mono",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/lxgw/LxgwWenKai/main/OFL.txt",
+      "version": "1.530",
+      "core": false,
+      "filenamePattern": "^LXGWWenKaiMono-(Regular|Medium)\\.ttf$",
+      "families": {
+        "macos": ["LXGW WenKai Mono", "霞鹜文楷等宽"],
+        "windows": ["LXGW WenKai Mono", "霞鹜文楷等宽"],
+        "linux": ["LXGW WenKai Mono", "霞鹜文楷等宽"]
+      },
+      "postScriptNames": ["LXGWWenKaiMono-Regular"],
+      "download": {
+        "url": "https://github.com/lxgw/LxgwWenKai/releases/download/v1.530/LXGWWenKaiMono-Regular.ttf",
+        "fileName": "LXGWWenKaiMono-Regular.ttf",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "sarasa-term-sc",
+      "displayName": "Sarasa Term SC",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/be5invis/Sarasa-Gothic/main/LICENSE",
+      "version": "1.0.44",
+      "core": false,
+      "filenamePattern": "^SarasaTermSC-(Regular|Bold|Italic|BoldItalic)\\.ttf$",
+      "families": {
+        "macos": ["Sarasa Term SC", "更纱黑体 Term SC", "Sarasa Mono SC"],
+        "windows": ["Sarasa Term SC", "更纱黑体 Term SC", "Sarasa Mono SC"],
+        "linux": ["Sarasa Term SC", "更纱黑体 Term SC", "Sarasa Mono SC"]
+      },
+      "postScriptNames": ["Sarasa-Term-SC-Regular"],
+      "download": {
+        "url": "https://github.com/be5invis/Sarasa-Gothic/releases/download/v1.0.44/SarasaTermSC-TTF-1.0.44.7z",
+        "fileName": "SarasaTermSC-TTF-1.0.44.7z",
         "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
       }
     }

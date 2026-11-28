@@ -37,12 +37,12 @@ pub const MAX_IMAGE_HEADER_BYTES: usize = 64 * 1024;
 /// Largest width or height a pack image may declare.
 pub const MAX_IMAGE_DIMENSION: u32 = 8192;
 /// Bump whenever validation rules or cache serialization change.
-const VALIDATION_CACHE_VERSION: u32 = 1;
+const VALIDATION_CACHE_VERSION: u32 = 2;
 
 /// Which rendering profiles `naga` should validate during a pack check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ValidationScope {
-    /// Full install/audit gate: validate `eco`, `balanced`, and `ultra`.
+    /// Full install/audit gate: validate every dynamic profile declared by the theme.
     AllProfiles,
     /// Runtime load gate: validate only the active profile (skips `naga` for `static`/`accessibility`).
     Profile(RenderingProfile),
@@ -589,19 +589,16 @@ pub(crate) fn validate_theme_dir_with_assets(
 
     let pack_diagnostics = validation.diagnostics.clone();
 
-    // --- 6. Shaders: validate all profiles or only the active profile -------
-    let profiles: &[RenderingProfile] = match scope {
-        ValidationScope::AllProfiles => &[
-            RenderingProfile::Eco,
-            RenderingProfile::Balanced,
-            RenderingProfile::Ultra,
-        ],
-        ValidationScope::Profile(ref profile) => std::slice::from_ref(profile),
+    // --- 6. Shaders: validate declared profiles or only the active profile ---
+    let declared_profiles = pack.declared_shader_profiles();
+    let profiles: Vec<RenderingProfile> = match scope {
+        ValidationScope::AllProfiles => declared_profiles.clone(),
+        ValidationScope::Profile(profile) => vec![profile],
     };
     let mut validated_profiles = Vec::with_capacity(profiles.len());
-    for &profile in profiles {
+    for profile in profiles {
         let theme = ResolvedTheme::from_pack(&pack, profile);
-        if scope == ValidationScope::AllProfiles || theme.shader_enabled {
+        if theme.shader_enabled {
             if let Some(path) = theme.glsl_path() {
                 match glsl.as_deref() {
                     Some(template) => {
@@ -649,6 +646,7 @@ pub(crate) fn validate_theme_dir_with_assets(
             write_validation_cache(
                 path,
                 scope,
+                &declared_profiles,
                 validated_profiles,
                 validation.file_count,
                 validation.total_bytes,
@@ -673,6 +671,7 @@ fn read_validation_cache(path: &Path) -> Option<CachedValidation> {
 fn write_validation_cache(
     path: &Path,
     scope: ValidationScope,
+    declared_profiles: &[RenderingProfile],
     validated_profiles: Vec<RenderingProfile>,
     file_count: usize,
     total_bytes: u64,
@@ -700,13 +699,9 @@ fn write_validation_cache(
             entry.validated_profiles.push(profile);
         }
     }
-    if [
-        RenderingProfile::Eco,
-        RenderingProfile::Balanced,
-        RenderingProfile::Ultra,
-    ]
-    .iter()
-    .all(|profile| entry.validated_profiles.contains(profile))
+    if declared_profiles
+        .iter()
+        .all(|profile| entry.validated_profiles.contains(profile))
     {
         entry.all_profiles = true;
     }
@@ -1182,8 +1177,8 @@ mod tests {
         assert_eq!(validation.file_count, 9);
         assert!(validation.total_bytes > 0);
         assert!(validation.contrast.as_ref().unwrap().is_compliant());
-        // 3 profiles x 2 languages, no shader at static.
-        assert_eq!(validation.shader_reports.len(), 6);
+        // 2 declared dynamic profiles (`eco`, `balanced`) x 2 languages, no shader at static.
+        assert_eq!(validation.shader_reports.len(), 4);
         assert!(validation.shader_reports.iter().all(kiseki_shader::ShaderReport::is_ok));
         assert_eq!(
             validation.pack.unwrap().manifest.id.as_str(),
@@ -1562,7 +1557,7 @@ mod tests {
         assert!(hit.is_valid());
         assert_eq!(cache_file.metadata().unwrap().modified().unwrap(), mtime_before);
 
-        // Requesting AllProfiles misses the single-profile cache, runs all 6 reports,
+        // Requesting AllProfiles misses the single-profile cache, runs all 4 declared reports,
         // and upgrades the cache entry.
         let upgraded = validate_theme_dir_cached(
             pack.path(),
@@ -1572,7 +1567,7 @@ mod tests {
         )
         .unwrap();
         assert!(upgraded.is_valid());
-        assert_eq!(upgraded.shader_reports.len(), 6);
+        assert_eq!(upgraded.shader_reports.len(), 4);
 
         // Mutating a single byte of tokens.json must change the key and reject invalid JSON.
         let tokens_path = pack.path().join("tokens.json");

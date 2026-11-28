@@ -24,12 +24,12 @@ jobs:
         with:
           node-version: 22
       - run: node scripts/generate-readme.mjs
-      - name: Commit updated README if changed
+      - name: Commit updated READMEs if changed
         run: |
-          if [ -n "$(git status --porcelain README.md)" ]; then
+          if [ -n "$(git status --porcelain README.md README.zh.md)" ]; then
             git config user.name "kiseki-bot"
             git config user.email "bot@kisekiterm.dev"
-            git add README.md
-            git commit -m "chore: regenerate theme listing"
+            git add README.md README.zh.md
+            git commit -m "chore: regenerate bilingual theme listing"
             git push
           fi

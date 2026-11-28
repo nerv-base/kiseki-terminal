@@ -40,6 +40,23 @@
       "maxLength": 120,
       "pattern": "^[^\\r\\n\\t\\u0000-\\u001F]*$"
     },
+    "subtitleI18n": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional bilingual subtitles (en / zh) for Kiseki CLI, TUI and Gallery.",
+      "properties": {
+        "en": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[^\\r\\n\\t\\u0000-\\u001F]*$"
+        },
+        "zh": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[^\\r\\n\\t\\u0000-\\u001F]*$"
+        }
+      }
+    },
     "version": {
       "type": "string",
       "pattern": "^(0|[1-9]\\d*)\\.(0|[1-9]\\d*)\\.(0|[1-9]\\d*)(?:-[0-9A-Za-z.-]+)?$"

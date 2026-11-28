@@ -1,0 +1,15 @@
+id: geist-mono-nf
+displayName: "GeistMono Nerd Font"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/vercel/geist-font/main/LICENSE.txt
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: false
+assetPattern: "^GeistMono\\.zip$"
+filenamePattern: "^GeistMonoNerdFont-(Regular|Medium|Bold|SemiBold)\\.otf$"
+families:
+  macos: ["GeistMono Nerd Font","GeistMono Nerd Font Mono","Geist Mono"]
+  windows: ["GeistMono Nerd Font","GeistMono Nerd Font Mono","Geist Mono"]
+  linux: ["GeistMono Nerd Font","GeistMono Nerd Font Mono","Geist Mono"]
+postScriptNames: ["GeistMonoNF-Regular"]

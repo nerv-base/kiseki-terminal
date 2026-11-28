@@ -7,7 +7,7 @@
 //! is surfaced directly on the main screen (ADR-006).
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use kiseki_types::{KisekiError, PromptPolicy, RenderingProfile, Result};
+use kiseki_types::{KisekiError, Lang, PromptPolicy, RenderingProfile, Result};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -197,6 +197,7 @@ pub(crate) fn run(input: InitWizardInput) -> Result<Option<InitWizardChoices>> {
 
 fn draw_wizard(frame: &mut Frame<'_>, session: &InitWizardSession, ascii_only: bool) {
     let area = frame.area();
+    let lang = session.input.lang;
     let swatch = session
         .current_theme()
         .map(|item| item.swatch)
@@ -214,7 +215,10 @@ fn draw_wizard(frame: &mut Frame<'_>, session: &InitWizardSession, ascii_only: b
                     .fg(swatch.r_accent())
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(" · 一键初始化 ", Style::default().fg(swatch.r_fg())),
+            Span::styled(
+                lang.pick(" · 一键初始化 ", " · Quick Setup "),
+                Style::default().fg(swatch.r_fg()),
+            ),
         ]))
         .title_bottom(
             Line::from(Span::styled(
@@ -228,8 +232,11 @@ fn draw_wizard(frame: &mut Frame<'_>, session: &InitWizardSession, ascii_only: b
     frame.render_widget(outer, area);
 
     if inner.height < 8 || inner.width < 28 {
-        let msg = Paragraph::new("按 Enter 立即应用默认配置，按 Esc 取消")
-            .style(Style::default().fg(swatch.r_fg()));
+        let msg = Paragraph::new(lang.pick(
+            "按 Enter 立即应用默认配置，按 Esc 取消",
+            "Press Enter to apply defaults, or Esc to cancel",
+        ))
+        .style(Style::default().fg(swatch.r_fg()));
         frame.render_widget(msg, inner);
         return;
     }
@@ -254,11 +261,20 @@ fn draw_wizard(frame: &mut Frame<'_>, session: &InitWizardSession, ascii_only: b
     }
 
     let hint = if session.customize_open {
-        "↑/↓ 选主题 · Enter 立即应用 · m 档位 · p Prompt · a 别名 · r 只读 · c 收起"
+        lang.pick(
+            "↑/↓ 选主题 · Enter 立即应用 · m 档位 · p Prompt · a 别名 · r 只读 · c 收起",
+            "↑/↓ theme · Enter apply · m tier · p prompt · a alias · r readonly · c hide",
+        )
     } else if session.input.user_prompt_config {
-        "↑/↓ 选主题 · p 切换 Prompt 策略 · Enter 立即开始 · c 自定义选项 · Esc 取消"
+        lang.pick(
+            "↑/↓ 选主题 · p 切换 Prompt 策略 · Enter 立即开始 · c 自定义选项 · Esc 取消",
+            "↑/↓ theme · p prompt policy · Enter start · c customize · Esc cancel",
+        )
     } else {
-        "↑/↓ 选主题 · Enter 立即开始使用 · c 展开自定义选项 · Esc 取消"
+        lang.pick(
+            "↑/↓ 选主题 · Enter 立即开始使用 · c 展开自定义选项 · Esc 取消",
+            "↑/↓ pick theme · Enter apply · c customize · Esc cancel",
+        )
     };
     let footer = Paragraph::new(Line::from(vec![
         Span::raw(" "),
@@ -381,6 +397,7 @@ fn draw_setup_column(
         })
         .collect();
 
+    let lang = session.input.lang;
     let list = List::new(items)
         .block(
             Block::default()
@@ -388,7 +405,10 @@ fn draw_setup_column(
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(swatch.r_accent()))
                 .title(Span::styled(
-                    " 选择首发主题（按 Enter 直接生效） ",
+                    lang.pick(
+                        " 选择首发主题（按 Enter 直接生效） ",
+                        " Pick Starter Theme (Enter to apply) ",
+                    ),
                     Style::default()
                         .fg(swatch.r_fg())
                         .add_modifier(Modifier::BOLD),
@@ -406,25 +426,31 @@ fn draw_setup_column(
         .input
         .detected_terminal
         .as_deref()
-        .unwrap_or("自动探测");
+        .unwrap_or(lang.pick("自动探测", "auto-detect"));
     let shell = session
         .input
         .detected_shell
         .as_deref()
         .and_then(|s| s.rsplit('/').next())
-        .unwrap_or("当前 Shell");
+        .unwrap_or(lang.pick("当前 Shell", "current shell"));
     let mode = if session.render_only {
         "render-only"
     } else {
-        "非侵入自动挂载"
+        lang.pick("非侵入自动挂载", "non-invasive mount")
     };
     let mut summary_lines = vec![Line::from(vec![
         Span::styled("✓ ", Style::default().fg(swatch.r_green())),
         Span::styled(
-            format!(
-                "环境: {terminal} · {shell} · 档位 {} · {mode}",
-                profile_label(session.profile)
-            ),
+            match lang {
+                Lang::Zh => format!(
+                    "环境: {terminal} · {shell} · 档位 {} · {mode}",
+                    profile_label(session.profile, lang)
+                ),
+                Lang::En => format!(
+                    "Env: {terminal} · {shell} · Tier {} · {mode}",
+                    profile_label(session.profile, lang)
+                ),
+            },
             Style::default().fg(swatch.r_fg()),
         ),
     ])];
@@ -432,7 +458,10 @@ fn draw_setup_column(
         summary_lines.push(Line::from(vec![
             Span::styled("✦ ", Style::default().fg(swatch.r_star())),
             Span::styled(
-                "检测到 v1 旧版配置 — 确认后将自动备份、清理旧钩子并迁移偏好",
+                lang.pick(
+                    "检测到 v1 旧版配置 — 确认后将自动备份、清理旧钩子并迁移偏好",
+                    "Legacy v1 config found — auto backup, cleanup & migrate on confirm",
+                ),
                 Style::default().fg(swatch.r_yellow()),
             ),
         ]));
@@ -444,7 +473,7 @@ fn draw_setup_column(
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(swatch.r_surface()))
                 .title(Span::styled(
-                    " 智能默认 ",
+                    lang.pick(" 智能默认 ", " Smart Defaults "),
                     Style::default().fg(swatch.r_muted()),
                 )),
         )
@@ -453,16 +482,20 @@ fn draw_setup_column(
 
     // 3. Conditional Prompt choice when user already has OMP/Starship (ADR-006)
     if sections[2].height > 0 {
-        let prompt_bar = Paragraph::new(prompt_policy_line(session.prompt_policy, swatch)).block(
-            Block::default()
-                .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(swatch.r_yellow()))
-                .title(Span::styled(
-                    " 检测到已有 Prompt 配置（按 p 切换） ",
-                    Style::default().fg(swatch.r_yellow()),
-                )),
-        );
+        let prompt_bar = Paragraph::new(prompt_policy_line(session.prompt_policy, swatch, lang))
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .border_type(BorderType::Rounded)
+                    .border_style(Style::default().fg(swatch.r_yellow()))
+                    .title(Span::styled(
+                        lang.pick(
+                            " 检测到已有 Prompt 配置（按 p 切换） ",
+                            " Existing Prompt Detected (press p to cycle) ",
+                        ),
+                        Style::default().fg(swatch.r_yellow()),
+                    )),
+            );
         frame.render_widget(prompt_bar, sections[2]);
     }
 
@@ -471,40 +504,52 @@ fn draw_setup_column(
         let lines = vec![
             Line::from(vec![
                 Span::styled(" [m] ", Style::default().fg(swatch.r_accent())),
-                Span::styled("渲染档位: ", Style::default().fg(swatch.r_muted())),
                 Span::styled(
-                    profile_label(session.profile),
+                    lang.pick("渲染档位: ", "Render tier: "),
+                    Style::default().fg(swatch.r_muted()),
+                ),
+                Span::styled(
+                    profile_label(session.profile, lang),
                     Style::default().fg(swatch.r_fg()),
                 ),
             ]),
             Line::from(vec![
                 Span::styled(" [p] ", Style::default().fg(swatch.r_accent())),
-                Span::styled("Prompt : ", Style::default().fg(swatch.r_muted())),
                 Span::styled(
-                    prompt_label(session.prompt_policy),
+                    lang.pick("Prompt : ", "Prompt     : "),
+                    Style::default().fg(swatch.r_muted()),
+                ),
+                Span::styled(
+                    prompt_label(session.prompt_policy, lang),
                     Style::default().fg(swatch.r_fg()),
                 ),
             ]),
             Line::from(vec![
                 Span::styled(" [a] ", Style::default().fg(swatch.r_accent())),
-                Span::styled("短别名  : ", Style::default().fg(swatch.r_muted())),
+                Span::styled(
+                    lang.pick("短别名  : ", "Aliases    : "),
+                    Style::default().fg(swatch.r_muted()),
+                ),
                 Span::styled(
                     if session.aliases {
-                        "开启 theme / themes"
+                        lang.pick("开启 theme / themes", "On (theme / themes)")
                     } else {
-                        "关闭（推荐，仅用 kiseki）"
+                        lang.pick("关闭（推荐，仅用 kiseki）", "Off (recommended, use kiseki)")
                     },
                     Style::default().fg(swatch.r_fg()),
                 ),
             ]),
             Line::from(vec![
                 Span::styled(" [r] ", Style::default().fg(swatch.r_accent())),
-                Span::styled("写入模式: ", Style::default().fg(swatch.r_muted())),
+                Span::styled(
+                    lang.pick("写入模式: ", "Write mode : "),
+                    Style::default().fg(swatch.r_muted()),
+                ),
                 Span::styled(
                     if session.render_only {
-                        "render-only（不改宿主配置）"
+                        lang.pick("render-only（不改宿主配置）", "render-only (no host edits)")
                     } else {
-                        "正常托管（自动兼容软链接）"
+                        lang.pick("正常托管（自动兼容软链接）", "Managed (symlink-safe)")
                     },
                     Style::default().fg(swatch.r_fg()),
                 ),
@@ -516,7 +561,7 @@ fn draw_setup_column(
                 .border_type(BorderType::Rounded)
                 .border_style(Style::default().fg(swatch.r_secondary()))
                 .title(Span::styled(
-                    " 自定义选项（按 c 收起） ",
+                    lang.pick(" 自定义选项（按 c 收起） ", " Customize (c to hide) "),
                     Style::default().fg(swatch.r_secondary()),
                 )),
         );
@@ -524,7 +569,7 @@ fn draw_setup_column(
     }
 }
 
-fn prompt_policy_line(policy: PromptPolicy, swatch: &ThemeSwatch) -> Line<'static> {
+fn prompt_policy_line(policy: PromptPolicy, swatch: &ThemeSwatch, lang: Lang) -> Line<'static> {
     let opt = |target: PromptPolicy, label: &'static str| {
         if policy == target {
             Span::styled(
@@ -542,27 +587,41 @@ fn prompt_policy_line(policy: PromptPolicy, swatch: &ThemeSwatch) -> Line<'stati
     };
     Line::from(vec![
         Span::raw(" "),
-        opt(PromptPolicy::PaletteOnly, "仅注入配色（保留原布局）"),
-        opt(PromptPolicy::ManagedTemplate, "备份并启用官方模板"),
-        opt(PromptPolicy::Disabled, "跳过"),
+        opt(
+            PromptPolicy::PaletteOnly,
+            lang.pick("仅注入配色（保留原布局）", "Palette only"),
+        ),
+        opt(
+            PromptPolicy::ManagedTemplate,
+            lang.pick("备份并启用官方模板", "Full template"),
+        ),
+        opt(PromptPolicy::Disabled, lang.pick("跳过", "Skip")),
     ])
 }
 
-fn profile_label(profile: RenderingProfile) -> &'static str {
-    match profile {
-        RenderingProfile::Static => "Static（纯静态零 GPU）",
-        RenderingProfile::Eco => "Eco（低功耗轻特效）",
-        RenderingProfile::Balanced => "Balanced（推荐 60fps）",
-        RenderingProfile::Ultra => "Ultra（全特效）",
-        RenderingProfile::Accessibility => "Accessibility（高对比无动画）",
+fn profile_label(profile: RenderingProfile, lang: Lang) -> &'static str {
+    match (profile, lang) {
+        (RenderingProfile::Static, Lang::Zh) => "Static（纯静态零 GPU）",
+        (RenderingProfile::Static, Lang::En) => "Static (no GPU)",
+        (RenderingProfile::Eco, Lang::Zh) => "Eco（低功耗轻特效）",
+        (RenderingProfile::Eco, Lang::En) => "Eco (low power)",
+        (RenderingProfile::Balanced, Lang::Zh) => "Balanced（推荐 60fps）",
+        (RenderingProfile::Balanced, Lang::En) => "Balanced (60fps)",
+        (RenderingProfile::Ultra, Lang::Zh) => "Ultra（全特效）",
+        (RenderingProfile::Ultra, Lang::En) => "Ultra (full FX)",
+        (RenderingProfile::Accessibility, Lang::Zh) => "Accessibility（高对比无动画）",
+        (RenderingProfile::Accessibility, Lang::En) => "Accessibility (no motion)",
     }
 }
 
-fn prompt_label(policy: PromptPolicy) -> &'static str {
-    match policy {
-        PromptPolicy::PaletteOnly => "仅注入配色（保留原布局）",
-        PromptPolicy::ManagedTemplate => "启用主题完整模板",
-        PromptPolicy::Disabled => "跳过 Prompt 管理",
+fn prompt_label(policy: PromptPolicy, lang: Lang) -> &'static str {
+    match (policy, lang) {
+        (PromptPolicy::PaletteOnly, Lang::Zh) => "仅注入配色（保留原布局）",
+        (PromptPolicy::PaletteOnly, Lang::En) => "Palette only (keep layout)",
+        (PromptPolicy::ManagedTemplate, Lang::Zh) => "启用主题完整模板",
+        (PromptPolicy::ManagedTemplate, Lang::En) => "Theme managed template",
+        (PromptPolicy::Disabled, Lang::Zh) => "跳过 Prompt 管理",
+        (PromptPolicy::Disabled, Lang::En) => "Skip prompt management",
     }
 }
 
@@ -583,6 +642,7 @@ mod tests {
             default_render_only: false,
             default_theme: Some("nerv-eva".into()),
             default_profile: None,
+            lang: Lang::Zh,
         }
     }
 

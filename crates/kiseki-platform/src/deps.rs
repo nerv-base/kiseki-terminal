@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use kiseki_types::OsKind;
+use kiseki_types::{Lang, OsKind};
 use serde::Serialize;
 
 use crate::Platform;
@@ -13,6 +13,7 @@ pub const FASTFETCH_VERSION: &str = "2.71.0";
 pub const JETBRAINS_MONO_NF_TAG: &str = "v3.5.1";
 
 pub const INSTALLER_REMEDY: &str = "重跑安装脚本（见 https://kisekiterm.dev）";
+pub const INSTALLER_REMEDY_EN: &str = "Rerun the installer (see https://kisekiterm.dev)";
 
 pub const SYNTAX_HIGHLIGHTING_PATHS: &[&str] = &[
     "/opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh",
@@ -65,7 +66,9 @@ pub struct ToolSpec {
     pub brew_package: Option<&'static str>,
     pub version_range: VersionRange,
     pub capability: &'static str,
+    pub capability_en: &'static str,
     pub remedy: &'static str,
+    pub remedy_en: &'static str,
     pub installer_asset: bool,
 }
 
@@ -76,7 +79,9 @@ pub const TOOLS: &[ToolSpec] = &[
         brew_package: Some("oh-my-posh"),
         version_range: VersionRange::TemplateApi(3),
         capability: "主题 Prompt",
+        capability_en: "Themed Prompt",
         remedy: INSTALLER_REMEDY,
+        remedy_en: INSTALLER_REMEDY_EN,
         installer_asset: true,
     },
     ToolSpec {
@@ -85,7 +90,9 @@ pub const TOOLS: &[ToolSpec] = &[
         brew_package: Some("fastfetch"),
         version_range: VersionRange::Major(2),
         capability: "主题系统信息卡",
+        capability_en: "Themed System Card",
         remedy: INSTALLER_REMEDY,
+        remedy_en: INSTALLER_REMEDY_EN,
         installer_asset: true,
     },
     ToolSpec {
@@ -94,7 +101,9 @@ pub const TOOLS: &[ToolSpec] = &[
         brew_package: None,
         version_range: VersionRange::Unrestricted,
         capability: "文件列表配色",
+        capability_en: "File Listing Colors",
         remedy: "安装 eza（Homebrew 使用 `brew install eza`）",
+        remedy_en: "Install eza (`brew install eza` on Homebrew)",
         installer_asset: false,
     },
     ToolSpec {
@@ -103,7 +112,9 @@ pub const TOOLS: &[ToolSpec] = &[
         brew_package: None,
         version_range: VersionRange::Unrestricted,
         capability: "文件预览配色",
+        capability_en: "File Preview Colors",
         remedy: "安装 bat（Homebrew 使用 `brew install bat`）",
+        remedy_en: "Install bat (`brew install bat` on Homebrew)",
         installer_asset: false,
     },
     ToolSpec {
@@ -112,7 +123,9 @@ pub const TOOLS: &[ToolSpec] = &[
         brew_package: None,
         version_range: VersionRange::Unrestricted,
         capability: "模糊搜索配色",
+        capability_en: "Fuzzy Finder Colors",
         remedy: "安装 fzf（Homebrew 使用 `brew install fzf`）",
+        remedy_en: "Install fzf (`brew install fzf` on Homebrew)",
         installer_asset: false,
     },
     ToolSpec {
@@ -121,7 +134,9 @@ pub const TOOLS: &[ToolSpec] = &[
         brew_package: None,
         version_range: VersionRange::Unrestricted,
         capability: "目录跳转",
+        capability_en: "Smart Directory Jump",
         remedy: "安装 zoxide（Homebrew 使用 `brew install zoxide`）",
+        remedy_en: "Install zoxide (`brew install zoxide` on Homebrew)",
         installer_asset: false,
     },
     ToolSpec {
@@ -130,7 +145,9 @@ pub const TOOLS: &[ToolSpec] = &[
         brew_package: Some("zsh-syntax-highlighting"),
         version_range: VersionRange::Unrestricted,
         capability: "Zsh 语法高亮",
+        capability_en: "Zsh Syntax Highlighting",
         remedy: "运行 `kiseki init`",
+        remedy_en: "Run `kiseki init`",
         installer_asset: false,
     },
     ToolSpec {
@@ -139,7 +156,9 @@ pub const TOOLS: &[ToolSpec] = &[
         brew_package: Some("zsh-autosuggestions"),
         version_range: VersionRange::Unrestricted,
         capability: "Zsh 自动建议",
+        capability_en: "Zsh Autosuggestions",
         remedy: "运行 `kiseki init`",
+        remedy_en: "Run `kiseki init`",
         installer_asset: false,
     },
 ];
@@ -274,20 +293,33 @@ impl Summary {
             incompatible,
         }
     }
+
+    pub fn format(&self, lang: Lang) -> String {
+        match lang {
+            Lang::Zh => format!(
+                "{} 项已就绪 · {} 项缺失 · {} 项版本不兼容",
+                self.ready, self.missing, self.incompatible
+            ),
+            Lang::En => format!(
+                "{} ready · {} missing · {} incompatible",
+                self.ready, self.missing, self.incompatible
+            ),
+        }
+    }
 }
 
 impl std::fmt::Display for Summary {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "{} 项已就绪 · {} 项缺失 · {} 项版本不兼容",
-            self.ready, self.missing, self.incompatible
-        )
+        f.write_str(&self.format(Lang::Zh))
     }
 }
 
 pub fn probe_all(platform: &dyn Platform) -> Vec<ToolProbe> {
-    probe_all_cached(platform, false, |_, _| None, |_, _, _| {})
+    probe_all_for_lang(platform, Lang::Zh)
+}
+
+pub fn probe_all_for_lang(platform: &dyn Platform, lang: Lang) -> Vec<ToolProbe> {
+    probe_all_cached_for_lang(platform, false, lang, |_, _| None, |_, _, _| {})
 }
 
 /// Probes every tool in [`TOOLS`], allowing callers to cache `--version`
@@ -296,6 +328,17 @@ pub fn probe_all(platform: &dyn Platform) -> Vec<ToolProbe> {
 pub fn probe_all_cached(
     platform: &dyn Platform,
     summary_only: bool,
+    lookup_version: impl FnMut(&ToolSpec, &Path) -> Option<Option<String>>,
+    store_version: impl FnMut(&ToolSpec, &Path, Option<&str>),
+) -> Vec<ToolProbe> {
+    probe_all_cached_for_lang(platform, summary_only, Lang::Zh, lookup_version, store_version)
+}
+
+/// Localized variant of [`probe_all_cached`].
+pub fn probe_all_cached_for_lang(
+    platform: &dyn Platform,
+    summary_only: bool,
+    lang: Lang,
     mut lookup_version: impl FnMut(&ToolSpec, &Path) -> Option<Option<String>>,
     mut store_version: impl FnMut(&ToolSpec, &Path, Option<&str>),
 ) -> Vec<ToolProbe> {
@@ -306,6 +349,7 @@ pub fn probe_all_cached(
                 platform,
                 tool,
                 summary_only,
+                lang,
                 &mut lookup_version,
                 &mut store_version,
             )
@@ -383,13 +427,14 @@ fn known_path_applicable(os: OsKind, path: &str) -> bool {
 
 #[cfg(test)]
 fn probe(platform: &dyn Platform, tool: &ToolSpec) -> ToolProbe {
-    probe_with(platform, tool, false, &mut |_, _| None, &mut |_, _, _| {})
+    probe_with(platform, tool, false, Lang::Zh, &mut |_, _| None, &mut |_, _, _| {})
 }
 
 fn probe_with(
     platform: &dyn Platform,
     tool: &ToolSpec,
     summary_only: bool,
+    lang: Lang,
     lookup_version: &mut dyn FnMut(&ToolSpec, &Path) -> Option<Option<String>>,
     store_version: &mut dyn FnMut(&ToolSpec, &Path, Option<&str>),
 ) -> ToolProbe {
@@ -430,16 +475,21 @@ fn probe_with(
     let (status, path) = found.map_or((ToolStatus::Missing, None), |(status, path)| {
         (status, Some(path))
     });
+    let base_remedy = lang.pick(tool.remedy, tool.remedy_en);
     let remedy = if compatible == Some(false) && status == ToolStatus::System {
-        "安装兼容的 fastfetch 2.x（PATH 中的版本优先）".to_string()
-    } else if tool.installer_asset {
-        format!(
-            "{}，或运行 `brew install {}`",
-            tool.remedy,
-            tool.brew_package.unwrap_or(tool.id)
+        lang.pick(
+            "安装兼容的 fastfetch 2.x（PATH 中的版本优先）",
+            "Install a compatible fastfetch 2.x (PATH takes priority)",
         )
+        .to_string()
+    } else if tool.installer_asset {
+        let pkg = tool.brew_package.unwrap_or(tool.id);
+        match lang {
+            Lang::Zh => format!("{base_remedy}，或运行 `brew install {pkg}`"),
+            Lang::En => format!("{base_remedy}, or run `brew install {pkg}`"),
+        }
     } else {
-        tool.remedy.to_string()
+        base_remedy.to_string()
     };
     ToolProbe {
         tool_id: tool.id,
@@ -447,7 +497,7 @@ fn probe_with(
         version,
         path,
         remedy,
-        capability: tool.capability,
+        capability: lang.pick(tool.capability, tool.capability_en),
         compatible,
     }
 }

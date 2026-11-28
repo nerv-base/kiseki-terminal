@@ -57,6 +57,7 @@ impl Sandbox {
             .env("KISEKI_PWSH_PROFILE", self.path("profile.ps1"))
             .env("KISEKI_WT_SETTINGS", self.path("wt-settings.json"))
             .env("NO_COLOR", "1")
+            .env("KISEKI_AUTO_FONTS", "0")
             .env("KISEKI_APPEARANCE", "dark")
             .env("KISEKI_POWER_SOURCE", "ac");
         command
@@ -99,20 +100,36 @@ fn version_and_help_are_available() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(stdout.contains("kiseki 2.0.0"), "{stdout}");
 
-    let output = sandbox.run_ok(&["--help"]);
+    let output = sandbox.run_ok(&["--lang", "zh", "--help"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    for command in ["use", "pick", "status", "compose", "profile", "doctor", "theme", "shell-init"] {
+    for command in ["use", "pick", "status", "compose", "profile", "doctor", "theme", "update", "shell-init"] {
         assert!(stdout.contains(command), "help is missing {command}:\n{stdout}");
     }
-    assert!(stdout.contains("打印帮助信息"), "root help missing Chinese help flag:\n{stdout}");
-    assert!(stdout.contains("打印版本信息"), "root help missing Chinese version flag:\n{stdout}");
+    assert!(stdout.contains("显示帮助信息"), "root help missing Chinese help flag:\n{stdout}");
+    assert!(stdout.contains("显示版本信息"), "root help missing Chinese version flag:\n{stdout}");
     assert!(!stdout.contains("Print help"), "root help leaked English Print help:\n{stdout}");
     assert!(!stdout.contains("Print version"), "root help leaked English Print version:\n{stdout}");
 
-    let sub_output = sandbox.run_ok(&["use", "--help"]);
-    let sub_stdout = String::from_utf8_lossy(&sub_output.stdout);
-    assert!(sub_stdout.contains("打印帮助信息"), "{sub_stdout}");
-    assert!(!sub_stdout.contains("Print help"), "{sub_stdout}");
+    for sub in [
+        &["--lang", "zh", "use", "--help"][..],
+        &["--lang", "zh", "compose", "--help"][..],
+        &["--lang", "zh", "theme", "--help"][..],
+        &["--lang", "zh", "theme", "install", "--help"][..],
+        &["--lang", "zh", "gallery", "search", "--help"][..],
+        &["--lang", "zh", "update", "--help"][..],
+        &["--lang", "zh", "update", "channel", "--help"][..],
+        &["--lang", "zh", "migrate", "--help"][..],
+    ] {
+        let sub_output = sandbox.run_ok(sub);
+        let sub_stdout = String::from_utf8_lossy(&sub_output.stdout);
+        assert!(sub_stdout.contains("显示帮助信息"), "{sub:?}:\n{sub_stdout}");
+        assert!(!sub_stdout.contains("Print help"), "{sub:?}:\n{sub_stdout}");
+    }
+
+    let en_output = sandbox.run_ok(&["--lang", "en", "--help"]);
+    let en_stdout = String::from_utf8_lossy(&en_output.stdout);
+    assert!(en_stdout.contains("Print help"), "{en_stdout}");
+    assert!(en_stdout.contains("Print version"), "{en_stdout}");
 }
 
 #[test]
@@ -281,7 +298,7 @@ fn theme_validate_passes_for_the_official_pack() {
     assert_eq!(json["valid"], true);
     assert_eq!(json["files"], 9);
     let shaders = json["shaders"].as_array().unwrap();
-    assert_eq!(shaders.len(), 6);
+    assert_eq!(shaders.len(), 4);
     assert!(shaders.iter().all(|summary| summary.as_str().unwrap().contains("ok")));
 }
 
@@ -331,7 +348,7 @@ fn shell_init_is_zero_fork_and_completions_are_generated() {
 #[test]
 fn recover_safe_forces_static_profile() {
     let sandbox = Sandbox::new();
-    sandbox.run_ok(&["use", "nerv-eva", "--profile", "ultra", "--render-only", "--quiet"]);
+    sandbox.run_ok(&["use", "nerv-eva", "--profile", "eco", "--render-only", "--quiet"]);
     let json = sandbox.json(&["recover", "--safe", "--json"]);
     assert_eq!(json["state"]["rendering"]["profile"], "static");
     let status = sandbox.json(&["status", "--json"]);
@@ -344,20 +361,25 @@ fn recover_safe_forces_static_profile() {
 }
 
 #[test]
-fn profile_live_crt_bg_and_font_round_trip_through_state() {
+fn profile_live_bg_and_font_round_trip_through_state() {
     let sandbox = Sandbox::new();
     sandbox.run_ok(&["use", "nerv-eva", "--render-only", "--quiet"]);
-    sandbox.run_ok(&["profile", "ultra", "--render-only", "--quiet"]);
+    sandbox.run_ok(&["profile", "eco", "--render-only", "--quiet"]);
+    let profile_json = sandbox.json(&["profile", "--json"]);
+    assert_eq!(profile_json["profile"], "eco");
     assert_eq!(
-        sandbox.json(&["profile", "--json"])["profile"],
-        "ultra"
+        profile_json["declaredShaderProfiles"],
+        serde_json::json!(["eco", "balanced"])
     );
-    sandbox.run_ok(&["crt", "on", "--render-only", "--quiet"]);
+    assert_eq!(
+        profile_json["availableProfiles"],
+        serde_json::json!(["static", "eco", "balanced", "accessibility"])
+    );
     sandbox.run_ok(&["bg", "0.55", "--render-only", "--quiet"]);
     sandbox.run_ok(&["font", "JetBrainsMono Nerd Font", "14", "--render-only", "--quiet"]);
     let state = sandbox.json(&["status", "--json"]);
-    assert_eq!(state["state"]["rendering"]["profile"], "ultra");
-    assert_eq!(state["state"]["rendering"]["crt"], true);
+    assert_eq!(state["state"]["rendering"]["profile"], "eco");
+    assert!(state["state"]["rendering"].get("crt").is_none());
     assert_eq!(state["state"]["rendering"]["bgOpacityOverride"], 0.55);
     assert_eq!(
         state["state"]["typography"]["sizeOverridePt"],
@@ -463,7 +485,6 @@ fn migrate_detects_plans_and_applies_a_v1_installation() {
     let applied = sandbox.json(&["migrate", "--apply", "--json"]);
     assert_eq!(applied["applied"], true);
     assert_eq!(applied["state"]["activeTheme"], "nerv-eva");
-    assert_eq!(applied["state"]["rendering"]["crt"], true);
     assert_eq!(applied["state"]["rendering"]["bgOpacityOverride"], 0.42);
     let zshrc = fs::read_to_string(sandbox.path(".zshrc")).unwrap();
     assert!(zshrc.contains("# user"));
@@ -770,7 +791,7 @@ fn doctor_json_exits_nonzero_with_one_document_when_blocking() {
 #[test]
 fn recover_safe_starts_with_a_corrupt_state_file() {
     let sandbox = Sandbox::new();
-    sandbox.run_ok(&["use", "nerv-eva", "--profile", "ultra", "--render-only", "--quiet"]);
+    sandbox.run_ok(&["use", "nerv-eva", "--profile", "eco", "--render-only", "--quiet"]);
     fs::write(sandbox.kiseki_home().join("state.json"), "{ not json").unwrap();
     let json = sandbox.json(&["recover", "--safe", "--json"]);
     assert_eq!(json["state"]["rendering"]["profile"], "static");
@@ -926,7 +947,7 @@ fn recover_safe_fails_when_the_generated_config_is_read_only() {
         "use",
         "nerv-eva",
         "--profile",
-        "ultra",
+        "balanced",
         "--render-only",
         "--quiet",
     ]);
@@ -1244,9 +1265,9 @@ fn theme_install_dry_run_rejects_an_invalid_pack_with_one_json_document() {
 #[test]
 fn rollback_after_recover_safe_restores_previous_profile() {
     let sandbox = Sandbox::new();
-    sandbox.run_ok(&["use", "nerv-eva", "--profile", "ultra", "--render-only", "--quiet"]);
+    sandbox.run_ok(&["use", "nerv-eva", "--profile", "eco", "--render-only", "--quiet"]);
     let before = sandbox.json(&["status", "--json"]);
-    assert_eq!(before["state"]["rendering"]["profile"], "ultra");
+    assert_eq!(before["state"]["rendering"]["profile"], "eco");
 
     sandbox.run_ok(&["recover", "--safe", "--render-only", "--quiet"]);
     let recovered = sandbox.json(&["status", "--json"]);
@@ -1254,7 +1275,7 @@ fn rollback_after_recover_safe_restores_previous_profile() {
 
     sandbox.run_ok(&["rollback", "--quiet"]);
     let restored = sandbox.json(&["status", "--json"]);
-    assert_eq!(restored["state"]["rendering"]["profile"], "ultra");
+    assert_eq!(restored["state"]["rendering"]["profile"], "eco");
 }
 
 #[cfg(unix)]
@@ -1419,7 +1440,14 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
     cfg_keys.sort();
     assert_eq!(
         cfg_keys,
-        ["aliases", "fontLocked", "promptPolicy", "renderOnly"]
+        [
+            "aliases",
+            "autoUpdateCheck",
+            "fontLocked",
+            "promptPolicy",
+            "renderOnly",
+            "updateChannel",
+        ]
     );
     assert_eq!(plain_json["theme"]["id"], "nerv-eva");
     assert_eq!(plain_json["theme"]["name"], "NERV UNIT-02");
@@ -1460,7 +1488,7 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
         ])
     );
 
-    let plain_txt = String::from_utf8(sandbox.run_ok(&["status"]).stdout).unwrap();
+    let plain_txt = String::from_utf8(sandbox.run_ok(&["--lang", "zh", "status"]).stdout).unwrap();
     for expected in [
         "▸ 当前状态",
         "主题             NERV UNIT-02 (nerv-eva, 暗色 (dark))",
@@ -1473,6 +1501,20 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
         assert!(plain_txt.contains(expected), "missing {expected:?} in:\n{plain_txt}");
     }
     assert!(!plain_txt.contains("按层混搭"));
+
+    let plain_en = String::from_utf8(sandbox.run_ok(&["--lang", "en", "status"]).stdout).unwrap();
+    for expected in [
+        "▸ Current Status",
+        "Theme                NERV UNIT-02 (nerv-eva, dark)",
+        "Render Profile       Balanced (recommended)",
+        "▸ Environment",
+        "▸ Terminals & Adapters",
+        "▸ Compiled Artifacts",
+        "· generated/ghostty.conf",
+    ] {
+        assert!(plain_en.contains(expected), "missing {expected:?} in:\n{plain_en}");
+    }
+    assert!(!plain_en.contains("Composition"));
 
     sandbox.run_ok(&[
         "compose",
@@ -1497,12 +1539,70 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
     assert_eq!(composed_json["theme"]["wallpaperOpacity"], 0.42);
     assert_eq!(composed_json["theme"]["windowOpacity"], 0.94);
 
-    let composed_txt = String::from_utf8(sandbox.run_ok(&["status"]).stdout).unwrap();
+    let composed_txt =
+        String::from_utf8(sandbox.run_ok(&["--lang", "zh", "status"]).stdout).unwrap();
     assert!(
         composed_txt.contains(
             "按层混搭         palette=kyoto-sakura · atmosphere=shinkai-rain · typography=base"
         ),
         "missing composition line in:\n{composed_txt}"
+    );
+    let composed_en =
+        String::from_utf8(sandbox.run_ok(&["--lang", "en", "status"]).stdout).unwrap();
+    assert!(
+        composed_en.contains(
+            "Composition          palette=kyoto-sakura · atmosphere=shinkai-rain · typography=base"
+        ),
+        "missing EN composition line in:\n{composed_en}"
+    );
+}
+
+#[test]
+fn bilingual_help_theme_list_and_config_lang_work() {
+    let sandbox = Sandbox::new();
+
+    let help_en = String::from_utf8(sandbox.run_ok(&["--lang", "en", "--help"]).stdout).unwrap();
+    assert!(help_en.contains("Universal anime-aesthetic terminal theming engine"), "{help_en}");
+    assert!(help_en.contains("Quickstart:"), "{help_en}");
+    assert!(help_en.contains("Switch the active theme"), "{help_en}");
+
+    let help_zh = String::from_utf8(sandbox.run_ok(&["--lang", "zh", "--help"]).stdout).unwrap();
+    assert!(help_zh.contains("终端生态统一视觉与沉浸式主题引擎"), "{help_zh}");
+    assert!(help_zh.contains("快速开始:"), "{help_zh}");
+    assert!(help_zh.contains("切换当前主题"), "{help_zh}");
+
+    let themes_en =
+        String::from_utf8(sandbox.run_ok(&["--lang", "en", "theme", "list"]).stdout).unwrap();
+    assert!(themes_en.contains("Installed Themes"), "{themes_en}");
+    assert!(
+        themes_en.contains("Tactical crimson-amber HUD"),
+        "expected English bundled tagline:\n{themes_en}"
+    );
+
+    let themes_zh =
+        String::from_utf8(sandbox.run_ok(&["--lang", "zh", "theme", "list"]).stdout).unwrap();
+    assert!(themes_zh.contains("已安装主题"), "{themes_zh}");
+    assert!(
+        themes_zh.contains("战术蓝图暗红橙"),
+        "expected Chinese bundled tagline:\n{themes_zh}"
+    );
+
+    // Persisted `lang` in config.toml governs subsequent runs without `--lang`.
+    sandbox.run_ok(&["--lang", "en", "init", "--non-interactive", "--render-only"]);
+    let auto_status = String::from_utf8(
+        sandbox
+            .command()
+            .env_remove("KISEKI_LANG")
+            .env("LC_ALL", "zh_CN.UTF-8")
+            .arg("status")
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .unwrap();
+    assert!(
+        auto_status.contains("▸ Current Status"),
+        "config.toml lang=en should override system LC_ALL:\n{auto_status}"
     );
 }
 
@@ -2097,4 +2197,98 @@ fn gallery_search_info_install_archive_and_update_end_to_end() {
     assert_eq!(update_json["updates"][0]["status"], "updated");
     assert_eq!(update_json["updates"][0]["fromVersion"], "1.0.0");
     assert_eq!(update_json["updates"][0]["toVersion"], "1.1.0");
+}
+
+#[test]
+fn theme_info_supports_optional_id_and_postfix_syntax() {
+    let sandbox = Sandbox::new();
+    sandbox.run_ok(&["use", "kyoto-sakura", "--render-only", "--quiet"]);
+
+    // `kiseki theme info` (no theme ID) inspects the active theme.
+    let active_info = sandbox.json(&["theme", "info", "--json"]);
+    assert_eq!(active_info["active"], true);
+    assert_eq!(active_info["manifest"]["id"], "kyoto-sakura");
+    assert_eq!(
+        active_info["profiles"]["declaredShaderProfiles"],
+        serde_json::json!(["eco", "balanced"])
+    );
+    assert_eq!(
+        active_info["profiles"]["availableProfiles"],
+        serde_json::json!(["static", "eco", "balanced", "accessibility"])
+    );
+    assert_eq!(active_info["profiles"]["defaultProfile"], "balanced");
+
+    // `kiseki theme <theme-id> info` and `kiseki theme info <theme-id>` produce the same info.
+    let postfix = sandbox.json(&["theme", "nerv-eva", "info", "--json"]);
+    let prefix = sandbox.json(&["theme", "info", "nerv-eva", "--json"]);
+    assert_eq!(postfix, prefix);
+    assert_eq!(postfix["active"], false);
+    assert_eq!(postfix["manifest"]["id"], "nerv-eva");
+    assert_eq!(postfix["shader"]["glsl"], "shaders/live.glsl");
+    assert_eq!(postfix["shader"]["hlsl"], "shaders/live.hlsl");
+
+    // Human-readable output includes declared profiles and shader info.
+    let human = sandbox.run_ok(&["theme", "nerv-eva", "info", "--lang", "zh"]);
+    let text = String::from_utf8_lossy(&human.stdout);
+    assert!(text.contains("NERV UNIT-02"), "{text}");
+    assert!(text.contains("balanced"), "{text}");
+    assert!(text.contains("eco"), "{text}");
+    assert!(!text.contains("ultra"), "undeclared ultra must not appear:\n{text}");
+}
+
+#[test]
+fn declared_shader_profiles_enforce_selection_and_fallback_across_themes() {
+    let sandbox = Sandbox::new();
+    sandbox.run_ok(&["use", "nerv-eva", "--render-only", "--quiet"]);
+
+    // `nerv-eva` only declares `eco` + `balanced`: requesting `ultra` explicitly fails clearly.
+    let rejected = sandbox.run(&["profile", "ultra", "--render-only"]);
+    assert!(!rejected.status.success());
+    let stderr = String::from_utf8_lossy(&rejected.stderr);
+    assert!(stderr.contains("ultra") && stderr.contains("balanced"), "{stderr}");
+
+    // `crt` command is removed.
+    let crt = sandbox.run(&["crt", "on"]);
+    assert!(!crt.status.success());
+
+    // Create and install a community pack that explicitly declares `ultra`.
+    let ultra_dir = sandbox.dir.path().join("ultra-pack");
+    sandbox.run_ok(&[
+        "theme",
+        "init",
+        "ultra-pack",
+        "--dir",
+        ultra_dir.to_str().unwrap(),
+        "--with-shader",
+        "--quiet",
+    ]);
+    let tokens_path = ultra_dir.join("tokens.json");
+    let mut tokens: Value =
+        serde_json::from_str(&fs::read_to_string(&tokens_path).unwrap()).unwrap();
+    tokens["atmosphere"]["shader"]["profiles"] = serde_json::json!(["eco", "balanced", "ultra"]);
+    fs::write(&tokens_path, serde_json::to_string_pretty(&tokens).unwrap()).unwrap();
+
+    sandbox.run_ok(&[
+        "theme",
+        "install",
+        ultra_dir.to_str().unwrap(),
+        "--force",
+        "--quiet",
+    ]);
+    sandbox.run_ok(&[
+        "use",
+        "ultra-pack",
+        "--profile",
+        "ultra",
+        "--render-only",
+        "--quiet",
+    ]);
+    let status = sandbox.json(&["status", "--json"]);
+    assert_eq!(status["state"]["rendering"]["profile"], "ultra");
+
+    // Switching from an ultra theme to `nerv-eva` (without `--profile`) gracefully falls back to `balanced`.
+    sandbox.run_ok(&["use", "nerv-eva", "--render-only", "--quiet"]);
+    let after = sandbox.json(&["status", "--json"]);
+    assert_eq!(after["state"]["activeTheme"], "nerv-eva");
+    assert_eq!(after["state"]["rendering"]["profile"], "balanced");
 }

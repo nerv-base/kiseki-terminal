@@ -9,6 +9,7 @@ pub mod color;
 pub mod diagnostic;
 pub mod env;
 pub mod error;
+pub mod i18n;
 pub mod policy;
 pub mod rendering;
 
@@ -17,6 +18,7 @@ pub use color::{Color, Oklch};
 pub use diagnostic::{Diagnostic, DiagnosticReport, DiagnosticSeverity};
 pub use env::{Appearance, EnvContext, Multiplexer, OsKind, PowerSource};
 pub use error::{KisekiError, Result};
+pub use i18n::{Lang, LangPreference, LocalizedText};
 pub use policy::{Durability, PromptPolicy};
 pub use rendering::RenderingProfile;
 

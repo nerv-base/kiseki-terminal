@@ -1,0 +1,15 @@
+id: fira-code-nf
+displayName: "FiraCode Nerd Font"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/tonsky/FiraCode/master/LICENSE
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: false
+assetPattern: "^FiraCode\\.zip$"
+filenamePattern: "^FiraCodeNerdFont-(Regular|Medium|Bold|Retina)\\.ttf$"
+families:
+  macos: ["FiraCode Nerd Font","FiraCode Nerd Font Mono","Fira Code"]
+  windows: ["FiraCode Nerd Font","FiraCode Nerd Font Mono","Fira Code"]
+  linux: ["FiraCode Nerd Font","FiraCode Nerd Font Mono","Fira Code"]
+postScriptNames: ["FiraCodeNF-Reg","FiraCodeNFM-Reg"]

@@ -37,6 +37,7 @@ const MUTABLE_KEYS = new Set([
   'install.sh',
   'install.ps1',
   'releases/latest.json',
+  'releases/prerelease.json',
   'themes/index.json',
 ]);
 

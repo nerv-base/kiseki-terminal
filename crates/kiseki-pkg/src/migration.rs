@@ -45,7 +45,6 @@ fn has_v1_shim_marker(contents: &str) -> bool {
 pub struct V1Preferences {
     pub theme: Option<String>,
     pub live: bool,
-    pub crt: bool,
     pub bg_opacity: Option<f64>,
     /// Font family (`style`, falling back to the v1 `face` key).
     pub font_override: Option<String>,
@@ -140,24 +139,49 @@ pub struct MigrationReport {
 
 impl MigrationPlan {
     pub fn summary(&self) -> Vec<String> {
+        self.summary_for(kiseki_types::Lang::En)
+    }
+
+    pub fn summary_for(&self, lang: kiseki_types::Lang) -> Vec<String> {
+        use kiseki_types::Lang;
+
         let mut lines = Vec::new();
         if let Some(dir) = &self.detection.legacy_dir {
-            lines.push(format!("back up legacy directory {}", dir.display()));
+            lines.push(match lang {
+                Lang::Zh => format!("备份 v1 旧版配置目录 {}", dir.display()),
+                Lang::En => format!("back up legacy directory {}", dir.display()),
+            });
         }
         for config in &self.detection.configs {
-            lines.push(format!("remove v1 hooks from {}", config.path.display()));
+            lines.push(match lang {
+                Lang::Zh => format!("清理 {} 中的 v1 钩子", config.path.display()),
+                Lang::En => format!("remove v1 hooks from {}", config.path.display()),
+            });
         }
         for shim in &self.detection.shims {
-            lines.push(format!("delete v1 shim {}", shim.display()));
+            lines.push(match lang {
+                Lang::Zh => format!("移除 v1 旧命令 shim {}", shim.display()),
+                Lang::En => format!("delete v1 shim {}", shim.display()),
+            });
         }
-        lines.push(format!(
-            "import preferences: theme={:?} live={} crt={} bg={:?}",
-            self.detection.preferences.theme,
-            self.detection.preferences.live,
-            self.detection.preferences.crt,
-            self.detection.preferences.bg_opacity
-        ));
-        lines.push(format!("backups go to {}", self.backup_dir.display()));
+        lines.push(match lang {
+            Lang::Zh => format!(
+                "导入原有偏好：theme={:?} · live={} · bg={:?}",
+                self.detection.preferences.theme,
+                self.detection.preferences.live,
+                self.detection.preferences.bg_opacity
+            ),
+            Lang::En => format!(
+                "import preferences: theme={:?} live={} bg={:?}",
+                self.detection.preferences.theme,
+                self.detection.preferences.live,
+                self.detection.preferences.bg_opacity
+            ),
+        });
+        lines.push(match lang {
+            Lang::Zh => format!("完整只读备份将保存至 {}", self.backup_dir.display()),
+            Lang::En => format!("backups go to {}", self.backup_dir.display()),
+        });
         lines
     }
 
@@ -299,7 +323,6 @@ impl MigrationPlan {
                     } else {
                         RenderingProfile::Static
                     };
-                    state.rendering.crt = preferences.crt;
                     state.rendering.bg_opacity_override = preferences.bg_opacity;
                     state.typography.style_override = preferences.font_override.clone();
                     state.typography.size_override_pt = preferences.font_size_pt;
@@ -560,9 +583,6 @@ fn read_preferences(platform: &dyn Platform, legacy: Option<&Path>) -> Result<V1
     let live = read("live-mode.txt")?
         .map(|value| matches!(value.trim(), "on" | "1" | "true" | "enabled"))
         .unwrap_or(false);
-    let crt = read("crt-mode.txt")?
-        .map(|value| matches!(value.trim(), "on" | "1" | "true" | "enabled"))
-        .unwrap_or(false);
     let bg_opacity = read("bg-opacity.txt")?.and_then(|value| {
         let value = value.trim();
         // v1 stored `off` for "no wallpaper", not a numeric opacity.
@@ -593,7 +613,6 @@ fn read_preferences(platform: &dyn Platform, legacy: Option<&Path>) -> Result<V1
     Ok(V1Preferences {
         theme,
         live,
-        crt,
         bg_opacity,
         font_override,
         font_size_pt,
@@ -837,7 +856,6 @@ mod tests {
         assert_eq!(detection.legacy_dir.as_deref(), Some(legacy.as_path()));
         assert_eq!(detection.preferences.theme.as_deref(), Some("kyoto-sakura"));
         assert!(detection.preferences.live);
-        assert!(detection.preferences.crt);
         assert_eq!(detection.preferences.bg_opacity, Some(0.55));
         assert_eq!(
             detection.preferences.font_override.as_deref(),
@@ -876,7 +894,6 @@ mod tests {
         // `kyoto-sakura` is bundled as an official theme, so migration preserves it.
         assert_eq!(state.active_theme.as_str(), "kyoto-sakura");
         assert_eq!(state.rendering.profile, RenderingProfile::Balanced);
-        assert!(state.rendering.crt);
         assert_eq!(state.rendering.bg_opacity_override, Some(0.55));
         let loaded = State::load(&platform, platform.paths()).unwrap().unwrap();
         assert_eq!(loaded.active_theme.as_str(), "kyoto-sakura");
@@ -1101,7 +1118,6 @@ mod tests {
         // A later v2 command changes the state (and bumps the generation).
         let mut state = State::load(&platform, platform.paths()).unwrap().unwrap();
         let generation = state.generation;
-        state.rendering.crt = false;
         state.typography.style_override = Some("JetBrainsMono NF".to_string());
         state.commit(&platform, platform.paths()).unwrap();
         let generation_after = generation + 1;
@@ -1118,7 +1134,6 @@ mod tests {
             .any(|note| note.contains("existing v2 state.json")));
         let loaded = State::load(&platform, platform.paths()).unwrap().unwrap();
         assert_eq!(loaded.generation, generation_after);
-        assert!(!loaded.rendering.crt);
         assert_eq!(
             loaded.typography.style_override.as_deref(),
             Some("JetBrainsMono NF")

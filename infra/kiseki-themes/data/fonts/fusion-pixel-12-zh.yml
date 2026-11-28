@@ -1,0 +1,15 @@
+id: fusion-pixel-12-zh
+displayName: "Fusion Pixel 12px Mono zh-Hans"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/TakWolf/fusion-pixel-font/master/LICENSE-OFL
+upstreamRepo: TakWolf/fusion-pixel-font
+version: "2026.11.10"
+tag: 2026.11.10
+core: true
+assetPattern: "12px-monospaced-ttf(?:-[^/]+)?\\.zip$"
+filenamePattern: "(zh_hans|ja)\\.ttf$"
+families:
+  macos: ["Fusion Pixel 12px Mono zh-Hans","Fusion Pixel 12px Mono ja","Fusion Pixel 12px Monospaced zh_hans","Fusion Pixel 12px Monospaced"]
+  windows: ["Fusion Pixel 12px Mono zh-Hans","Fusion Pixel 12px Mono ja","Fusion Pixel 12px Monospaced zh_hans","Fusion Pixel 12px Monospaced"]
+  linux: ["Fusion Pixel 12px Mono zh-Hans","Fusion Pixel 12px Mono ja","Fusion Pixel 12px Monospaced zh_hans","Fusion Pixel 12px Monospaced"]
+postScriptNames: ["Fusion-Pixel-12px-Mono-zh-Hans-Regular","FusionPixel12pxMonospacedzh_hans"]

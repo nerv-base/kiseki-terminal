@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 
 use kiseki_platform::{Platform, SyncMode};
 use kiseki_schema::{ThemeManifest, ThemePack, ThemeTokens};
-use kiseki_types::{Appearance, KisekiError, OsKind, RenderingProfile, Result, ThemeId};
+use kiseki_types::{
+    Appearance, KisekiError, Lang, LocalizedText, OsKind, RenderingProfile, Result, ThemeId,
+};
 
 use crate::bundled::{bundled_theme, bundled_themes, BundledFile, BundledTheme};
 use crate::validate::{
@@ -57,6 +59,7 @@ pub struct ThemeEntry {
     pub source: ThemeSource,
     pub root: Option<PathBuf>,
     pub tagline: Option<String>,
+    pub tagline_i18n: LocalizedText,
     pub layers: Vec<String>,
 }
 
@@ -70,8 +73,14 @@ impl ThemeEntry {
             source,
             root,
             tagline: manifest.subtitle.clone(),
+            tagline_i18n: manifest.subtitle_i18n.clone().unwrap_or_default(),
             layers: manifest.layers.iter().map(|layer| layer.as_str().to_string()).collect(),
         }
+    }
+
+    /// Resolves the localized tagline for `lang`, falling back to `tagline`.
+    pub fn tagline_for(&self, lang: Lang) -> Option<&str> {
+        self.tagline_i18n.resolve(lang, self.tagline.as_deref())
     }
 }
 
@@ -192,6 +201,7 @@ impl ThemeLibrary {
                     source: ThemeSource::Bundled,
                     root: None,
                     tagline: Some(theme.tagline.to_string()),
+                    tagline_i18n: theme.tagline_i18n(),
                     layers: bundled_layers(theme),
                 },
             );

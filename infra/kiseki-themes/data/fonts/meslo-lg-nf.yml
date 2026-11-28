@@ -1,0 +1,15 @@
+id: meslo-lg-nf
+displayName: "MesloLGS Nerd Font"
+license: Apache-2.0
+licenseUrl: https://www.apache.org/licenses/LICENSE-2.0.txt
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: false
+assetPattern: "^Meslo\\.zip$"
+filenamePattern: "^MesloLGSNerdFont-(Regular|Bold|Italic|BoldItalic)\\.ttf$"
+families:
+  macos: ["MesloLGS Nerd Font","MesloLGS Nerd Font Mono","MesloLGS NF"]
+  windows: ["MesloLGS Nerd Font","MesloLGS Nerd Font Mono","MesloLGS NF"]
+  linux: ["MesloLGS Nerd Font","MesloLGS Nerd Font Mono","MesloLGS NF"]
+postScriptNames: ["MesloLGSNF-Regular"]

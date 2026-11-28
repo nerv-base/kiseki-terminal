@@ -1,0 +1,15 @@
+id: hack-nf
+displayName: "Hack Nerd Font"
+license: MIT
+licenseUrl: https://raw.githubusercontent.com/source-foundry/Hack/master/LICENSE.md
+upstreamRepo: ryanoasis/nerd-fonts
+version: "3.3.0"
+tag: v3.3.0
+core: false
+assetPattern: "^Hack\\.zip$"
+filenamePattern: "^HackNerdFont-(Regular|Bold|Italic|BoldItalic)\\.ttf$"
+families:
+  macos: ["Hack Nerd Font","Hack Nerd Font Mono","Hack"]
+  windows: ["Hack Nerd Font","Hack Nerd Font Mono","Hack"]
+  linux: ["Hack Nerd Font","Hack Nerd Font Mono","Hack"]
+postScriptNames: ["HackNF-Regular"]

@@ -4,6 +4,10 @@
   "id": "nerv-eva",
   "name": "NERV UNIT-02",
   "subtitle": "特務機関 NERV 弐号機 · 战术蓝图暗红橙",
+  "subtitleI18n": {
+    "zh": "特務機関 NERV 弐号機 · 战术蓝图暗红橙",
+    "en": "NERV UNIT-02 · Tactical crimson-amber HUD & MAGI scanlines"
+  },
   "version": "2.0.3",
   "appearance": "dark",
   "pairedTheme": null,

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use kiseki_types::{Appearance, EnvContext, Multiplexer, OsKind, PowerSource};
+use kiseki_types::{Appearance, EnvContext, Lang, Multiplexer, OsKind, PowerSource};
 
 use crate::platform::Platform;
 
@@ -17,6 +17,61 @@ pub type EnvSnapshot = BTreeMap<String, String>;
 /// Captures the real process environment.
 pub fn capture_env() -> EnvSnapshot {
     std::env::vars().collect()
+}
+
+/// Detects the system display language from standard locale environment
+/// variables (`LC_ALL`, `LC_MESSAGES`, `LANG`) and (on Windows) the native UI
+/// language API. Returns `None` when the locale is unset, `C`/`POSIX`, or an
+/// unsupported language.
+pub fn detect_system_lang_from_env(env: &EnvSnapshot) -> Option<Lang> {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Some(raw) = env.get(key) {
+            if let Some(lang) = Lang::from_locale_str(raw) {
+                return Some(lang);
+            }
+        }
+    }
+    None
+}
+
+/// Detects the system display language from the real process environment
+/// (zero-fork; also inspects the Win32 UI language on Windows).
+pub fn detect_system_lang_explicit() -> Option<Lang> {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(raw) = std::env::var(key) {
+            if let Some(lang) = Lang::from_locale_str(&raw) {
+                return Some(lang);
+            }
+        }
+    }
+    detect_os_ui_lang()
+}
+
+/// Detects the system display language, falling back to [`Lang::En`] when no
+/// explicit locale is found.
+pub fn detect_system_lang() -> Lang {
+    detect_system_lang_explicit().unwrap_or(Lang::En)
+}
+
+#[cfg(windows)]
+fn detect_os_ui_lang() -> Option<Lang> {
+    // Primary language IDs from winnt.h: LANG_CHINESE = 0x04, LANG_ENGLISH = 0x09.
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetUserDefaultUILanguage() -> u16;
+    }
+    // SAFETY: Win32 GetUserDefaultUILanguage takes no pointers and returns a u16 LANGID.
+    let lang_id = unsafe { GetUserDefaultUILanguage() };
+    match lang_id & 0x03FF {
+        0x04 => Some(Lang::Zh),
+        0x09 => Some(Lang::En),
+        _ => None,
+    }
+}
+
+#[cfg(not(windows))]
+fn detect_os_ui_lang() -> Option<Lang> {
+    None
 }
 
 /// Reads the environment through a [`Platform`].

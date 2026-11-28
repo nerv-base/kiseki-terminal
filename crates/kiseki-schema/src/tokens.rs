@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 
-use kiseki_types::{Appearance, Color, RenderingProfile, ThemeId};
+use kiseki_types::{Appearance, Color, Lang, LocalizedText, RenderingProfile, ThemeId};
 use serde::{Deserialize, Serialize};
 
 /// Current schema version understood by this build.
@@ -94,6 +94,8 @@ pub struct ThemeManifest {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtitle_i18n: Option<LocalizedText>,
     pub version: String,
     pub appearance: Appearance,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -116,6 +118,14 @@ impl ThemeManifest {
     /// True when the manifest declares the given layer.
     pub fn has_layer(&self, layer: LayerKind) -> bool {
         self.layers.contains(&layer)
+    }
+
+    /// Resolves the localized subtitle for `lang`, falling back to `subtitle`.
+    pub fn subtitle_for(&self, lang: Lang) -> Option<&str> {
+        self.subtitle_i18n
+            .as_ref()
+            .and_then(|i18n| i18n.resolve(lang, self.subtitle.as_deref()))
+            .or_else(|| self.subtitle.as_deref().filter(|s| !s.trim().is_empty()))
     }
 }
 
@@ -478,10 +488,92 @@ pub struct ShaderAtmosphere {
     pub glsl: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hlsl: Option<String>,
+    /// Dynamic profiles implemented by this theme's shaders (`eco` / `balanced` / `ultra`).
+    ///
+    /// Engine-managed built-ins (`static`, `accessibility`) are always available
+    /// without being listed here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub profiles: Vec<RenderingProfile>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub default_profile: Option<RenderingProfile>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, ShaderParamValue>,
+}
+
+impl ShaderAtmosphere {
+    /// True when at least one shader template (GLSL or HLSL) is declared.
+    pub fn has_shader(&self) -> bool {
+        self.glsl.is_some() || self.hlsl.is_some()
+    }
+
+    /// Canonical sorted list of dynamic shader profiles supported by this shader.
+    ///
+    /// Legacy packs that ship a shader template without an explicit `profiles`
+    /// array default to `[eco, balanced]` (plus `ultra` if `defaultProfile` is
+    /// `ultra`).
+    pub fn declared_profiles(&self) -> Vec<RenderingProfile> {
+        if !self.has_shader() {
+            return Vec::new();
+        }
+        let mut out: Vec<RenderingProfile> = if !self.profiles.is_empty() {
+            self.profiles
+                .iter()
+                .copied()
+                .filter(|profile| profile.is_dynamic())
+                .collect()
+        } else {
+            let mut defaults = vec![RenderingProfile::Eco, RenderingProfile::Balanced];
+            if self.default_profile == Some(RenderingProfile::Ultra) {
+                defaults.push(RenderingProfile::Ultra);
+            }
+            defaults
+        };
+        out.sort();
+        out.dedup();
+        out
+    }
+
+    /// Default rendering profile for this shader.
+    pub fn effective_default_profile(&self) -> RenderingProfile {
+        if !self.has_shader() {
+            return RenderingProfile::Static;
+        }
+        let declared = self.declared_profiles();
+        if let Some(profile) = self.default_profile {
+            if !profile.is_dynamic() || declared.contains(&profile) {
+                return profile;
+            }
+        }
+        if declared.contains(&RenderingProfile::Balanced) {
+            RenderingProfile::Balanced
+        } else {
+            declared.last().copied().unwrap_or(RenderingProfile::Static)
+        }
+    }
+
+    /// Resolves a requested dynamic profile against the theme's declared tiers.
+    ///
+    /// Exact matches win; otherwise the highest declared tier below `requested`
+    /// is chosen (for example `ultra -> balanced`), falling back to the theme's
+    /// default dynamic tier or its lowest declared tier.
+    pub fn resolve_dynamic_profile(&self, requested: RenderingProfile) -> Option<RenderingProfile> {
+        let declared = self.declared_profiles();
+        if declared.is_empty() {
+            return None;
+        }
+        if declared.contains(&requested) {
+            return Some(requested);
+        }
+        if let Some(&lower) = declared.iter().rev().find(|&&tier| tier < requested) {
+            return Some(lower);
+        }
+        if let Some(default) = self.default_profile {
+            if default.is_dynamic() && declared.contains(&default) {
+                return Some(default);
+            }
+        }
+        declared.first().copied()
+    }
 }
 
 /// L3 — immersive atmosphere layer.
@@ -820,6 +912,40 @@ pub struct ThemeTokens {
 pub struct ThemePack {
     pub manifest: ThemeManifest,
     pub tokens: ThemeTokens,
+}
+
+impl ThemePack {
+    /// Dynamic shader profiles declared by this pack (empty when it ships no shader).
+    pub fn declared_shader_profiles(&self) -> Vec<RenderingProfile> {
+        self.tokens
+            .atmosphere
+            .as_ref()
+            .and_then(|atmosphere| atmosphere.shader.as_ref())
+            .map(ShaderAtmosphere::declared_profiles)
+            .unwrap_or_default()
+    }
+
+    /// All rendering profiles supported by this pack: engine built-ins (`static`,
+    /// `accessibility`) plus every declared dynamic shader tier.
+    pub fn available_profiles(&self) -> Vec<RenderingProfile> {
+        let dynamic = self.declared_shader_profiles();
+        let mut out = Vec::with_capacity(dynamic.len() + 2);
+        out.push(RenderingProfile::Static);
+        out.extend(dynamic);
+        out.push(RenderingProfile::Accessibility);
+        out
+    }
+
+    /// Default rendering profile for this pack (`static` when no shader ships).
+    pub fn default_rendering_profile(&self) -> RenderingProfile {
+        self.tokens
+            .atmosphere
+            .as_ref()
+            .and_then(|atmosphere| atmosphere.shader.as_ref())
+            .filter(|shader| shader.has_shader())
+            .map(ShaderAtmosphere::effective_default_profile)
+            .unwrap_or(RenderingProfile::Static)
+    }
 }
 
 // ---------------------------------------------------------------------------

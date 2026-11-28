@@ -13,7 +13,9 @@
 use std::path::{Path, PathBuf};
 
 use kiseki_platform::{KisekiPaths, Platform, SyncMode, WriteOutcome};
-use kiseki_types::{Durability, KisekiError, PromptPolicy, RenderingProfile, Result, ThemeId};
+use kiseki_types::{
+    Durability, KisekiError, LangPreference, PromptPolicy, RenderingProfile, Result, ThemeId,
+};
 use serde::{Deserialize, Serialize};
 
 /// Schema version of `state.json` and `config.toml`.
@@ -89,13 +91,14 @@ impl CompositionState {
 }
 
 /// Rendering-related state.
+///
+/// Intentionally omits `deny_unknown_fields` so legacy `state.json` and
+/// rollback journals containing the retired `crt` key still deserialize.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct RenderingState {
     #[serde(default)]
     pub profile: RenderingProfile,
-    #[serde(default)]
-    pub crt: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bg_opacity_override: Option<f64>,
 }
@@ -104,7 +107,6 @@ impl Default for RenderingState {
     fn default() -> Self {
         Self {
             profile: RenderingProfile::Balanced,
-            crt: false,
             bg_opacity_override: None,
         }
     }
@@ -317,6 +319,57 @@ impl Default for GalleryConfig {
     }
 }
 
+/// Release update channel (`stable` | `beta`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    /// Stable releases (`v2.*` without prerelease suffix; while no stable v2
+    /// release exists yet, falls back to the latest `v2.*` prerelease and
+    /// automatically graduates to stable once released).
+    #[default]
+    Stable,
+    /// Beta / prerelease channel (always tracks the highest SemVer across
+    /// both stable and prerelease `v2.*` releases).
+    Beta,
+}
+
+impl UpdateChannel {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+        }
+    }
+
+    pub const fn is_stable(&self) -> bool {
+        matches!(self, Self::Stable)
+    }
+
+    pub const fn is_beta(&self) -> bool {
+        matches!(self, Self::Beta)
+    }
+}
+
+impl std::fmt::Display for UpdateChannel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl std::str::FromStr for UpdateChannel {
+    type Err = KisekiError;
+
+    fn from_str(raw: &str) -> Result<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "stable" | "release" => Ok(Self::Stable),
+            "beta" | "prerelease" | "pre" => Ok(Self::Beta),
+            other => Err(KisekiError::other(format!(
+                "invalid update channel {other:?}; expected `stable` or `beta`"
+            ))),
+        }
+    }
+}
+
 /// `config.toml` — long-lived user preferences.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
@@ -335,10 +388,18 @@ pub struct Config {
     pub dpi_scale: f64,
     /// Check for updates once a day (opt-in).
     pub auto_update_check: bool,
+    /// Release update channel (`stable` | `beta`). Omitted when `stable`
+    /// for backward compatibility with older Kiseki binaries.
+    #[serde(default, skip_serializing_if = "UpdateChannel::is_stable")]
+    pub update_channel: UpdateChannel,
     /// Extra theme directories to scan for community packs.
     pub theme_dirs: Vec<PathBuf>,
     /// Persistence strategy for transaction writes (`full` | `batch` | `none`).
     pub durability: Durability,
+    /// Display language preference (`auto` | `zh` | `en`). Omitted when `auto`
+    /// for backward compatibility with older Kiseki binaries.
+    #[serde(default, skip_serializing_if = "LangPreference::is_auto")]
+    pub lang: LangPreference,
     /// Community theme gallery index sources, cache TTL and optional GitHub proxy.
     #[serde(default)]
     pub gallery: GalleryConfig,
@@ -354,8 +415,10 @@ impl Default for Config {
             font_locked: false,
             dpi_scale: 1.25,
             auto_update_check: false,
+            update_channel: UpdateChannel::Stable,
             theme_dirs: Vec::new(),
             durability: Durability::Batch,
+            lang: LangPreference::Auto,
             gallery: GalleryConfig::default(),
         }
     }
@@ -539,7 +602,6 @@ mod tests {
         let paths = platform.paths().clone();
         let mut state = State::new(theme("nerv-eva"), "2026-11-26T09:15:00Z");
         state.rendering.profile = RenderingProfile::Ultra;
-        state.rendering.crt = true;
         state.rendering.bg_opacity_override = Some(0.55);
         state.composition.atmosphere = Some(theme("shinkai-rain"));
         state.save(&platform, &paths).unwrap();
@@ -547,7 +609,15 @@ mod tests {
         let loaded = State::load(&platform, &paths).unwrap().unwrap();
         assert_eq!(loaded, state);
 
+        // Legacy `state.json` carrying the retired `crt` key must still load.
         let raw = platform.read_to_string(&paths.state_file()).unwrap().unwrap();
+        let mut legacy: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        legacy["rendering"]["crt"] = serde_json::json!(true);
+        platform
+            .write_preserving_symlinks(&paths.state_file(), legacy.to_string().as_bytes())
+            .unwrap();
+        assert_eq!(State::load(&platform, &paths).unwrap().unwrap(), state);
+
         let mut corrupted: serde_json::Value = serde_json::from_str(&raw).unwrap();
         corrupted["schemaVersion"] = serde_json::json!(99);
         platform
@@ -609,8 +679,10 @@ mod tests {
             font_locked: true,
             dpi_scale: 1.5,
             auto_update_check: true,
+            update_channel: UpdateChannel::Beta,
             theme_dirs: vec![PathBuf::from("/themes/extra")],
             durability: Durability::Full,
+            lang: LangPreference::En,
             gallery: GalleryConfig {
                 sources: vec!["https://example.com/gallery/index.json".to_string()],
                 github_proxy: Some("https://mirror.example/".to_string()),
@@ -622,6 +694,16 @@ mod tests {
         assert_eq!(loaded, config);
         assert!(loaded.adapter_enabled("ghostty"));
         assert!(!loaded.adapter_enabled("zsh"));
+
+        // Default `stable` omits `updateChannel` for backward compatibility.
+        let stable_cfg = Config::default();
+        stable_cfg.save(&platform, &paths).unwrap();
+        let raw_toml = platform.read_to_string(&paths.config_file()).unwrap().unwrap();
+        assert!(!raw_toml.contains("updateChannel"), "{raw_toml}");
+        assert_eq!("stable".parse::<UpdateChannel>().unwrap(), UpdateChannel::Stable);
+        assert_eq!("beta".parse::<UpdateChannel>().unwrap(), UpdateChannel::Beta);
+        assert_eq!("prerelease".parse::<UpdateChannel>().unwrap(), UpdateChannel::Beta);
+        assert!("nightly".parse::<UpdateChannel>().is_err());
     }
 
     #[test]

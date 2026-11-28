@@ -4,6 +4,10 @@
   "id": "kyoto-sakura",
   "name": "Kyoto Sakura",
   "subtitle": "夜樱绘卷 · 和风月夜神社与垂枝樱",
+  "subtitleI18n": {
+    "zh": "夜樱绘卷 · 和风月夜神社与垂枝樱",
+    "en": "Moonlit Kyoto Shrine · Weeping sakura petals & drifting fireflies"
+  },
   "version": "2.0.3",
   "appearance": "dark",
   "pairedTheme": null,
