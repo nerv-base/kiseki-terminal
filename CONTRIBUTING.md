@@ -14,6 +14,7 @@
 2. **核心切换路径零网络、永不调用包管理器**：常规 `use / apply / status / doctor` 必须 100% 离线，绝不在运行时调用 `brew` / `apt` / `winget`；所有只读 HTTPS 社区市场请求严格隔离在独立的 `kiseki-gallery` crate 中（见 [RFC-0005](./docs/rfc/0005-dependency-and-asset-policy.md) 与 [RFC-0006](./docs/rfc/0006-community-theme-gallery.md)）。
 3. **所有文件副作用必须走 `Platform` Trait 与 `kiseki-tx`**：Adapter 只能是纯规划器（返回声明式 `FileOperation`），绝不直接调用 `std::fs::write`，以确保 Symlink 保留、只读自动降级 `render-only`、`--dry-run` 零落盘与事务回滚对所有适配器统一生效。
 4. **严格零脚本沙箱**：主题包禁止任何可执行脚本（`.sh`/`.ps1`/`.py`/`.lua`/`.js`）、符号链接、Prompt 可执行 `command` 段与未经 `naga` 校验的 Shader。
+5. **中英双语一致（`zh` / `en`）**：新增面向用户的 CLI/TUI 文案、官网与文档指南须同步维护中英双语版本。
 
 ---
 
@@ -52,8 +53,9 @@ cargo test --workspace
 # 静态检查（CI 强制 -D warnings）
 cargo clippy --workspace --all-targets -- -D warnings
 
-# 校验安装脚本与依赖清单脚本
+# 校验安装脚本与索引脚本
 sh -n scripts/install.sh
+cd infra/kiseki-themes && node --test scripts/entries.test.mjs && cd ../..
 node --check scripts/release/render-deps.mjs
 node --check scripts/release/render-manifests.mjs
 
@@ -76,7 +78,7 @@ cd site && bun install --frozen-lockfile && bun run build
 3. **补齐自动化测试**：
    - 使用 `MockPlatform` 覆盖 `detect`、`plan`（普通文件 / 只读降级 / SSH）、`validate`、`reload` 与 `plan_unhook`。
    - 如有新 `FileOperation`，需同步处理 `crates/kiseki-tx/src/lib.rs` 的 `apply_host` 与 `resolve_target` 并验证 `rollback`。
-4. **同步文档**：更新 [README.md](./README.md) 与 `site/src/data/docs.ts` 中的支持矩阵。
+4. **同步文档**：更新 [README.md](./README.md)、[README.en.md](./README.en.md)、[docs/guides/](./docs/guides/README.md) 与 `site/src/data/docs.ts` 中的支持矩阵与指南。
 
 ---
 

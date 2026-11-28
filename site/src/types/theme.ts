@@ -108,7 +108,15 @@ export interface GalleryUpdatesPayload {
   >;
 }
 
-export type DocChapterId = 'quickstart' | 'cli' | 'compose' | 'sdk' | 'faq';
+export type DocChapterId =
+  | 'quickstart'
+  | 'terminals'
+  | 'agents'
+  | 'compose'
+  | 'ecosystem'
+  | 'cli'
+  | 'sdk'
+  | 'faq';
 
 export interface LayerState {
   palette: ThemeId;

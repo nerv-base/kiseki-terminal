@@ -1,0 +1,97 @@
+# 02 · Terminals & Shells Guide
+
+[简体中文](./terminals.md) · **English** · [Guides Index](./README.md) · [Web Docs](https://kisekiterm.dev/#docs/terminals)
+
+Kiseki v2 deterministically compiles semantic tokens for **7 major terminal emulators**, **4 shells**, and **Oh My Posh / Starship / Fastfetch**. This guide summarizes exact per-terminal capability parity, mounting strategies, live reload behavior, and platform specifics.
+
+---
+
+## 1. 7-Terminal Capability Parity Matrix
+
+Derived directly from the engine's authoritative parity contract ([crates/kiseki-compiler/src/parity.rs](../../crates/kiseki-compiler/src/parity.rs)):
+
+| Terminal | Palette / ANSI 16 | Opacity & Blur | Wallpaper | Live Shader | Font / Line-Height / Ligatures | Mount Mechanism | Hot Reload |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- | :--- |
+| **Ghostty** | Exact | Opacity + blur radius | Exact (fit & align) | **GLSL** (single-pass postprocess) | Exact (auto `1.25×` on macOS) | External `config-file` | Sends `SIGUSR2` |
+| **Windows Terminal** | Exact (`purple` alias) | Opacity + Acrylic + **Mica** | Exact | **HLSL** (layered `t0` text + `t1` wallpaper) | Font + cellHeight (preserves user features) | Comment-preserving JSONC leaf patch | Native file watcher |
+| **Kitty** | Exact | Opacity + blur radius | Adapted (`background_tint = 1 - opacity`) | Degrades to static wallpaper | Exact | External `include` | Sends `SIGUSR1` |
+| **WezTerm** | Exact | Opacity + macOS blur radius | Layered `Color` + `File` | Degrades to static wallpaper | Exact | Marker block with `pcall(dofile)` | Native config watcher |
+| **iTerm2** | Exact (sRGB dicts) | Opacity + blur radius | Adapted (`Blend = 1 - opacity`) | Degrades to static wallpaper | Exact (Vertical Spacing + Ligatures) | Dynamic Profile + **Parent Profile** | Dynamic Profile watcher |
+| **Alacritty** | Exact | Opacity + blur toggle | Degraded (unsupported upstream) | Degraded (unsupported upstream) | Primary font (no synthetic pixel offset) | TOML `general.import` | Native config watcher |
+| **Apple Terminal** | Adapted (16-bit RGB) | — | Palette & font only | Unsupported | Primary font | AppleScript (**on-demand**) | Only when active or `--only apple-terminal` |
+
+---
+
+## 2. Terminal-Specific Notes
+
+### Ghostty (macOS / Linux)
+- Appends an external `config-file` directive pointing to `generated/ghostty.conf`; your keybindings and shell-integration stay untouched.
+- Dynamic shaders compile to `generated/shaders/active.glsl`, using `kiseki_bg_mask()` to protect code legibility and `kiseki_narrow_factor()` to fade artwork smoothly in narrow split panes.
+- Override target path via `KISEKI_GHOSTTY_CONFIG`.
+
+### Windows Terminal (Windows)
+- Uses a lossless `jsonc-parser` CST patch on `settings.json`: **all comments, formatting, custom profiles, and keybindings are preserved intact**.
+- Live shaders use **layered HLSL compositing**: `t0` (terminal glyphs) over `t1` (wallpaper + effects) via Source-Over blending so effects never muddy code. Static tiers (`static` / `accessibility`) fall back to native `backgroundImage*`.
+- Supports 4K scaling, Mica material, and an optional side-by-side `Kiseki Agent` profile (see [03 · Coding Agent Themes Guide](./coding-agents.en.md)).
+- Override target path via `KISEKI_WT_SETTINGS` (helpful for Preview or portable builds).
+
+### Kitty (macOS / Linux)
+- Adds an external `include` pointing to `generated/kitty.conf` and signals running instances via `SIGUSR1`.
+- Enabling `kiseki agent profile on` also emits `generated/agents/kitty.conf` for dedicated agent windows.
+- Override target path via `KISEKI_KITTY_CONFIG`.
+
+### WezTerm (Cross-Platform)
+- Injects a single marker block using `pcall(dofile, ".../generated/wezterm.lua")`, degrading silently if missing so your `wezterm.lua` can never break on startup.
+- Renders wallpaper as a layered background stack (`Color` base + `File` artwork) for consistent opacity and alignment across any viewport ratio.
+- Override target path via `KISEKI_WEZTERM_CONFIG`.
+
+### iTerm2 (macOS)
+- Uses **Dynamic Profiles with Parent Profile inheritance**: writes visual attributes to a managed `Kiseki` Dynamic Profile without touching your original profile's keybindings or command settings.
+- Override parent profile name via `KISEKI_ITERM2_PARENT_PROFILE` or file path via `KISEKI_ITERM2_DYNAMIC_PROFILE`.
+
+### Alacritty (Cross-Platform)
+- Imports `generated/alacritty.toml` through `general.import`, syncing colors, cursor style, window opacity, padding, and primary font.
+- Override target path via `KISEKI_ALACRITTY_CONFIG`.
+
+---
+
+## 3. Zero-Fork Shell Hooks & Multi-Window Sync
+
+Kiseki installs a single clean marker block for **Zsh**, **Bash**, **Fish**, and **PowerShell 5.1 / 7**:
+
+- **Zero-fork hot path**: before every prompt, the hook reads the single integer in `state.gen` using pure shell built-ins and compares it with its cached generation—**spawning zero subprocesses when the theme hasn't changed** (`< 1 ms` overhead).
+- **Automatic cross-window sync**: running `kiseki use <id>` in Window A increments `state.gen`; every other open shell updates Oh My Posh colors, command syntax highlighting (`zsh-syntax-highlighting` / `fish_color_*` / `PSReadLine`), and `FZF_DEFAULT_OPTS` / `EZA_COLORS` on its next prompt.
+- **Windows PowerShell dual-profile support**: discovers both Windows PowerShell 5.1 and PowerShell 7 profiles, including OneDrive Known Folder Move redirected `Documents` directories.
+- **Zero behavior hijacking**: never overrides `ls`, `cat`, `grep`, `cd`, `zoxide`, or Vim/Emacs keybindings.
+
+```bash
+# Inspect generated zero-fork sync hooks
+kiseki shell-init zsh
+kiseki shell-init bash
+kiseki shell-init fish
+kiseki shell-init pwsh
+
+# Generate shell completions (bash / zsh / fish / powershell / elvish)
+kiseki completions zsh > ~/.zfunc/_kiseki
+```
+
+---
+
+## 4. Prompt & Fastfetch Protection Policy
+
+`promptPolicy` in `config.toml` controls prompt integration:
+
+| Policy | Behavior |
+| :--- | :--- |
+| `managed-template` (default) | Emits a zero-command declarative `generated/prompt.omp.json` (5 built-in presets: `tactical-bar`, `shrine-ribbon`, `cinematic-line`, `pixel-frame`, `minimal`) hot-reloaded by the shell hook |
+| `palette-only` | **Leaves your prompt layout untouched**, emitting `generated/prompt.omp.palette.json` and `generated/starship-palette.toml` for you to reference |
+| `disabled` | Emits no prompt artifacts and never touches prompt configuration |
+
+- Quickly adjust prompt integration anytime via `kiseki compose --prompt palette-only` or `kiseki compose --prompt none`.
+- Set `KISEKI_NO_FETCH=1` to suppress automatic Fastfetch banners in specific sessions, or run `kiseki fetch` on demand.
+
+---
+
+## 5. SSH & Remote Sessions
+
+When running over SSH (`SSH_CONNECTION` / `SSH_TTY`), Kiseki automatically suppresses local desktop terminal config writes and reload signals while still updating shell palettes and `generated/` artifacts safely.

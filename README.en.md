@@ -25,7 +25,8 @@
 - **Non-Invasive Mounts & Atomic Rollback**: Integrates via external `include` directives, single marker blocks, comment-preserving JSONC leaf patches, or Parent Profile inheritance. Every change writes a transaction snapshot so `kiseki rollback` restores cleanly and `kiseki recover --safe` gives instant static-mode escape.
 - **Never Hijacks Terminal Behavior**: Manages strictly visual layers (colors, fonts, wallpapers, shaders, prompt appearance, Fastfetch, command syntax highlighting). Never overrides `ls`/`cat`/`cd` aliases, keybindings, or shell behavior; `--render-only` emits pure artifacts for Nix / Home Manager / Dotfiles.
 - **Zero-Fork Live Sync**: Zsh / Bash / Fish / PowerShell hooks read a single `state.gen` integer on the hot path with zero subshell spawns. Switching themes immediately syncs your terminal (Ghostty `SIGUSR2` / Kitty `SIGUSR1` / Windows Terminal, WezTerm, iTerm2 & Alacritty live reload), Oh My Posh prompt, Fastfetch, and command syntax colors.
-- **Sandboxed Community Theme Packs**: Strictly declarative JSON + embedded `naga` shader compilation & TDR complexity budgets + WCAG 2.1 contrast gates + strict file extension whitelist (no symlinks or executable scripts). Includes `kiseki theme init` to scaffold a validation-clean starter pack in seconds.
+- **Sandboxed Community Theme Packs**: Strictly declarative JSON + embedded `naga` shader compilation & TDR complexity budgets + WCAG 2.1 contrast gates + strict file extension whitelist (no symlinks or executable scripts). Includes `kiseki theme init` to scaffold a validation-clean pack in seconds and `kiseki theme import` to convert existing Claude Code / OpenCode / `.tmTheme` themes.
+- **Dual-Slot Coding Agent Themes**: Independent terminal + Coding Agent theme slots across **Claude Code, OpenCode, Codex CLI, Pi, Gemini CLI, Charm Crush, and Antigravity CLI (`agy`)**, with Space multi-select targeting, transparent `surfaceMode` (so terminal wallpapers & shaders shine through), and an optional side-by-side `Kiseki Agent` terminal profile.
 - **Native Bilingual Support (`zh` / `en`)**: Auto-detects system locale across the installers, CLI, TUI, and `--help` output, with explicit overrides via `--lang zh|en|auto`, `KISEKI_LANG`, or `config.toml`, plus bilingual descriptions & cross-language search across Kiseki Gallery.
 
 ---
@@ -36,8 +37,9 @@
 | :--- | :--- | :--- | :--- |
 | **Tier 1 (Auto-Mounted)** | Terminal Emulators | **Ghostty** · **Windows Terminal** · **Kitty** · **WezTerm** · **iTerm2** · **Alacritty** · **Apple Terminal** (on-demand) | External `include` / comment-preserving JSONC patch / `pcall(dofile)` / Parent Profile inheritance (Apple Terminal syncs only when active or via `--only`) |
 | **Tier 1 (Auto-Mounted)** | Shells | **Zsh** · **Bash** · **Fish** · **PowerShell 5.1 / 7** | Single marker block + zero-fork `state.gen` hot-sync hook |
-| **Tier 1 (Auto-Generated)** | Prompt & Info Card | **Oh My Posh** · **Starship** (palette snippet) · **Fastfetch** | Zero-command declarative templates with explicit protection for existing user prompts |
-| **Tier 2 (Compiled Artifacts + `--only` Opt-In)** | Editors / Multiplexers / CLI Tools | **Neovim** · **Vim** · **Helix** · **tmux** · **Zellij** · **OpenCode** · **bat** (native `.tmTheme`) · **git-delta** · **lazygit** · **btop** (plus **fzf** / **eza** env palettes) | Always compiled to `generated/`; mounted into host `themes/`/`colors/` or `tmux.conf` only when `--only <id>` or `enabledAdapters` is configured |
+| **Tier 1 (Auto-Generated)** | Prompt & Info Card | **Oh My Posh** · **Starship** (palette snippet) · **Fastfetch** | Zero-command declarative templates (5 presets) with explicit protection for existing user prompts |
+| **Coding Agents (Dual-Slot Multi-Select)** | Coding Agent TUIs | **Claude Code** · **OpenCode** · **Codex CLI** (`.tmTheme`) · **Pi Coding Agent** · **Gemini CLI** (lossless JSONC patch) · **Charm Crush** · **Antigravity CLI (`agy`)** (ANSI passthrough) | Auto-detection + Ratatui Space multi-select persisted in `agentTargets`, native drop-in themes & transparent `surfaceMode`, plus optional side-by-side `Kiseki Agent` terminal profile |
+| **Tier 2 (Compiled Artifacts + `--only` Opt-In)** | Editors / Multiplexers / CLI Tools | **Neovim** · **Vim** · **Helix** · **tmux** · **Zellij** · **bat** (native `.tmTheme`) · **git-delta** · **lazygit** · **btop** (plus **fzf** / **eza** env palettes) | Always compiled to `generated/`; mounted into host `themes/`/`colors/` or `tmux.conf` only when `--only <id>` or `enabledAdapters` is configured |
 
 ---
 
@@ -104,13 +106,7 @@ ln -sf "$PWD/target/release/kiseki" ~/.local/bin/kiseki
 kiseki init
 ```
 
-### Dependencies & Recommended Fonts
-
-Homebrew installs Oh My Posh, Fastfetch, Zsh syntax highlighting, and Zsh autosuggestions automatically. The standalone installers use a **two-stage parallel architecture**: Stage 1 verifies and installs `kiseki`, and Stage 2 delegates to the native Rust downloader (`kiseki deps install`) with **8 concurrent workers, 8 MiB multi-Range chunking for large assets, live multi-line progress bars, automatic Range resume, and pure-Rust ZIP extraction** (no external `unzip` required). Verified Oh My Posh and Fastfetch binaries are installed into Kiseki's private `vendor/bin` (system tools on `PATH` always take precedence). Kiseki also writes vendored Zsh plugins used as a fallback if system plugins are absent.
-
-`cargo binstall` and source builds do not auto-install external dependencies or fonts—run `kiseki deps install` anytime to provision them, or `kiseki deps` to inspect capabilities and versions. Upstream Fastfetch does not currently publish a Linux musl ARM64 binary; an existing system binary continues to work.
-
-By default, the installer provisions **4 core open-source font families** (JetBrains Mono NF, Departure Mono NF, Maple Mono NF CN, and Fusion Pixel 12px) using **trimmed CDN font packs** (only the faces used by Kiseki + OFL licenses) with idempotent receipts so reruns skip already-installed fonts. Opt out with `| sh -s -- --skip-fonts` (Unix) or `-SkipFonts` (PowerShell). The catalog also includes **12 popular community open-source fonts** (FiraCode NF, CaskaydiaCove NF, Hack NF, MesloLGS NF, Iosevka NF, VictorMono NF, GeistMono NF, MonaspiceNe NF, UbuntuMono NF, CommitMono NF, LXGW WenKai Mono, and Sarasa Term SC) and merges remote `fonts/catalog.json` dynamically: **`kiseki theme install` (and the TUI Gallery) automatically downloads any missing catalog fonts required by a community theme out of the box** (pass `--no-fonts` to skip). Run `kiseki fonts status`, `kiseki fonts list`, or `kiseki fonts install [theme|all|<font-id>]` anytime.
+> **Dependencies & Fonts**: The standalone installers and Homebrew automatically provision Oh My Posh, Fastfetch, Zsh plugins, and 4 trimmed core open-source font families (pass `--skip-fonts` / `-SkipFonts` to opt out). After `cargo binstall` or source builds, run `kiseki deps install` anytime; installing community themes also auto-installs missing fonts from the 16+ open-source catalog. Full details in [01 · Quickstart & Installation](./docs/guides/quickstart.en.md#3-parallel-dependencies--16-open-source-font-catalog).
 
 ---
 
@@ -118,24 +114,25 @@ By default, the installer provisions **4 core open-source font families** (JetBr
 
 | Command | Description |
 | :--- | :--- |
-| `kiseki --lang <auto\|zh\|en>` | Override CLI / TUI / `--help` display language globally (also via `KISEKI_LANG` or `config.toml`) |
-| `kiseki init` | Interactive setup wizard (`--non-interactive` / `--render-only`) |
-| `kiseki pick` | Interactive TUI theme picker (press `Tab` to lazily browse & install from Kiseki Gallery) |
-| `kiseki use <id>` | Switch active theme (`nerv-eva`, `kyoto-sakura`, `shinkai-rain`, `starlight-8bit`, or community theme; `--only <adapters>` for Tier 2 opt-in) |
+| `kiseki --lang <auto\|zh\|en>` | Override CLI / TUI / `--help` language globally (other global flags: `--json`, `--quiet`, `--render-only`, `--dry-run`) |
+| `kiseki init` | Interactive setup wizard (`--non-interactive` / `--aliases` / `--render-only`) |
+| `kiseki pick [--terminal\|--agent]` | Interactive TUI theme picker with category filters and lazy `Tab` Gallery browser |
+| `kiseki use <id>` | Switch theme and route to terminal or Coding Agent slot by category (`--target terminal\|agent\|all`, `--select`, `--surface`, `--profile`, `--only`) |
+| `kiseki agent targets\|surface\|follow\|profile` | Manage the Coding Agent slot: Space multi-select targets, `surface` mode (`auto\|transparent\|solid`), `follow` terminal theme, or toggle side-by-side `Kiseki Agent` terminal profile |
 | `kiseki compose` | Mix layers across themes (`--palette` / `--syntax` / `--atmosphere` / `--typography` / `--overrides` / `--prompt` / `--reset`) |
-| `kiseki profile <tier>` | Switch render tier: `static` / `eco` / `balanced` / `ultra` / `accessibility` |
-| `kiseki live [on\|off]` | Quickly toggle live shaders (`balanced` ↔ `static`) |
+| `kiseki profile [tier]` | Inspect supported profiles or switch render tier: `static` / `eco` / `balanced` / `ultra` / `accessibility` |
+| `kiseki live [on\|off\|toggle]` | Quickly toggle live shaders (theme default dynamic tier ↔ `static`) |
 | `kiseki bg <0..1\|off\|reset>` | Adjust wallpaper opacity, disable wallpaper, or reset to theme default |
-| `kiseki font` | Override terminal font stack/size or lock fonts (`--lock` / `--unlock`) |
-| `kiseki status` | Inspect active theme, environment, adapters, artifacts & deps summary (`--json`) |
+| `kiseki font [style] [size]` | Override terminal font stack/size or lock fonts (`--lock` / `--unlock`) |
+| `kiseki status` | Inspect terminal & Coding Agent slots, environment, adapters, artifacts & deps summary (`--json`) |
 | `kiseki deps [install]` | Inspect tool sources, versions & remedies, or install tools and core fonts in parallel (`--json`) |
 | `kiseki fonts status\|list\|install` | Check font status, browse the 16+ open-source font catalog, or install fonts in parallel (`theme \| all \| <font-id>`) |
-| `kiseki update [check\|channel]` | Self-update Kiseki or switch between `stable` and `beta` release channels |
-| `kiseki doctor` | Full diagnostics (path permissions, fonts, deps, naga shaders & host config validation) |
-| `kiseki rollback [tx-id]` | Roll back to the previous or a specific transaction snapshot |
-| `kiseki recover --safe` | Safe escape: force static mode, disable shaders & repair damaged state |
-| `kiseki gallery search\|info\|refresh\|sources` | Browse & search Kiseki Gallery (`--sort trending\|downloads\|stars\|updated\|newest`, bilingual descriptions & search) |
-| `kiseki theme init\|list\|info\|validate\|install\|update\|remove` | Scaffold, validate, install (local / archive / Gallery short ID / `github:owner/repo`), and update theme packs |
+| `kiseki update [check\|channel\|mute\|unmute]` | Self-update Kiseki, switch between `stable` and `beta` channels, or mute/unmute notices |
+| `kiseki doctor [--fix]` | Full diagnostics (paths, fonts, deps, shaders, agents & host configs; `--fix` cleans stale locks/previews) |
+| `kiseki rollback [tx-id\|--list]` | List or roll back to the previous or a specific transaction snapshot |
+| `kiseki recover --safe [--rollback]` | Safe escape: force static mode, disable shaders & repair damaged state |
+| `kiseki gallery search\|info\|refresh\|sources` | Browse & search Kiseki Gallery (`--sort`, `--category`, `--tuned-for`, `--shader`, `--wallpaper`, `--dark`, `--light`) |
+| `kiseki theme init\|import\|list\|info\|validate\|install\|update\|remove` | Scaffold, import (`claude-code`/`opencode`/`tmtheme`), validate, install, and update theme packs |
 | `kiseki shell-init <zsh\|bash\|fish\|pwsh>` | Emit zero-fork shell sync initialization hook |
 | `kiseki completions <shell>` | Generate Bash / Zsh / Fish / PowerShell / Elvish completion scripts |
 | `kiseki fetch` | Render themed Fastfetch system info card |
@@ -144,10 +141,22 @@ By default, the installer provisions **4 core open-source font families** (JetBr
 
 ---
 
-## Contributing & Community Themes
+## Documentation & User Guides
 
-- **Contributor Guide**: [CONTRIBUTING.en.md](./CONTRIBUTING.en.md) ([中文版](./CONTRIBUTING.md)) — dev environment, 13-crate architecture, adding terminal/tool adapters & PR checklist
-- **Community Theme Authoring Guide**: [docs/COMMUNITY_THEMES.en.md](./docs/COMMUNITY_THEMES.en.md) ([中文版](./docs/COMMUNITY_THEMES.md)) — `kiseki theme init` scaffolding, 5-layer tokens, parameterized shaders, bilingual `subtitleI18n` / Gallery `description.{en,zh}` & security/licensing rules
+Interactive bilingual docs are hosted at **[kisekiterm.dev/#docs](https://kisekiterm.dev/#docs)**, mirrored in full under [docs/guides/README.md](./docs/guides/README.md):
+
+- **01 · Quickstart & Installation**: [docs/guides/quickstart.en.md](./docs/guides/quickstart.en.md) (install channels, mirrors, parallel deps/fonts & `kiseki init`)
+- **02 · Terminals & Shells Guide**: [docs/guides/terminals.en.md](./docs/guides/terminals.en.md) (7-terminal capability parity matrix, hot reload & shell hooks)
+- **03 · Coding Agent Themes Guide**: [docs/guides/coding-agents.en.md](./docs/guides/coding-agents.en.md) (7 agents, dual slots, transparent `surfaceMode`, `Kiseki Agent` profile & `theme import`)
+- **04 · Compose, Shaders & Fonts**: [docs/guides/customization.en.md](./docs/guides/customization.en.md) (L1–L5 layers, `compose`, 5 rendering tiers, Code Safe Zone & font lock)
+- **05 · Ecosystem & Nix / Dotfiles**: [docs/guides/ecosystem.en.md](./docs/guides/ecosystem.en.md) (Neovim/Vim/Helix/tmux/Zellij/bat/delta/lazygit/btop opt-in & `--render-only`)
+- **06 · CLI, Config & Env Reference**: [docs/guides/reference.en.md](./docs/guides/reference.en.md) (full command flags, `config.toml` keys, paths & environment variables)
+- **07 · Community Theme Authoring Guide**: [docs/COMMUNITY_THEMES.en.md](./docs/COMMUNITY_THEMES.en.md) (Terminal / Agent / Universal packs, `naga` gates & Gallery submission)
+- **08 · Troubleshooting, v1 Migration & FAQ**: [docs/guides/troubleshooting.en.md](./docs/guides/troubleshooting.en.md) (`doctor --fix`, `rollback`, `recover --safe`, v1 migration & FAQ)
+
+## Contributing & Engineering Specs
+
+- **Contributor Guide**: [CONTRIBUTING.en.md](./CONTRIBUTING.en.md) ([中文版](./CONTRIBUTING.md)) — dev environment, 13-crate architecture, adding adapters & PR checklist
 - **Architecture RFCs**: [docs/rfc/README.md](./docs/rfc/README.md)
 - **JSON Schemas**: [schemas/manifest.v1.schema.json](./schemas/manifest.v1.schema.json) · [schemas/tokens.v1.schema.json](./schemas/tokens.v1.schema.json)
 

@@ -387,7 +387,7 @@ export const App: FC = () => {
           }
         }
         setLayers(nextLayers);
-        appendLog({ tone: 'ok', text: `✓ composed L1(${nextLayers.palette}) × L4(${nextLayers.atmosphere}) × L5(${nextLayers.typography})` });
+        appendLog({ tone: 'ok', text: `✓ composed L1(${nextLayers.palette}) × L3(${nextLayers.atmosphere}) × L4(${nextLayers.typography})` });
         return;
       }
       if (sub === 'live') {

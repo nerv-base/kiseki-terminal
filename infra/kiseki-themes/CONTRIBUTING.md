@@ -30,7 +30,8 @@ description:
 
 - **No repository age wait**: newly created repos can be submitted immediately as long as they pass `kiseki theme validate`.
 - **Automated security gate**: CI downloads your repository and runs `kiseki theme validate --json` (file whitelist, zero scripts/symlinks, `naga` shader validation across eco/balanced/ultra, WCAG AA contrast gate, mandatory `LICENSE` & `CREDITS.md`).
-- **Recommended**: add `previews/preview.png` (terminal screenshot) so the storefront displays your real wallpaper/shader aesthetics. Without it, the Gallery automatically renders a live terminal preview card from your `tokens.json`.
+- **Recommended**: add `previews/preview.png` (terminal or agent screenshot) so the storefront displays your real wallpaper/shader or TUI aesthetics. Universal packs can also declare `previews: { "terminal": "...", "agent": "..." }` in `manifest.json` for a side-by-side preview toggle.
+- **Coding Agent & Universal themes**: declare `"category": "agent"` (or `"universal"`) and `"tunedFor": ["claude-code", "opencode", ...]` in `manifest.json`—Gallery CI automatically extracts them for category tabs, badges, and `--category` / `--tuned-for` search filters (no extra YAML fields needed). You can also convert existing single-agent themes via `kiseki theme import --from claude-code|opencode|tmtheme <file>`.
 - **Zero-PR updates**: after merge, simply tag a new release (or push to default branch) in your own repo. The scheduled probe automatically validates and publishes the update; if a release fails validation, your previous good version stays live untouched until you push a fix.
 
 ## Using Open-Source Fonts in Your Theme / 主题字体收录指南

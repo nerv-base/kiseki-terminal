@@ -77,7 +77,7 @@ cd site && bun install --frozen-lockfile && bun run build
    - Register in `AdapterRegistry::standard()`.
 3. **Add `MockPlatform` tests**:
    - Cover `detect`, `plan` (normal / read-only / SSH), `validate`, `reload`, and `plan_unhook`, plus `kiseki-tx` rollback if introducing a new `FileOperation`.
-4. **Update docs**: Keep [README.md](./README.md), [README.en.md](./README.en.md), and `site/src/data/docs.ts` synchronized.
+4. **Update docs**: Keep [README.md](./README.md), [README.en.md](./README.en.md), [docs/guides/](./docs/guides/README.md), and `site/src/data/docs.ts` synchronized.
 
 ---
 

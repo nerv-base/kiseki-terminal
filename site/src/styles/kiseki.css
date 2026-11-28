@@ -476,6 +476,11 @@ html {
   border-radius: 2px;
   background: color-mix(in srgb, var(--k-surface1) 68%, transparent);
 }
+.k-docs-prose table th,
+.k-docs-prose table td {
+  vertical-align: top;
+  line-height: 1.55;
+}
 
 /* Terminal TrueColor ANSI block logo (locked to fixed-advance JetBrains Mono) */
 .k-ansi-logo {
