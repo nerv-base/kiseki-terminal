@@ -35,7 +35,7 @@ use kiseki_state::{
 };
 use kiseki_tui::{
     AgentPreviewInfo, AgentTargetItem, GalleryPickerItem, InitWizardChoices, InitWizardInput,
-    PickerAction, PickerCategoryFilter, PickerItem,
+    PickerAction, PickerCategoryFilter, PickerItem, PreviewImageFetcher, PreviewImageSource,
 };
 use kiseki_tx::{
     doctor_for_lang, JournalSummary, TargetStatus, TransactionManager, TransactionOptions,
@@ -347,8 +347,11 @@ pub enum ThemeCommand {
     List,
     /// Show theme metadata, declared profiles, visuals, and WCAG contrast (`theme [id] info` also works).
     Info {
-        /// Optional theme ID (for example `nerv-eva`; defaults to the active theme).
+        /// Optional theme ID (for example `nerv-eva` or `@owner/id`; defaults to the active theme).
         theme: Option<String>,
+        /// Disable inline terminal screenshot preview (`KISEKI_NO_PREVIEW=1`).
+        #[arg(long)]
+        no_preview: bool,
     },
     /// Create a starter community theme pack directory that passes `theme validate`.
     Init {
@@ -410,9 +413,9 @@ pub enum ThemeCommand {
         /// Path to the theme pack directory.
         path: PathBuf,
     },
-    /// Install a theme from a local directory, `.tar.gz` archive, Gallery short ID, or `github:owner/repo[@ref][#subpath]`.
+    /// Install a theme from a local directory, `.tar.gz` archive, Gallery ID (`@owner/id` or unambiguous short ID), or `github:owner/repo[@ref][#subpath]`.
     Install {
-        /// Local path, `.tar.gz` archive, Gallery short ID, or `github:owner/repo[@ref][#subpath]`.
+        /// Local path, `.tar.gz` archive, Gallery ID (`@owner/id` or short ID), or `github:owner/repo[@ref][#subpath]`.
         target: String,
         /// Overwrite an already-installed theme with the same ID.
         #[arg(long)]
@@ -420,7 +423,7 @@ pub enum ThemeCommand {
         /// Treat target strictly as a local directory or archive.
         #[arg(long)]
         local: bool,
-        /// Treat target strictly as a Gallery short ID.
+        /// Treat target strictly as a Gallery ID (`@owner/id` or short ID).
         #[arg(long)]
         gallery: bool,
         /// Skip automatic installation of missing catalog fonts required by this theme.
@@ -484,11 +487,14 @@ pub enum GalleryCommand {
     },
     /// Show detailed metadata, capabilities, metrics, and release notes for a Gallery theme.
     Info {
-        /// Flat short theme ID (for example `tokyo-midnight`).
+        /// Gallery theme ID (`@owner/id`, or a short ID when unambiguous).
         id: String,
         /// Bypass local cache before fetching details.
         #[arg(long)]
         refresh: bool,
+        /// Disable inline terminal screenshot preview (`KISEKI_NO_PREVIEW=1`).
+        #[arg(long)]
+        no_preview: bool,
     },
     /// Refresh the cached Gallery index immediately.
     Refresh,
@@ -1035,8 +1041,17 @@ impl App {
     }
 
     // ------------------------------------------------------------- helpers
+    /// Resolves a user-supplied theme identifier against the local library,
+    /// supporting exact `@owner/slug` IDs, normalized `owner/slug` input, and
+    /// unambiguous short slugs.
     fn theme_id(&self, raw: &str) -> Result<ThemeId> {
-        ThemeId::new(raw)
+        self.library.resolve_id(&self.platform, raw)
+    }
+
+    /// Validates a strict flat short slug for creating or importing a new theme
+    /// pack (`manifest.json#id` must never carry an `@owner/` prefix).
+    fn new_pack_theme_id(&self, raw: &str) -> Result<ThemeId> {
+        ThemeId::new_slug(raw)
     }
 
     fn load_theme_for_profile(
@@ -2817,10 +2832,22 @@ impl App {
         });
         let items = self.build_picker_items(&entries);
         let client = self.gallery_client();
+        let preview_client = self.gallery_client();
+        let preview_library = ThemeLibrary::open(&self.platform, &self.config.theme_dirs);
+        let preview_fetcher: PreviewImageFetcher =
+            std::sync::Arc::new(move |source: &PreviewImageSource| match source {
+                PreviewImageSource::LocalTheme(id) => ThemeId::parse_normalized(id)
+                    .ok()
+                    .and_then(|tid| preview_library.preview_image_bytes(&tid)),
+                PreviewImageSource::GalleryThumb { cache_key, url } => {
+                    preview_client.fetch_thumbnail_bytes(cache_key, url).ok()
+                }
+            });
         let installed_for_loader = installed_ids.clone();
         let lang = self.ui.lang();
         let alt_lang = lang.pick(Lang::En, Lang::Zh);
-        let action = kiseki_tui::run_picker_with_gallery_and_filter(
+        let preview_cache_dir = (!self.dry_run).then(|| self.paths.cache_dir().join("previews"));
+        let action = kiseki_tui::run_picker_with_gallery_and_preview_cache(
             items,
             active.as_deref(),
             initial_filter,
@@ -2838,14 +2865,23 @@ impl App {
                             .map(|a| a.name.clone())
                             .unwrap_or_default();
                         let swatch = ui::swatch_from_gallery_palette(&theme.preview.palette);
+                        let display_name = theme.name_for(lang).to_string();
+                        let alt_name = theme.name_for(alt_lang);
+                        let name_alt = (!alt_name.is_empty() && alt_name != display_name)
+                            .then(|| alt_name.to_string());
                         let subtitle = theme.subtitle_for(lang).to_string();
                         let alt = theme.subtitle_for(alt_lang);
                         let subtitle_alt =
                             (!alt.is_empty() && alt != subtitle).then(|| alt.to_string());
+                        let canonical_id = theme.canonical_id();
+                        let installed = installed_for_loader.contains(&canonical_id)
+                            || (theme.owner_slug().is_none()
+                                && installed_for_loader.contains(&theme.id));
                         GalleryPickerItem {
-                            installed: installed_for_loader.contains(&theme.id),
-                            id: theme.id,
-                            name: theme.name,
+                            installed,
+                            id: canonical_id,
+                            name: display_name,
+                            name_alt,
                             subtitle,
                             subtitle_alt,
                             appearance: theme.appearance,
@@ -2853,6 +2889,7 @@ impl App {
                             tuned_for: theme.tuned_for,
                             version: theme.version,
                             author,
+                            license: theme.license,
                             repo: theme.repo,
                             stars: theme.metrics.stars,
                             downloads: theme.metrics.downloads,
@@ -2862,12 +2899,15 @@ impl App {
                             has_wallpaper: theme.capabilities.has_wallpaper,
                             has_shader: theme.capabilities.has_shader,
                             wcag_grade: theme.capabilities.wcag_grade,
+                            thumb_url: theme.preview.thumb_url,
                             swatch,
                         }
                     })
                     .collect();
                 Ok(mapped)
             },
+            Some(preview_fetcher),
+            preview_cache_dir,
         )?;
 
         let explicit_target = if args.agent {
@@ -2881,7 +2921,8 @@ impl App {
 
         match action {
             PickerAction::Select(id) => {
-                let category = ThemeId::new(&id)
+                let category = self
+                    .theme_id(&id)
                     .ok()
                     .and_then(|tid| self.library.load_pack_readonly(&tid).ok())
                     .map(|pack| pack.manifest.category)
@@ -2902,6 +2943,7 @@ impl App {
                 self.use_theme(args)
             }
             PickerAction::InstallGallery(id) => {
+                let mut resolved_id = id.clone();
                 if !installed_ids.contains(&id) {
                     if !self.json {
                         let msg = match lang {
@@ -2939,9 +2981,11 @@ impl App {
                     if self.dry_run {
                         return Ok(());
                     }
+                    resolved_id = report.id.clone();
                     self.maybe_auto_install_fonts_for_theme(&report.id, false);
                 }
-                let category = ThemeId::new(&id)
+                let category = self
+                    .theme_id(&resolved_id)
                     .ok()
                     .and_then(|tid| self.library.load_pack_readonly(&tid).ok())
                     .map(|pack| pack.manifest.category)
@@ -2950,7 +2994,7 @@ impl App {
                     && category != ThemeCategory::Terminal
                     && needs_initial_agent_targets;
                 let args = UseArgs {
-                    theme: id,
+                    theme: resolved_id,
                     target: explicit_target,
                     select,
                     surface: None,
@@ -3066,7 +3110,7 @@ impl App {
             } else {
                 self.ui.profile_overview(
                     resolved.id.as_str(),
-                    &resolved.name,
+                    resolved.name_for(self.ui.lang()),
                     &resolved,
                     true,
                 );
@@ -4388,7 +4432,7 @@ impl App {
                         .theme_list(&entries, active.as_deref(), active_agent.as_deref());
                 }
             }
-            ThemeCommand::Info { theme } => {
+            ThemeCommand::Info { theme, no_preview } => {
                 let state = self.state_or_initial();
                 let id = match theme {
                     Some(raw) => self.theme_id(&raw)?,
@@ -4489,6 +4533,25 @@ impl App {
                         &loaded.root,
                         is_active,
                     );
+                    if !no_preview
+                        && !self.ui.quiet()
+                        && std::io::stdout().is_terminal()
+                        && !kiseki_tui::preview_img::is_preview_disabled_by_env()
+                    {
+                        if let Some(bytes) = self.library.preview_image_bytes(&id) {
+                            let cache_dir =
+                                (!self.dry_run).then(|| self.paths.cache_dir().join("previews"));
+                            println!();
+                            if let Some(proto) = kiseki_tui::render_inline_preview_stdout_cached(
+                                &bytes,
+                                72,
+                                16,
+                                cache_dir.as_deref(),
+                            ) {
+                                self.ui.preview_caption(proto);
+                            }
+                        }
+                    }
                 }
             }
             ThemeCommand::Init {
@@ -4502,7 +4565,7 @@ impl App {
                 with_shader,
                 force,
             } => {
-                let theme_id = self.theme_id(&id)?;
+                let theme_id = self.new_pack_theme_id(&id)?;
                 let parsed_appearance: Appearance = appearance.parse()?;
                 let parsed_category: ThemeCategory = category.parse()?;
                 let parsed_tuned_for: Vec<String> = tuned_for
@@ -4609,7 +4672,7 @@ impl App {
                 let format: kiseki_pkg::ImportFormat = from.parse()?;
                 let parsed_category: ThemeCategory = category.parse()?;
                 let parsed_id = match id.as_deref() {
-                    Some(raw) => Some(self.theme_id(raw)?),
+                    Some(raw) => Some(self.new_pack_theme_id(raw)?),
                     None => None,
                 };
                 let target_dir = dir.unwrap_or_else(|| {
@@ -4843,21 +4906,23 @@ impl App {
                 }
             }
             ThemeCommand::Remove { theme } => {
+                let id = self.theme_id(&theme)?;
                 if self.dry_run {
                     // Resolve the id exactly like the real removal would, but
                     // stop before deleting anything.
-                    let id = self.theme_id(&theme)?;
-                    let path = self.paths.community_themes_dir().join(id.as_str());
+                    let path = self.paths.community_themes_dir().join(id.store_rel_path());
                     if self.json {
-                        self.emit_json(json!({ "dryRun": true, "removed": theme, "path": path }));
+                        self.emit_json(json!({ "dryRun": true, "removed": id.as_str(), "path": path }));
                     } else {
                         let msg = match self.ui.lang() {
                             Lang::Zh => format!(
-                                "预览变更（未写入）：将从 {} 移除 {theme}",
-                                path.display()
+                                "预览变更（未写入）：将从 {} 移除 {}",
+                                path.display(),
+                                id
                             ),
                             Lang::En => format!(
-                                "Dry-run preview (not written): would remove {theme} from {}",
+                                "Dry-run preview (not written): would remove {} from {}",
+                                id,
                                 path.display()
                             ),
                         };
@@ -4865,14 +4930,17 @@ impl App {
                     }
                     return Ok(());
                 }
-                let removed = kiseki_pkg::remove_installed(&self.platform, &theme)?;
-                let _ = OriginRegistry::remove(&self.platform, &self.paths, &theme);
+                let removed = kiseki_pkg::remove_installed(&self.platform, id.as_str())?;
+                let _ = OriginRegistry::remove(&self.platform, &self.paths, id.as_str());
+                if id.as_str() != theme {
+                    let _ = OriginRegistry::remove(&self.platform, &self.paths, &theme);
+                }
                 if self.json {
-                    self.emit_json(json!({ "removed": theme, "path": removed }));
+                    self.emit_json(json!({ "removed": id.as_str(), "path": removed }));
                 } else {
                     let msg = match self.ui.lang() {
-                        Lang::Zh => format!("已移除社区主题 `{theme}`"),
-                        Lang::En => format!("Removed community theme `{theme}`"),
+                        Lang::Zh => format!("已移除社区主题 `{id}`"),
+                        Lang::En => format!("Removed community theme `{id}`"),
                     };
                     self.ui.success(&msg);
                 }
@@ -5000,26 +5068,35 @@ impl App {
                         "stale": loaded.stale,
                         "sort": sort.as_str(),
                         "count": matches.len(),
-                        "themes": matches.iter().map(|theme| json!({
-                            "id": theme.id,
-                            "name": theme.name,
-                            "subtitle": theme.subtitle_for(self.ui.lang()),
-                            "description": theme.description,
-                            "version": theme.version,
-                            "appearance": theme.appearance.as_str(),
-                            "category": theme.category.as_str(),
-                            "tunedFor": theme.tuned_for,
-                            "tags": theme.tags,
-                            "authors": theme.authors,
-                            "license": theme.license,
-                            "repo": theme.repo,
-                            "commit": theme.commit,
-                            "updatedAt": theme.updated_at,
-                            "installed": installed.contains(&theme.id),
-                            "capabilities": theme.capabilities,
-                            "metrics": theme.metrics,
-                            "preview": theme.preview,
-                        })).collect::<Vec<_>>(),
+                        "themes": matches.iter().map(|theme| {
+                            let canonical_id = theme.canonical_id();
+                            let is_installed = installed.contains(&canonical_id)
+                                || (theme.owner_slug().is_none() && installed.contains(&theme.id));
+                            json!({
+                                "id": theme.id,
+                                "owner": theme.owner_slug(),
+                                "qualifiedId": canonical_id,
+                                "name": theme.name,
+                                "nameI18n": theme.name_i18n,
+                                "displayName": theme.name_for(self.ui.lang()),
+                                "subtitle": theme.subtitle_for(self.ui.lang()),
+                                "description": theme.description,
+                                "version": theme.version,
+                                "appearance": theme.appearance.as_str(),
+                                "category": theme.category.as_str(),
+                                "tunedFor": theme.tuned_for,
+                                "tags": theme.tags,
+                                "authors": theme.authors,
+                                "license": theme.license,
+                                "repo": theme.repo,
+                                "commit": theme.commit,
+                                "updatedAt": theme.updated_at,
+                                "installed": is_installed,
+                                "capabilities": theme.capabilities,
+                                "metrics": theme.metrics,
+                                "preview": theme.preview,
+                            })
+                        }).collect::<Vec<_>>(),
                     }));
                 } else {
                     self.ui.gallery_list(
@@ -5031,34 +5108,70 @@ impl App {
                     );
                 }
             }
-            GalleryCommand::Info { id, refresh } => {
+            GalleryCommand::Info {
+                id,
+                refresh,
+                no_preview,
+            } => {
                 let loaded = client.load_index(refresh)?;
-                let theme = loaded.index.find(&id).ok_or_else(|| {
-                    let msg = match self.ui.lang() {
-                        Lang::Zh => format!("社区市场索引中未找到主题 `{id}`"),
-                        Lang::En => format!("{id} not found in gallery index"),
-                    };
-                    KisekiError::ThemeNotFound(msg)
-                })?;
+                let theme = loaded.index.resolve_unique(&id)?;
+                let canonical_id = theme.canonical_id();
                 let updates = client
                     .load_updates()
                     .ok()
                     .flatten()
-                    .and_then(|u| u.themes.get(&theme.id).cloned());
+                    .and_then(|u| {
+                        u.themes
+                            .get(&canonical_id)
+                            .or_else(|| u.themes.get(&theme.id))
+                            .cloned()
+                    });
                 let installed = self
                     .library
                     .list(&self.platform)
                     .unwrap_or_default()
                     .iter()
-                    .any(|e| e.id.as_str() == theme.id);
+                    .any(|e| {
+                        e.id.as_str() == canonical_id
+                            || (theme.owner_slug().is_none() && e.id.as_str() == theme.id)
+                    });
                 if self.json {
                     self.emit_json(json!({
                         "theme": theme,
+                        "qualifiedId": canonical_id,
                         "installed": installed,
                         "updates": updates,
                     }));
                 } else {
                     self.ui.gallery_info(theme, updates.as_ref(), installed);
+                    if !no_preview
+                        && !self.ui.quiet()
+                        && std::io::stdout().is_terminal()
+                        && !kiseki_tui::preview_img::is_preview_disabled_by_env()
+                    {
+                        if let Some(thumb_url) = theme
+                            .preview
+                            .thumb_url
+                            .as_deref()
+                            .filter(|u| !u.is_empty())
+                        {
+                            if let Ok(bytes) =
+                                client.fetch_thumbnail_bytes(&canonical_id, thumb_url)
+                            {
+                                let cache_dir = (!self.dry_run)
+                                    .then(|| self.paths.cache_dir().join("previews"));
+                                println!();
+                                if let Some(proto) = kiseki_tui::render_inline_preview_stdout_cached(
+                                    &bytes,
+                                    72,
+                                    16,
+                                    cache_dir.as_deref(),
+                                ) {
+                                    self.ui.preview_caption(proto);
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -5928,6 +6041,8 @@ impl App {
     }
 
     fn build_picker_items(&self, entries: &[ThemeEntry]) -> Vec<PickerItem> {
+        let lang = self.ui.lang();
+        let alt_lang = lang.pick(Lang::En, Lang::Zh);
         entries
             .iter()
             .map(|entry| {
@@ -5936,20 +6051,53 @@ impl App {
                         || (state.agent.mode == AgentSlotMode::Independent
                             && state.agent.active_theme.as_ref() == Some(&entry.id))
                 });
-                let mut item = PickerItem::new(entry.id.as_str(), &entry.name)
+                let display_name = entry.name_for(lang);
+                let alt_name = entry.name_for(alt_lang);
+                let mut item = PickerItem::new(entry.id.as_str(), display_name)
                     .with_appearance(entry.appearance)
                     .with_category(entry.category)
                     .with_tuned_for(entry.tuned_for.clone())
+                    .with_version(entry.version.clone())
+                    .with_has_preview(
+                        entry.preview_path.is_some() || entry.source == ThemeSource::Bundled,
+                    )
                     .active(is_active);
-                if let Some(tagline) = entry.tagline_for(self.ui.lang()) {
+                if !alt_name.is_empty() && alt_name != display_name {
+                    item = item.with_name_alt(alt_name);
+                }
+                if let Some(tagline) = entry.tagline_for(lang) {
                     item = item.with_subtitle(tagline);
+                    if let Some(alt_tagline) = entry.tagline_for(alt_lang) {
+                        if alt_tagline != tagline {
+                            item = item.with_subtitle_alt(alt_tagline);
+                        }
+                    }
                 }
                 if entry.source == ThemeSource::Bundled {
-                    item = item.with_badge(self.ui.lang().pick("内置", "built-in"));
+                    item = item.with_badge(lang.pick("内置", "built-in"));
                 }
                 // Read-only: launching `kiseki init` and pressing Esc must
                 // write nothing, so never materialise a bundled pack here.
                 if let Ok(pack) = self.library.load_pack_readonly(&entry.id) {
+                    let authors = pack
+                        .manifest
+                        .authors
+                        .iter()
+                        .map(|a| a.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if !authors.is_empty() {
+                        item = item.with_author(authors);
+                    }
+                    if !pack.manifest.license.is_empty() {
+                        item = item.with_license(pack.manifest.license.clone());
+                    }
+                    let atm = pack.tokens.atmosphere.as_ref();
+                    let has_wallpaper = atm.and_then(|a| a.wallpaper.as_ref()).is_some();
+                    let has_shader = atm
+                        .and_then(|a| a.shader.as_ref())
+                        .is_some_and(|s| s.has_shader());
+                    item = item.with_capabilities(has_wallpaper, has_shader);
                     let resolved = ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
                     item = item.with_swatch(ui::swatch_from_resolved(&resolved));
                     if entry.category != ThemeCategory::Terminal || pack.tokens.agent.is_some() {
@@ -6267,12 +6415,14 @@ fn theme_entry_json(entry: &ThemeEntry) -> serde_json::Value {
     json!({
         "id": entry.id,
         "name": entry.name,
+        "nameI18n": entry.name_i18n,
         "version": entry.version,
         "appearance": entry.appearance.as_str(),
         "category": entry.category.as_str(),
         "tunedFor": entry.tuned_for,
         "source": entry.source.as_str(),
         "tagline": entry.tagline,
+        "taglineI18n": entry.tagline_i18n,
         "layers": entry.layers,
         "root": entry.root,
     })

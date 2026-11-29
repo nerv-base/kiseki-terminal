@@ -36,15 +36,93 @@ fn default_schema_version() -> u32 {
 }
 
 impl GalleryIndex {
-    /// Finds a theme entry by its flat short ID.
-    pub fn find(&self, id: &str) -> Option<&GalleryTheme> {
-        self.themes.iter().find(|entry| entry.id == id)
+    /// Returns every gallery theme matching `query` (`@owner/slug`, `owner/slug`,
+    /// or short `slug`), ordered by trending score descending.
+    pub fn find_matches(&self, query: &str) -> Vec<&GalleryTheme> {
+        let trimmed = query.trim();
+        if trimmed.is_empty() {
+            return Vec::new();
+        }
+        // 1. Scoped query (`@owner/slug` or `owner/slug`): exact namespace match.
+        if let Ok(parsed) = ThemeId::parse_normalized(trimmed) {
+            if let Some(owner) = parsed.owner() {
+                let slug = parsed.slug();
+                return self
+                    .themes
+                    .iter()
+                    .filter(|entry| {
+                        entry.id.eq_ignore_ascii_case(slug)
+                            && entry
+                                .owner_slug()
+                                .as_deref()
+                                .is_some_and(|o| o.eq_ignore_ascii_case(owner))
+                    })
+                    .collect();
+            }
+        }
+        // 2. Exact canonical ID match (covers flat legacy entries too).
+        let exact: Vec<&GalleryTheme> = self
+            .themes
+            .iter()
+            .filter(|entry| entry.canonical_id().eq_ignore_ascii_case(trimmed))
+            .collect();
+        if !exact.is_empty() {
+            return exact;
+        }
+        // 3. Short slug match across all namespaces, ranked by trending score.
+        let mut by_slug: Vec<&GalleryTheme> = self
+            .themes
+            .iter()
+            .filter(|entry| entry.id.eq_ignore_ascii_case(trimmed))
+            .collect();
+        by_slug.sort_by(|a, b| {
+            b.metrics
+                .trending_score
+                .total_cmp(&a.metrics.trending_score)
+                .then_with(|| a.canonical_id().cmp(&b.canonical_id()))
+        });
+        by_slug
     }
 
-    /// Merges another index into `self` (first source wins on duplicate IDs).
+    /// Finds a theme entry when `query` uniquely identifies one entry.
+    pub fn find(&self, query: &str) -> Option<&GalleryTheme> {
+        let matches = self.find_matches(query);
+        (matches.len() == 1).then(|| matches[0])
+    }
+
+    /// Resolves `query` to a single gallery theme, returning a clear ambiguity
+    /// error listing `@owner/slug` candidates when multiple authors share a slug.
+    pub fn resolve_unique(&self, query: &str) -> Result<&GalleryTheme> {
+        let matches = self.find_matches(query);
+        match matches.len() {
+            0 => Err(KisekiError::ThemeNotFound(format!(
+                "{query} (not found in gallery index; run `kiseki gallery refresh` or pass a local path)"
+            ))),
+            1 => Ok(matches[0]),
+            _ => {
+                let candidates: Vec<String> = matches
+                    .iter()
+                    .take(8)
+                    .map(|e| format!("{} ({})", e.canonical_id(), e.name))
+                    .collect();
+                Err(KisekiError::other(format!(
+                    "multiple gallery themes share short ID `{query}`: {}; install one explicitly, e.g. `kiseki theme install {}`",
+                    candidates.join(", "),
+                    matches[0].canonical_id(),
+                )))
+            }
+        }
+    }
+
+    /// Merges another index into `self` (first source wins on duplicate canonical IDs).
     pub fn merge(&mut self, other: GalleryIndex) {
         for theme in other.themes {
-            if !self.themes.iter().any(|existing| existing.id == theme.id) {
+            let key = theme.canonical_id();
+            if !self
+                .themes
+                .iter()
+                .any(|existing| existing.canonical_id() == key)
+            {
                 self.themes.push(theme);
             }
         }
@@ -59,7 +137,15 @@ impl GalleryIndex {
 #[serde(rename_all = "camelCase")]
 pub struct GalleryTheme {
     pub id: String,
+    /// Lowercase GitHub owner namespace (optional in legacy v1 indexes; derived from `repo`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// Canonical scoped gallery identifier (`@<owner>/<id>`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qualified_id: Option<String>,
     pub name: String,
+    #[serde(default, skip_serializing_if = "LocalizedText::is_empty")]
+    pub name_i18n: LocalizedText,
     #[serde(default)]
     pub subtitle: String,
     #[serde(default, skip_serializing_if = "LocalizedText::is_empty")]
@@ -102,12 +188,46 @@ fn default_subpath() -> String {
 }
 
 impl GalleryTheme {
+    /// Resolves the localized display title for `lang`, falling back to `name`.
+    pub fn name_for(&self, lang: Lang) -> &str {
+        self.name_i18n
+            .resolve(lang, Some(self.name.as_str()))
+            .unwrap_or(self.name.as_str())
+    }
+
     /// Resolves the localized description for `lang`, falling back to the
     /// alternate language and finally `subtitle`.
     pub fn subtitle_for(&self, lang: Lang) -> &str {
         self.description
             .resolve(lang, Some(self.subtitle.as_str()))
             .unwrap_or("")
+    }
+
+    /// Returns the validated lowercase namespace owner (`owner` field or `repo` prefix).
+    pub fn owner_slug(&self) -> Option<String> {
+        let raw = self
+            .owner
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| self.repo.split_once('/').map(|(o, _)| o))?;
+        let lower = raw.trim().to_ascii_lowercase();
+        ThemeId::is_valid_owner(&lower).then_some(lower)
+    }
+
+    /// Returns the canonical gallery identifier (`@<owner>/<id>` when owner is known,
+    /// falling back to flat `id` for ownerless legacy entries).
+    pub fn canonical_id(&self) -> String {
+        if let Some(qid) = self.qualified_id.as_deref() {
+            if let Ok(parsed) = ThemeId::new(qid) {
+                return parsed.into_string();
+            }
+        }
+        if let Some(owner) = self.owner_slug() {
+            if let Ok(scoped) = ThemeId::new_scoped(&owner, &self.id) {
+                return scoped.into_string();
+            }
+        }
+        self.id.clone()
     }
 }
 
@@ -353,8 +473,10 @@ pub fn filter_and_sort<'a>(
                 }
             }
             if let Some(q) = needle.as_deref() {
-                let in_id = theme.id.to_lowercase().contains(q);
-                let in_name = theme.name.to_lowercase().contains(q);
+                let in_id = theme.id.to_lowercase().contains(q)
+                    || theme.canonical_id().to_lowercase().contains(q);
+                let in_name = theme.name.to_lowercase().contains(q)
+                    || theme.name_i18n.contains_lowercased(q);
                 let in_sub = theme.subtitle.to_lowercase().contains(q);
                 let in_desc = theme.description.contains_lowercased(q);
                 let in_repo = theme.repo.to_lowercase().contains(q);
@@ -449,7 +571,7 @@ pub fn parse_install_target(
     }
 
     if force_gallery {
-        let id = ThemeId::new(trimmed)?;
+        let id = ThemeId::parse_normalized(trimmed)?;
         return Ok(InstallTarget::GalleryId(id.into_string()));
     }
 
@@ -463,10 +585,31 @@ pub fn parse_install_target(
         {
             return parse_github_url(rest);
         }
+        // Unambiguous `@owner/slug` gallery reference (never collides with local paths).
+        if trimmed.starts_with('@') {
+            let id = ThemeId::parse_normalized(trimmed)?;
+            return Ok(InstallTarget::GalleryId(id.into_string()));
+        }
     }
 
     let path = PathBuf::from(trimmed);
     let looks_like_archive = is_archive_path(&path);
+    // Tolerate bare `owner/slug` when it is not an existing local path or archive.
+    if !force_local
+        && !path.exists()
+        && !looks_like_archive
+        && !trimmed.starts_with('.')
+        && !trimmed.starts_with('/')
+        && !trimmed.starts_with('\\')
+        && trimmed.contains('/')
+    {
+        if let Ok(scoped) = ThemeId::parse_normalized(trimmed) {
+            if scoped.is_scoped() {
+                return Ok(InstallTarget::GalleryId(scoped.into_string()));
+            }
+        }
+    }
+
     let looks_like_path = force_local
         || path.exists()
         || trimmed.starts_with("./")

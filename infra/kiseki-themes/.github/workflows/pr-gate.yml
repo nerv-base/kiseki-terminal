@@ -79,7 +79,15 @@ jobs:
               if (data && 'content' in data) {
                 const buf = Buffer.from(data.content, 'base64');
                 const targetDir = isTheme ? outDir : fontOutDir;
-                fs.writeFileSync(path.join(targetDir, path.basename(f.filename)), buf);
+                const rel = isTheme
+                  ? f.filename.slice('data/themes/'.length)
+                  : path.basename(f.filename);
+                const dest = path.resolve(targetDir, rel);
+                if (!dest.startsWith(path.resolve(targetDir) + path.sep)) {
+                  throw new Error(`Unsafe entry path: ${f.filename}`);
+                }
+                fs.mkdirSync(path.dirname(dest), { recursive: true });
+                fs.writeFileSync(dest, buf);
               }
             }
 

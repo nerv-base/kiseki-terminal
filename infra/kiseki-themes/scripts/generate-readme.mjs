@@ -12,10 +12,14 @@ const entries = readAllEntries(rootDir);
 function formatEntries(lang) {
   if (entries.length === 0) {
     return lang === 'zh'
-      ? ['_暂无已收录的社区主题 —— 欢迎提交首个 `data/themes/<id>.yml` PR！_']
-      : ['_No community themes listed yet — open the first PR to `data/themes/<id>.yml`!_'];
+      ? ['_暂无已收录的社区主题 —— 欢迎提交首个 `data/themes/<owner>/<id>.yml` PR！_']
+      : ['_No community themes listed yet — open the first PR to `data/themes/<owner>/<id>.yml`!_'];
   }
   return entries.map((entry) => {
+    const title =
+      lang === 'zh'
+        ? entry.nameI18n?.zh || entry.nameI18n?.en || ''
+        : entry.nameI18n?.en || entry.nameI18n?.zh || '';
     const desc =
       lang === 'zh'
         ? entry.description?.zh || entry.description?.en || `来自 ${entry.repo} 的社区主题。`
@@ -24,7 +28,8 @@ function formatEntries(lang) {
       entry.subpath && entry.subpath !== '.'
         ? `https://github.com/${entry.repo}/tree/HEAD/${entry.subpath}`
         : `https://github.com/${entry.repo}`;
-    return `- [\`${entry.id}\`](${url}) (${entry.repo}) — ${desc}`;
+    const label = title ? `**${title}** (\`${entry.qualifiedId}\`)` : `\`${entry.qualifiedId}\``;
+    return `- [${label}](${url}) (${entry.repo}) — ${desc}`;
   });
 }
 

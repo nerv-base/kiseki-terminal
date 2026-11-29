@@ -31,12 +31,21 @@ pub struct BundledTheme {
     pub id: &'static str,
     pub version: &'static str,
     pub name: &'static str,
+    pub name_zh: &'static str,
     pub tagline: &'static str,
     pub tagline_en: &'static str,
     pub files: &'static [BundledFile],
 }
 
 impl BundledTheme {
+    pub const fn name_for(&self, lang: Lang) -> &'static str {
+        lang.pick_str(self.name_zh, self.name)
+    }
+
+    pub fn name_i18n(&self) -> LocalizedText {
+        LocalizedText::new(self.name, self.name_zh)
+    }
+
     pub const fn tagline_for(&self, lang: Lang) -> &'static str {
         lang.pick_str(self.tagline, self.tagline_en)
     }
@@ -105,8 +114,9 @@ const NERV_EVA_FILES: &[BundledFile] = &[
 
 const NERV_EVA: BundledTheme = BundledTheme {
     id: "nerv-eva",
-    version: "2.0.4",
+    version: "2.0.5",
     name: "NERV UNIT-02",
+    name_zh: "NERV UNIT-02",
     tagline: "特務機関 NERV 弐号機 · 战术蓝图暗红橙",
     tagline_en: "NERV UNIT-02 · Tactical crimson-amber HUD & MAGI scanlines",
     files: NERV_EVA_FILES,
@@ -138,8 +148,9 @@ const KYOTO_SAKURA_FILES: &[BundledFile] = &[
 
 const KYOTO_SAKURA: BundledTheme = BundledTheme {
     id: "kyoto-sakura",
-    version: "2.0.4",
+    version: "2.0.5",
     name: "Kyoto Sakura",
+    name_zh: "京都夜樱",
     tagline: "夜樱绘卷 · 和风月夜神社与垂枝樱",
     tagline_en: "Moonlit Kyoto Shrine · Weeping sakura petals & drifting fireflies",
     files: KYOTO_SAKURA_FILES,
@@ -171,8 +182,9 @@ const SHINKAI_RAIN_FILES: &[BundledFile] = &[
 
 const SHINKAI_RAIN: BundledTheme = BundledTheme {
     id: "shinkai-rain",
-    version: "2.0.4",
+    version: "2.0.5",
     name: "Shinkai Rain",
+    name_zh: "言叶之雨",
     tagline: "言叶之雨 · 新海诚东京雨夜电影感",
     tagline_en: "Tokyo Rainy Night · Cinematic parallax rain, ripples & warm bokeh",
     files: SHINKAI_RAIN_FILES,
@@ -207,8 +219,9 @@ const STARLIGHT_8BIT_FILES: &[BundledFile] = &[
 
 const STARLIGHT_8BIT: BundledTheme = BundledTheme {
     id: "starlight-8bit",
-    version: "2.1.2",
+    version: "2.1.3",
     name: "Starlight 8-Bit",
+    name_zh: "星屑 8-Bit",
     tagline: "星屑 8-Bit · 复古二次元像素夜空",
     tagline_en: "Starlight 8-Bit · Retro anime pixel night sky & shooting stars",
     files: STARLIGHT_8BIT_FILES,

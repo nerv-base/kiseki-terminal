@@ -38,13 +38,14 @@ export function buildGalleryIndex(rootDir, now = new Date()) {
 
   const themes = [];
   for (const entry of entries) {
-    const probed = probeState[entry.id];
+    const key = entry.qualifiedId;
+    const probed = probeState[key] ?? probeState[entry.id];
     if (!probed) continue;
-    const stars = starsCache[entry.id]?.stars ?? 0;
-    const prevStars = snap7d?.[entry.id]?.stars ?? stars;
+    const stars = (starsCache[key] ?? starsCache[entry.id])?.stars ?? 0;
+    const prevStars = (snap7d?.[key] ?? snap7d?.[entry.id])?.stars ?? stars;
     const stars7d = Math.max(0, stars - prevStars);
 
-    const dlRecord = downloadsCache[entry.id] ?? {};
+    const dlRecord = downloadsCache[key] ?? downloadsCache[entry.id] ?? {};
     const downloads = typeof dlRecord === 'number' ? dlRecord : dlRecord.total ?? 0;
     const downloads30d = typeof dlRecord === 'number' ? dlRecord : dlRecord.last30d ?? downloads;
 
@@ -61,14 +62,25 @@ export function buildGalleryIndex(rootDir, now = new Date()) {
       ...(descEn ? { en: descEn } : {}),
       ...(descZh ? { zh: descZh } : {}),
     };
+    const nameEn = entry.nameI18n?.en || probed.nameI18n?.en || '';
+    const nameZh = entry.nameI18n?.zh || probed.nameI18n?.zh || '';
+    const nameI18n = {
+      ...(nameEn ? { en: nameEn } : {}),
+      ...(nameZh ? { zh: nameZh } : {}),
+    };
 
     themes.push({
-      id: probed.id,
+      id: entry.id,
+      owner: entry.owner,
+      qualifiedId: entry.qualifiedId,
       name: probed.name,
+      ...(Object.keys(nameI18n).length > 0 ? { nameI18n } : {}),
       subtitle: descEn || descZh || '',
       description,
       version: probed.version,
       appearance: probed.appearance,
+      ...(probed.category ? { category: probed.category } : {}),
+      ...(Array.isArray(probed.tunedFor) && probed.tunedFor.length > 0 ? { tunedFor: probed.tunedFor } : {}),
       tags: probed.tags,
       authors: probed.authors,
       license: probed.license,
@@ -96,7 +108,11 @@ export function buildGalleryIndex(rootDir, now = new Date()) {
     });
   }
 
-  themes.sort((a, b) => b.metrics.trendingScore - a.metrics.trendingScore || a.id.localeCompare(b.id));
+  themes.sort(
+    (a, b) =>
+      b.metrics.trendingScore - a.metrics.trendingScore ||
+      a.qualifiedId.localeCompare(b.qualifiedId),
+  );
 
   return {
     schemaVersion: 1,

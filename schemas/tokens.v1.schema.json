@@ -361,7 +361,7 @@
           "properties": {
             "preset": {
               "type": "string",
-              "enum": ["tactical-bar", "pixel-frame", "cinematic-line", "shrine-ribbon", "minimal"]
+              "enum": ["tactical-bar", "pixel-frame", "cinematic-line", "shrine-ribbon", "bubble-pill", "minimal"]
             },
             "badgeText": { "$ref": "#/$defs/safeShortLabel" },
             "okLabel": { "$ref": "#/$defs/safeShortLabel" },

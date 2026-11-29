@@ -235,8 +235,8 @@ pub const COVERAGE_MATRIX: &[CoverageEntry] = &[
     CoverageEntry { target: "apple-terminal", family: F::WallpaperAndOpacity, support: S::Degraded, note: "palette + font only" },
 
     // --- Prompt / Shell / Fastfetch / Tier 2 ---
-    CoverageEntry { target: "oh-my-posh", family: F::PromptPresetAndColors, support: S::Exact, note: "all 5 presets + segmentColors + labels" },
-    CoverageEntry { target: "starship", family: F::PromptPresetAndColors, support: S::Exact, note: "all 5 presets + [palettes.kiseki] + labels" },
+    CoverageEntry { target: "oh-my-posh", family: F::PromptPresetAndColors, support: S::Exact, note: "all 6 presets + segmentColors + labels" },
+    CoverageEntry { target: "starship", family: F::PromptPresetAndColors, support: S::Exact, note: "all 6 presets + [palettes.kiseki] + labels" },
     CoverageEntry { target: "shells", family: F::Syntax19, support: S::Adapted, note: "zsh-syntax-highlighting / fish_color_* / PSReadLine" },
     CoverageEntry { target: "shells", family: F::FzfAndEza, support: S::Exact, note: "FZF_DEFAULT_OPTS + EZA_COLORS across zsh/bash/fish/pwsh" },
     CoverageEntry { target: "fastfetch", family: F::FastfetchCard, support: S::Exact, note: "TrueColor SGR card + logo + renamed labels" },

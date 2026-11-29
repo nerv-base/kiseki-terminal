@@ -140,6 +140,8 @@ test('builds deterministic index with bilingual description, 7d star delta and m
     const index = buildGalleryIndex(tmp, new Date('2026-11-28T12:00:00Z'));
     assert.equal(index.themes.length, 1);
     const t = index.themes[0];
+    assert.equal(t.owner, 'alice');
+    assert.equal(t.qualifiedId, '@alice/tokyo-midnight');
     assert.equal(t.subtitle, 'Deep indigo city-pop palette with live glow.');
     assert.deepEqual(t.description, {
       en: 'Deep indigo city-pop palette with live glow.',
@@ -150,6 +152,106 @@ test('builds deterministic index with bilingual description, 7d star delta and m
     assert.equal(t.metrics.downloads, 900);
     assert.equal(t.metrics.downloads30d, 400);
     assert.ok(t.metrics.trendingScore > computeTrendingScore({ downloads30d: 10, stars7d: 0, stars: 10 }));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('supports namespaced data/themes/<owner>/<id>.yml coexistence and prevents owner spoofing', () => {
+  const spoof = validateThemeEntry(
+    {
+      id: 'yanami-anna',
+      repo: 'mallory/kiseki-yanami',
+      description: { en: 'Spoof attempt', zh: '冒充测试' },
+    },
+    'yanami-anna',
+    undefined,
+    'zzstar101',
+  );
+  assert.equal(spoof.ok, false);
+  assert.ok(spoof.errors.some((e) => e.includes('must match repo owner')));
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kiseki-ns-test-'));
+  try {
+    fs.mkdirSync(path.join(tmp, 'data', 'themes', 'alice'), { recursive: true });
+    fs.mkdirSync(path.join(tmp, 'data', 'themes', 'bob'), { recursive: true });
+    for (const owner of ['alice', 'bob']) {
+      fs.writeFileSync(
+        path.join(tmp, 'data', 'themes', owner, 'yanami-anna.yml'),
+        [
+          'id: yanami-anna',
+          `repo: ${owner}/kiseki-yanami`,
+          'name:',
+          `  en: "${owner} Yanami"`,
+          `  zh: "${owner} 八奈见杏菜"`,
+          'description:',
+          `  en: "${owner} Yanami theme"`,
+          `  zh: "${owner} 八奈见主题"`,
+        ].join('\n') + '\n',
+      );
+    }
+    fs.writeFileSync(
+      path.join(tmp, 'data', 'probe-state.json'),
+      JSON.stringify({
+        '@alice/yanami-anna': {
+          id: 'yanami-anna',
+          owner: 'alice',
+          qualifiedId: '@alice/yanami-anna',
+          name: 'Alice Yanami',
+          subtitle: 'Alice Yanami theme',
+          version: '1.0.0',
+          appearance: 'dark',
+          tags: ['anime'],
+          authors: [{ name: 'Alice' }],
+          license: 'MIT',
+          commit: '11111111',
+          createdAt: '2026-11-30T00:00:00Z',
+          updatedAt: '2026-11-30T00:00:00Z',
+          capabilities: { hasWallpaper: true, hasShader: true, shaderProfiles: ['eco'], wcagGrade: 'AA' },
+          download: {
+            trackUrl: 'https://dl.kisekiterm.dev/gallery/dl/alice/yanami-anna/11111111',
+            url: 'https://codeload.github.com/alice/kiseki-yanami/tar.gz/11111111',
+            sha256: 'aaaa',
+            bytes: 1000,
+            stripPrefix: 'a',
+          },
+          preview: { thumbUrl: null, palette: { base: '#0B1320' } },
+        },
+        '@bob/yanami-anna': {
+          id: 'yanami-anna',
+          owner: 'bob',
+          qualifiedId: '@bob/yanami-anna',
+          name: 'Bob Yanami',
+          subtitle: 'Bob Yanami theme',
+          version: '1.0.0',
+          appearance: 'light',
+          tags: ['anime'],
+          authors: [{ name: 'Bob' }],
+          license: 'MIT',
+          commit: '22222222',
+          createdAt: '2026-11-30T00:00:00Z',
+          updatedAt: '2026-11-30T00:00:00Z',
+          capabilities: { hasWallpaper: false, hasShader: false, shaderProfiles: [], wcagGrade: 'AAA' },
+          download: {
+            trackUrl: 'https://dl.kisekiterm.dev/gallery/dl/bob/yanami-anna/22222222',
+            url: 'https://codeload.github.com/bob/kiseki-yanami/tar.gz/22222222',
+            sha256: 'bbbb',
+            bytes: 1000,
+            stripPrefix: 'b',
+          },
+          preview: { thumbUrl: null, palette: { base: '#F4F8FD' } },
+        },
+      }),
+    );
+
+    const index = buildGalleryIndex(tmp, new Date('2026-11-30T00:00:00Z'));
+    assert.equal(index.themes.length, 2);
+    assert.deepEqual(
+      index.themes.map((x) => x.qualifiedId).sort(),
+      ['@alice/yanami-anna', '@bob/yanami-anna'],
+    );
+    const aliceEntry = index.themes.find((x) => x.qualifiedId === '@alice/yanami-anna');
+    assert.deepEqual(aliceEntry.nameI18n, { en: 'alice Yanami', zh: 'alice 八奈见杏菜' });
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

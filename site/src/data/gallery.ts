@@ -16,11 +16,30 @@ export const GALLERY_INDEX_URLS: string[] = [
   'https://nerv-base.github.io/kiseki-themes/index.json',
 ];
 
+/** Resolve a Gallery theme's localized display title, falling back to `name`. */
+export function resolveGalleryName(item: GalleryThemeEntry, lang: Lang): string {
+  const primary = lang === 'zh' ? item.nameI18n?.zh : item.nameI18n?.en;
+  const secondary = lang === 'zh' ? item.nameI18n?.en : item.nameI18n?.zh;
+  return (primary || secondary || item.name || item.id).trim();
+}
+
 /** Resolve a Gallery theme's localized subtitle with safe cross-language fallback. */
 export function resolveGallerySubtitle(item: GalleryThemeEntry, lang: Lang): string {
   const primary = lang === 'zh' ? item.description?.zh : item.description?.en;
   const secondary = lang === 'zh' ? item.description?.en : item.description?.zh;
   return (primary || secondary || item.subtitle || '').trim();
+}
+
+/**
+ * Returns the canonical CLI identifier for a Gallery card:
+ * - Official built-in themes keep their short ID (`nerv-eva`, etc.);
+ * - Community themes use `@<owner>/<id>` so multiple authors can share the same slug.
+ */
+export function canonicalGalleryId(item: GalleryThemeEntry): string {
+  if (item.builtin) return item.id;
+  if (item.qualifiedId) return item.qualifiedId;
+  const owner = (item.owner || (item.repo?.includes('/') ? item.repo.split('/')[0] : '')).toLowerCase();
+  return owner ? `@${owner}/${item.id}` : item.id;
 }
 
 /** Official 4 built-in themes adapted into Gallery cards so the storefront is always rich. */
@@ -32,9 +51,15 @@ export const OFFICIAL_GALLERY_THEMES: GalleryThemeEntry[] = THEME_ORDER.map((id,
   const pr = pack.tokens.overrides.prompt;
   const descZh = pack.manifest.subtitleI18n?.zh || pack.manifest.subtitle;
   const descEn = pack.manifest.subtitleI18n?.en || pack.manifest.subtitle;
+  const nameEn = pack.manifest.nameI18n?.en || pack.manifest.name;
+  const nameZh = pack.manifest.nameI18n?.zh || meta.shortZh || pack.manifest.name;
   return {
     id,
     name: pack.manifest.name,
+    nameI18n: {
+      en: nameEn,
+      zh: nameZh,
+    },
     subtitle: descEn || descZh,
     description: {
       en: descEn,
@@ -178,7 +203,11 @@ export function filterAndSortGallery(
     if (q) {
       const hay = [
         item.id,
+        canonicalGalleryId(item),
+        item.owner ?? '',
         item.name,
+        item.nameI18n?.en ?? '',
+        item.nameI18n?.zh ?? '',
         item.subtitle,
         item.description?.en ?? '',
         item.description?.zh ?? '',

@@ -208,7 +208,10 @@ fn localize_root_zh(cmd: Command) -> Command {
                 .mut_subcommand("info", |c| {
                     c.about("查看主题详情、声明档位、视觉资源与 WCAG 对比度（支持 `theme [id] info`）")
                         .mut_arg("theme", |a| {
-                            a.help("可选主题 ID（例如 `nerv-eva`；省略则查看当前生效主题）")
+                            a.help("可选主题 ID（例如 `nerv-eva` 或 `@owner/id`；省略则查看当前生效主题）")
+                        })
+                        .mut_arg("no_preview", |a| {
+                            a.help("禁用终端内实机截图预览（也可设置 `KISEKI_NO_PREVIEW=1`）")
                         })
                 })
                 .mut_subcommand("init", |c| {
@@ -255,13 +258,13 @@ fn localize_root_zh(cmd: Command) -> Command {
                         .mut_arg("path", |a| a.help("待校验的主题包目录路径"))
                 })
                 .mut_subcommand("install", |c| {
-                    c.about("从本地目录、`.tar.gz` 归档、市场短 ID 或 `github:owner/repo` 安装主题")
+                    c.about("从本地目录、`.tar.gz` 归档、市场 ID（`@owner/id` 或短 ID）或 `github:owner/repo` 安装主题")
                         .mut_arg("target", |a| {
-                            a.help("本地路径、`.tar.gz` 归档、市场短 ID 或 `github:owner/repo[@ref][#subpath]`")
+                            a.help("本地路径、`.tar.gz` 归档、市场 ID（`@owner/id` 或短 ID）或 `github:owner/repo[@ref][#subpath]`")
                         })
                         .mut_arg("force", |a| a.help("强制覆盖已安装的同名主题"))
                         .mut_arg("local", |a| a.help("严格按本地目录或归档处理目标"))
-                        .mut_arg("gallery", |a| a.help("严格按 Kiseki Gallery 短 ID 处理目标"))
+                        .mut_arg("gallery", |a| a.help("严格按 Kiseki Gallery 市场 ID（`@owner/id` 或短 ID）处理目标"))
                         .mut_arg("no_fonts", |a| a.help("跳过自动下载并安装该主题声明的缺失目录字体"))
                 })
                 .mut_subcommand("update", |c| {
@@ -301,8 +304,11 @@ fn localize_root_zh(cmd: Command) -> Command {
                 })
                 .mut_subcommand("info", |c| {
                     c.about("查看社区主题详情、能力披露、热度指标与更新日志")
-                        .mut_arg("id", |a| a.help("主题短 ID（例如 `tokyo-midnight`）"))
+                        .mut_arg("id", |a| a.help("主题 ID（`@owner/id`，无重名冲突时可简写短 ID）"))
                         .mut_arg("refresh", |a| a.help("查询前强制刷新本地缓存"))
+                        .mut_arg("no_preview", |a| {
+                            a.help("禁用终端内实机截图预览（也可设置 `KISEKI_NO_PREVIEW=1`）")
+                        })
                 })
                 .mut_subcommand("refresh", |c| c.about("立即刷新本地缓存的社区主题索引"))
                 .mut_subcommand("sources", |c| c.about("查看当前启用的社区主题索引源"))

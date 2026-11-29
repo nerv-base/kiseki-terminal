@@ -72,7 +72,13 @@ mod tests {
     ) -> GalleryTheme {
         GalleryTheme {
             id: id.to_string(),
+            owner: Some("alice".to_string()),
+            qualified_id: Some(format!("@alice/{id}")),
             name: format!("Theme {id}"),
+            name_i18n: kiseki_types::LocalizedText::new(
+                format!("Theme {id}"),
+                format!("主题 {id}"),
+            ),
             subtitle: format!("Community pack {id}"),
             description: kiseki_types::LocalizedText::new(
                 format!("Community pack {id}"),
@@ -135,6 +141,14 @@ mod tests {
         assert_eq!(
             parse_install_target("tokyo-midnight", false, false).unwrap(),
             InstallTarget::GalleryId("tokyo-midnight".into())
+        );
+        assert_eq!(
+            parse_install_target("@zzstar101/yanami-anna", false, false).unwrap(),
+            InstallTarget::GalleryId("@zzstar101/yanami-anna".into())
+        );
+        assert_eq!(
+            parse_install_target("zzstar101/yanami-anna", false, false).unwrap(),
+            InstallTarget::GalleryId("@zzstar101/yanami-anna".into())
         );
         assert_eq!(
             parse_install_target("github:alice/kiseki-tokyo@v1.2.0#themes/dark", false, false)
@@ -321,11 +335,11 @@ mod tests {
         let second = client.load_index(true).unwrap();
         assert!(second.from_cache);
 
-        // 3. Install via gallery short ID (follows 302 trackUrl -> archive/v1.tar.gz).
+        // 3. Install via gallery short ID (unambiguous -> resolves to @alice/tokyo-night).
         let report = client
             .install_target(&platform, "tokyo-night", false, false, false, false)
             .unwrap();
-        assert_eq!(report.id, "tokyo-night");
+        assert_eq!(report.id, "@alice/tokyo-night");
         assert_eq!(report.source_kind, "gallery");
         assert_eq!(
             report.origin.as_ref().unwrap().version.as_deref(),
@@ -342,11 +356,64 @@ mod tests {
 
         let origins = OriginRegistry::load(&platform, platform.paths()).unwrap();
         assert_eq!(
-            origins.themes["tokyo-night"].version.as_deref(),
+            origins.themes["@alice/tokyo-night"].version.as_deref(),
             Some("1.1.0")
         );
 
         let _ = server.join();
+    }
+
+    #[test]
+    fn scoped_gallery_index_handles_same_slug_across_authors_and_thumb_cache() {
+        let mut a = sample_entry("yanami-anna", "1.0.0", "aaa", "u1".into(), None, "s1".into(), 200, 900);
+        a.owner = Some("zzstar101".into());
+        a.qualified_id = Some("@zzstar101/yanami-anna".into());
+        a.repo = "zzstar101/kiseki-theme-yanami-anna".into();
+
+        let mut b = sample_entry("yanami-anna", "1.0.0", "bbb", "u2".into(), None, "s2".into(), 40, 120);
+        b.owner = Some("bob".into());
+        b.qualified_id = Some("@bob/yanami-anna".into());
+        b.repo = "bob/yanami-anna".into();
+
+        let idx = GalleryIndex {
+            schema_version: 1,
+            generated_at: "2026-11-30T00:00:00Z".into(),
+            themes: vec![a, b],
+        };
+
+        // Short ID returns both matches ordered by trending score, and resolve_unique flags ambiguity.
+        let matches = idx.find_matches("yanami-anna");
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0].canonical_id(), "@zzstar101/yanami-anna");
+        let err = idx.resolve_unique("yanami-anna").unwrap_err().to_string();
+        assert!(err.contains("@zzstar101/yanami-anna"), "{err}");
+        assert!(err.contains("@bob/yanami-anna"), "{err}");
+
+        // Explicit `@owner/slug` and `owner/slug` resolve uniquely.
+        assert_eq!(
+            idx.resolve_unique("@bob/yanami-anna").unwrap().repo,
+            "bob/yanami-anna"
+        );
+        assert_eq!(
+            idx.resolve_unique("zzstar101/yanami-anna").unwrap().repo,
+            "zzstar101/kiseki-theme-yanami-anna"
+        );
+
+        // Thumbnail fetch caches local file bytes cleanly.
+        let root = tempfile::tempdir().unwrap();
+        let thumb_src = root.path().join("sample.webp");
+        std::fs::write(&thumb_src, b"RIFFfakewebp").unwrap();
+        let client = GalleryClient::from_config(&GalleryConfig::default(), root.path().join("cache"));
+        let bytes = client
+            .fetch_thumbnail_bytes("@zzstar101/yanami-anna", &format!("file://{}", thumb_src.display()))
+            .unwrap();
+        assert_eq!(bytes, b"RIFFfakewebp");
+        // Removing source proves the second read is served straight from disk cache.
+        std::fs::remove_file(&thumb_src).unwrap();
+        let cached = client
+            .fetch_thumbnail_bytes("@zzstar101/yanami-anna", &format!("file://{}", thumb_src.display()))
+            .unwrap();
+        assert_eq!(cached, b"RIFFfakewebp");
     }
 
     #[test]

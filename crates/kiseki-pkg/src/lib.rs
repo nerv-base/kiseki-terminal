@@ -25,7 +25,7 @@ pub use migration::{
 };
 pub use scaffold::{scaffold_theme_pack, title_case_id, ScaffoldOptions, ScaffoldResult};
 pub use validate::{
-    allowed_file, collect_files, install_from_dir, remove_installed, validate_theme_dir,
-    validate_theme_dir_cached, InstalledTheme, ThemeFile, ThemeValidation, ValidationScope,
-    MAX_BYTES, MAX_FILES, MAX_LOGO_BYTES,
+    allowed_file, collect_files, install_from_dir, install_from_dir_scoped, remove_installed,
+    validate_theme_dir, validate_theme_dir_cached, InstalledTheme, ThemeFile, ThemeValidation,
+    ValidationScope, MAX_BYTES, MAX_FILES, MAX_LOGO_BYTES,
 };

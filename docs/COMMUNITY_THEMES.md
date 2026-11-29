@@ -4,7 +4,7 @@
 
 本文档说明如何从零创建、导入、校验、调试并在本地安装及发布符合 **Kiseki Terminal v2** 规范的社区主题包（涵盖 **Terminal 终端主题**、**Coding Agent 主题** 与 **Universal 双栖主题**）。
 
-> **关于社区市场（Kiseki Gallery）**：Kiseki Gallery 随 **`v2.0.0`** 同步上线（完整架构见 [RFC-0006](./rfc/0006-community-theme-gallery.md)）。首次上架只需向独立索引仓 `nerv-base/kiseki-themes` 提交 **1 个独立 YAML 文件 PR**（`data/themes/<id>.yml`），**必填中英双语 `description.en` 与 `description.zh`**，不设仓库创建时长门槛；合入后你只需在自己仓库发 Tag/Release 或推送默认分支，市场定时探测会自动校验并更新，**后续发版永远无需再提 PR**。推荐同时在 `manifest.json` 填写 `subtitleI18n: { "en": "...", "zh": "..." }`，让本地和 `github:` 直装用户同样获得双语简介。
+> **关于社区市场（Kiseki Gallery）**：Kiseki Gallery 随 **`v2.0.0`** 同步上线（完整架构见 [RFC-0006](./rfc/0006-community-theme-gallery.md)）。首次上架只需向独立索引仓 `nerv-base/kiseki-themes` 提交 **1 个独立 YAML 文件 PR**（`data/themes/<owner>/<id>.yml`，`<owner>` 为小写 GitHub 用户名/组织名），**必填中英双语 `description.en` 与 `description.zh`**，不设仓库创建时长门槛；市场规范标识为 `@<owner>/<id>`（允许不同作者为同一角色发布各自版本，互不抢注，且无重名冲突时用户可简写短 ID）。合入后你只需在自己仓库发 Tag/Release 或推送默认分支，市场定时探测会自动校验并更新，**后续发版永远无需再提 PR**。推荐同时在 `manifest.json` 填写 `subtitleI18n: { "en": "...", "zh": "..." }`，让本地和 `github:` 直装用户同样获得双语简介。
 
 ---
 
@@ -75,7 +75,7 @@ my-theme/
 │   ├── logo.txt          # 可选：Fastfetch ASCII/TrueColor Logo（<= 32 KiB，仅允许 SGR 转义）
 │   └── wallpaper.png     # 可选：壁纸图片（.png / .jpg / .jpeg / .webp，宽高 <= 8192px）
 ├── previews/
-│   ├── preview.png       # 可选：主展示预览图（Gallery 卡片展示）
+│   ├── preview.png       # 可选：主展示预览图（官网 Gallery 卡片 + 终端内 `kiseki pick` / `theme info` 实机截图预览）
 │   └── agent.png         # 可选：Coding Agent TUI 预览图（双栖主题可在 manifest.previews 分别指向）
 └── shaders/
     ├── live.glsl         # 可选：Ghostty 参数化 GLSL 模板（<= 256 KiB）
@@ -98,20 +98,29 @@ my-theme/
 
 为了让中英文用户都能在官网、CLI 和 TUI 中看到清晰本地化的卡片并支持跨语言搜索：
 
-- **`manifest.json`**（`kiseki theme init` 会自动生成占位字段）：
+- **`manifest.json`**（`nameI18n` 可选，适合二次元角色/意象主题，未填则自动回退 `name`；`subtitleI18n` 推荐填写）：
   ```json
+  "name": "Tokyo Midnight",
+  "nameI18n": {
+    "en": "Tokyo Midnight",
+    "zh": "东京午夜"
+  },
   "subtitle": "Deep indigo city-pop palette with live glow",
   "subtitleI18n": {
     "en": "Deep indigo city-pop palette with live glow",
     "zh": "深靛蓝都市夜景配色，带柔和动态流光"
   }
   ```
-- **`nerv-base/kiseki-themes/data/themes/<id>.yml`**（Gallery CI 强制校验双语简介）：
+- **`nerv-base/kiseki-themes/data/themes/<owner>/<id>.yml`**（Gallery CI 强制校验双语简介与 `<owner>` 匹配 `repo` 拥有者；`name` 字段可选，默认自动读取 `manifest.json` 中的 `name` / `nameI18n`）：
   ```yaml
   id: tokyo-midnight
   repo: alice/kiseki-tokyo-midnight
   subpath: .
   track: releases
+  # 可选：覆盖展示标题（省略则自动读取 manifest.json 的 name / nameI18n）
+  name:
+    en: Tokyo Midnight
+    zh: 东京午夜
   description:
     en: Deep indigo city-pop palette with subtle live shader glow.
     zh: 深靛蓝都市夜景配色，带柔和动态流光 Shader。
@@ -129,7 +138,7 @@ my-theme/
 | **L2** | `syntax` / `diff` / `ui` / `markdown` / `agent` | 可选 | 19 项代码语法色、Diff 行/词级色、窗口/标签/状态栏 Chrome、Markdown 排版色与 Coding Agent 语义槽；省略时由引擎从 L1 在 OKLCH 空间确定性推导 |
 | **L3** | `atmosphere` | 可选 | 窗口透明度/模糊/内边距/Mica、壁纸路径/对齐/安全区（`codeSafeZone`）、动态 Shader 模板与参数 |
 | **L4** | `typography` | 可选 | 推荐字体栈（使用 Font Catalog ID 如 `jetbrains-mono-nf`）、字号、行高、连字 |
-| **L5** | `overrides` | 可选 | 声明式终端光标样式、Prompt 预设（`tactical-bar` / `shrine-ribbon` / `cinematic-line` / `pixel-frame` / `minimal`）、fzf/eza 符标、Fastfetch 标题与字段名，以及单 Agent 白名单纯色精修（`claudeCode` / `opencode` / `pi`） |
+| **L5** | `overrides` | 可选 | 声明式终端光标样式、Prompt 预设（`tactical-bar` / `shrine-ribbon` / `cinematic-line` / `pixel-frame` / `bubble-pill` / `minimal`）、fzf/eza 符标、Fastfetch 标题与字段名，以及单 Agent 白名单纯色精修（`claudeCode` / `opencode` / `pi`） |
 
 > **零代码执行约束**：L5 `overrides.prompt` 仅支持声明式颜色与文字徽章，严禁注入 Oh My Posh `command` 段或 Starship `[custom.*]` 命令；L5 单 Agent 覆写仅接受受校验的 `#RRGGBB` 色值与白名单枚举。
 

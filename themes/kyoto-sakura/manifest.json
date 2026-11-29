@@ -3,12 +3,16 @@
   "schemaVersion": 1,
   "id": "kyoto-sakura",
   "name": "Kyoto Sakura",
+  "nameI18n": {
+    "en": "Kyoto Sakura",
+    "zh": "京都夜樱"
+  },
   "subtitle": "夜樱绘卷 · 和风月夜神社与垂枝樱",
   "subtitleI18n": {
     "zh": "夜樱绘卷 · 和风月夜神社与垂枝樱",
     "en": "Moonlit Kyoto Shrine · Weeping sakura petals & drifting fireflies"
   },
-  "version": "2.0.4",
+  "version": "2.0.5",
   "appearance": "dark",
   "pairedTheme": null,
   "tags": ["anime", "japanese", "sakura", "dark", "live-shader"],

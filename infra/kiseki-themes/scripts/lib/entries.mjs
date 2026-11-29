@@ -4,7 +4,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{2,47}$/;
+export const ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,47}$/;
+export const OWNER_PATTERN = /^[a-z0-9][a-z0-9-]{0,38}$/;
 export const REPO_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 export const RESERVED_IDS = new Set([
@@ -101,10 +102,15 @@ function unquoteYamlScalar(raw, filename, lineNo) {
   return raw;
 }
 
-const ALLOWED_TOP_KEYS = new Set(['id', 'repo', 'subpath', 'track', 'description']);
+const ALLOWED_TOP_KEYS = new Set(['id', 'name', 'repo', 'subpath', 'track', 'description']);
 const ALLOWED_DESC_KEYS = new Set(['en', 'zh']);
 
-export function validateThemeEntry(entry, expectedFilenameSlug, denylist = { ids: [], repos: [] }) {
+export function validateThemeEntry(
+  entry,
+  expectedFilenameSlug,
+  denylist = { ids: [], repos: [] },
+  expectedOwner = null,
+) {
   const errors = [];
   for (const key of Object.keys(entry)) {
     if (!ALLOWED_TOP_KEYS.has(key)) {
@@ -113,11 +119,11 @@ export function validateThemeEntry(entry, expectedFilenameSlug, denylist = { ids
   }
 
   const id = typeof entry.id === 'string' ? entry.id.trim() : '';
-  if (!ID_PATTERN.test(id)) {
-    errors.push(`invalid id "${id}": must match ${ID_PATTERN}`);
+  if (!ID_PATTERN.test(id) || id.endsWith('-')) {
+    errors.push(`invalid id "${id}": must match ${ID_PATTERN} and not end with '-'`);
   }
-  if (isReservedId(id)) {
-    errors.push(`id "${id}" is reserved`);
+  if (!expectedOwner && isReservedId(id)) {
+    errors.push(`id "${id}" is reserved for built-in themes; place community packs under data/themes/<owner>/${id}.yml`);
   }
   if (expectedFilenameSlug && id !== expectedFilenameSlug) {
     errors.push(`id "${id}" must match filename "${expectedFilenameSlug}.yml"`);
@@ -127,6 +133,22 @@ export function validateThemeEntry(entry, expectedFilenameSlug, denylist = { ids
   if (!REPO_PATTERN.test(repo)) {
     errors.push(`invalid repo "${repo}": expected GitHub "owner/repo"`);
   }
+  const owner = repo.includes('/') ? repo.split('/')[0].toLowerCase() : '';
+  if (repo && (!OWNER_PATTERN.test(owner) || owner.endsWith('-'))) {
+    errors.push(`invalid GitHub owner "${owner}" derived from repo "${repo}"`);
+  }
+  if (expectedOwner) {
+    const cleanExpected = expectedOwner.toLowerCase();
+    if (!OWNER_PATTERN.test(cleanExpected) || cleanExpected.endsWith('-')) {
+      errors.push(`invalid namespace directory "${expectedOwner}"`);
+    } else if (owner && cleanExpected !== owner) {
+      errors.push(
+        `namespace directory "${expectedOwner}" must match repo owner "${owner}" (prevents namespace spoofing)`,
+      );
+    }
+  }
+  const qualifiedId = owner && id ? `@${owner}/${id}` : id;
+  const storageKey = owner && id ? `${owner}--${id}` : id;
 
   let subpath = '.';
   try {
@@ -138,6 +160,30 @@ export function validateThemeEntry(entry, expectedFilenameSlug, denylist = { ids
   const track = (entry.track ?? 'releases').toString().trim();
   if (track !== 'releases' && track !== 'branch') {
     errors.push(`invalid track "${track}": expected "releases" or "branch"`);
+  }
+
+  const nameI18n = {};
+  if (entry.name !== undefined) {
+    if (typeof entry.name === 'string') {
+      const trimmed = entry.name.trim();
+      if (!trimmed || trimmed.includes('\n') || trimmed.length > 64) {
+        errors.push('name must be a non-empty single line (<= 64 chars)');
+      } else {
+        nameI18n.en = trimmed;
+      }
+    } else if (typeof entry.name === 'object' && entry.name !== null) {
+      for (const [k, v] of Object.entries(entry.name)) {
+        if (!ALLOWED_DESC_KEYS.has(k)) {
+          errors.push(`unknown name key "${k}"`);
+        } else if (typeof v !== 'string' || !v.trim() || v.includes('\n') || v.length > 64) {
+          errors.push(`name.${k} must be a non-empty single line (<= 64 chars)`);
+        } else {
+          nameI18n[k] = v.trim();
+        }
+      }
+    } else {
+      errors.push('name must be a string or an { en, zh } mapping');
+    }
   }
 
   const description = {};
@@ -161,16 +207,30 @@ export function validateThemeEntry(entry, expectedFilenameSlug, denylist = { ids
     }
   }
 
-  const deniedIds = new Set(denylist.ids ?? []);
+  const deniedIds = new Set((denylist.ids ?? []).map((x) => x.toLowerCase()));
   const deniedRepos = new Set((denylist.repos ?? []).map((r) => r.toLowerCase()));
-  if (deniedIds.has(id) || deniedRepos.has(repo.toLowerCase())) {
-    errors.push(`entry "${id}" (${repo}) is on denylist.json`);
+  if (
+    deniedIds.has(id.toLowerCase()) ||
+    deniedIds.has(qualifiedId.toLowerCase()) ||
+    deniedRepos.has(repo.toLowerCase())
+  ) {
+    errors.push(`entry "${qualifiedId}" (${repo}) is on denylist.json`);
   }
 
   return {
     ok: errors.length === 0,
     errors,
-    normalized: { id, repo, subpath, track, description },
+    normalized: {
+      id,
+      owner,
+      qualifiedId,
+      storageKey,
+      ...(Object.keys(nameI18n).length > 0 ? { nameI18n } : {}),
+      repo,
+      subpath,
+      track,
+      description,
+    },
   };
 }
 
@@ -180,32 +240,70 @@ export function loadDenylist(rootDir) {
   return JSON.parse(fs.readFileSync(p, 'utf8'));
 }
 
+/**
+ * Discovers theme entry files in both the canonical namespaced layout
+ * (`data/themes/<owner>/<id>.yml`) and legacy flat layout (`data/themes/<id>.yml`).
+ */
+export function discoverEntryFiles(themesDir) {
+  if (!fs.existsSync(themesDir)) return [];
+  const discovered = [];
+  for (const dirent of fs.readdirSync(themesDir, { withFileTypes: true })) {
+    if (dirent.isDirectory()) {
+      const ownerDir = dirent.name;
+      const subDir = path.join(themesDir, ownerDir);
+      for (const child of fs.readdirSync(subDir, { withFileTypes: true })) {
+        if (child.isFile() && child.name.endsWith('.yml')) {
+          discovered.push({
+            relPath: `${ownerDir}/${child.name}`,
+            fullPath: path.join(subDir, child.name),
+            slug: child.name.slice(0, -4),
+            expectedOwner: ownerDir,
+          });
+        }
+      }
+    } else if (dirent.isFile() && dirent.name.endsWith('.yml')) {
+      discovered.push({
+        relPath: dirent.name,
+        fullPath: path.join(themesDir, dirent.name),
+        slug: dirent.name.slice(0, -4),
+        expectedOwner: null,
+      });
+    }
+  }
+  discovered.sort((a, b) => a.relPath.localeCompare(b.relPath));
+  return discovered;
+}
+
 export function readAllEntries(rootDir) {
   const dir = path.join(rootDir, 'data', 'themes');
   if (!fs.existsSync(dir)) return [];
   const denylist = loadDenylist(rootDir);
-  const files = fs
-    .readdirSync(dir)
-    .filter((f) => f.endsWith('.yml'))
-    .sort();
+  const files = discoverEntryFiles(dir);
   const entries = [];
+  const seenQualified = new Map();
   const seenRepos = new Map();
 
   for (const file of files) {
-    const slug = file.slice(0, -4);
-    const fullPath = path.join(dir, file);
-    const parsed = parseThemeYaml(fs.readFileSync(fullPath, 'utf8'), file);
-    const check = validateThemeEntry(parsed, slug, denylist);
+    const parsed = parseThemeYaml(fs.readFileSync(file.fullPath, 'utf8'), file.relPath);
+    const check = validateThemeEntry(parsed, file.slug, denylist, file.expectedOwner);
     if (!check.ok) {
-      throw new Error(`${file}: ${check.errors.join('; ')}`);
+      throw new Error(`${file.relPath}: ${check.errors.join('; ')}`);
     }
+    const qid = check.normalized.qualifiedId;
+    if (seenQualified.has(qid)) {
+      throw new Error(
+        `${file.relPath}: duplicate qualified id "${qid}" already defined by "${seenQualified.get(qid)}"`,
+      );
+    }
+    seenQualified.set(qid, file.relPath);
+
     const repoKey = `${check.normalized.repo.toLowerCase()}#${check.normalized.subpath}`;
     if (seenRepos.has(repoKey)) {
       throw new Error(
-        `${file}: duplicate repo+subpath already registered under "${seenRepos.get(repoKey)}"`,
+        `${file.relPath}: duplicate repo+subpath already registered under "${seenRepos.get(repoKey)}"`,
       );
     }
-    seenRepos.set(repoKey, check.normalized.id);
+    seenRepos.set(repoKey, qid);
     entries.push(check.normalized);
   }
   return entries;

@@ -22,6 +22,9 @@ interface Env {
 
 interface IndexTheme {
   id: string;
+  owner?: string;
+  qualifiedId?: string;
+  repo?: string;
   commit: string;
   download: {
     url: string;
@@ -39,8 +42,25 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Max-Age': '86400',
 };
 
-const ID_RE = /^[a-z0-9][a-z0-9-]{2,47}$/;
+const ID_RE = /^[a-z0-9][a-z0-9-]{1,47}$/;
+const OWNER_RE = /^[a-z0-9][a-z0-9-]{0,38}$/;
 const COMMIT_RE = /^[0-9a-f]{7,40}$/i;
+
+function entryOwner(entry: IndexTheme): string {
+  const raw = entry.owner || (entry.repo?.includes('/') ? entry.repo.split('/')[0] : '');
+  return raw.toLowerCase();
+}
+
+function entryKey(entry: IndexTheme): string {
+  if (entry.qualifiedId) return entry.qualifiedId;
+  const owner = entryOwner(entry);
+  return owner ? `@${owner}/${entry.id}` : entry.id;
+}
+
+function entryStorageKey(entry: IndexTheme): string {
+  const owner = entryOwner(entry);
+  return owner ? `${owner}--${entry.id}` : entry.id;
+}
 
 function todayUtc(): string {
   return new Date().toISOString().slice(0, 10);
@@ -79,19 +99,19 @@ async function incrementAnonymousCount(kv: KVNamespace, id: string): Promise<voi
 
 async function handleStats(env: Env): Promise<Response> {
   const index = await loadIndexFromR2(env.R2);
-  const ids = index ? index.themes.map((t) => t.id) : [];
+  const keys = index ? index.themes.map((t) => entryKey(t)) : [];
   const days = last30DaysUtc();
   const themes: Record<string, { total: number; last30d: number }> = {};
 
   await Promise.all(
-    ids.map(async (id) => {
+    keys.map(async (key) => {
       const [totalRaw, ...dayRaws] = await Promise.all([
-        env.STATS.get(`total:${id}`),
-        ...days.map((d) => env.STATS.get(`day:${d}:${id}`)),
+        env.STATS.get(`total:${key}`),
+        ...days.map((d) => env.STATS.get(`day:${d}:${key}`)),
       ]);
       const total = Number.parseInt(totalRaw ?? '0', 10) || 0;
       const last30d = dayRaws.reduce((sum, v) => sum + (Number.parseInt(v ?? '0', 10) || 0), 0);
-      themes[id] = { total, last30d };
+      themes[key] = { total, last30d };
     }),
   );
 
@@ -108,17 +128,21 @@ async function handleStats(env: Env): Promise<Response> {
 }
 
 async function handleDownload(
+  owner: string | null,
   id: string,
   commit: string,
   env: Env,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  if (!ID_RE.test(id) || !COMMIT_RE.test(commit)) {
+  if (!ID_RE.test(id) || !COMMIT_RE.test(commit) || (owner !== null && !OWNER_RE.test(owner))) {
     return new Response('Invalid theme id or commit', { status: 400, headers: CORS_HEADERS });
   }
 
   const index = await loadIndexFromR2(env.R2);
-  const entry = index?.themes.find((t) => t.id === id && t.commit === commit);
+  const entry = index?.themes.find((t) => {
+    if (t.id !== id || t.commit !== commit) return false;
+    return owner === null ? true : entryOwner(t) === owner;
+  });
   if (!entry || !entry.download?.url) {
     return new Response('Theme release not found in gallery index', {
       status: 404,
@@ -126,11 +150,16 @@ async function handleDownload(
     });
   }
 
+  const statKey = entryKey(entry);
+  const storageKey = entryStorageKey(entry);
+
   // Record anonymous count without delaying the response.
-  ctx.waitUntil(incrementAnonymousCount(env.STATS, id));
+  ctx.waitUntil(incrementAnonymousCount(env.STATS, statKey));
 
   // Wallpaper-free themes mirrored in R2 are served directly from edge storage.
-  const r2Archive = await env.R2.get(`gallery/archives/${id}-${commit}.tar.gz`);
+  const r2Archive =
+    (await env.R2.get(`gallery/archives/${storageKey}-${commit}.tar.gz`)) ??
+    (await env.R2.get(`gallery/archives/${id}-${commit}.tar.gz`));
   if (r2Archive) {
     return new Response(r2Archive.body, {
       headers: {
@@ -227,7 +256,9 @@ export default {
       );
     }
 
-    const thumbMatch = pathname.match(/^\/gallery\/thumbs\/([a-z0-9][a-z0-9-]{2,47}-[0-9a-f]{7,12}\.webp)$/i);
+    const thumbMatch = pathname.match(
+      /^\/gallery\/thumbs\/((?:[a-z0-9][a-z0-9-]{0,38}--)?[a-z0-9][a-z0-9-]{1,47}-[0-9a-f]{7,12}\.webp)$/i,
+    );
     if (thumbMatch) {
       return serveR2Object(
         `gallery/thumbs/${thumbMatch[1]}`,
@@ -238,9 +269,16 @@ export default {
       );
     }
 
+    // Namespaced download route: /gallery/dl/:owner/:id/:commit
+    const scopedDlMatch = pathname.match(/^\/gallery\/dl\/([^/]+)\/([^/]+)\/([^/]+)$/);
+    if (scopedDlMatch) {
+      return handleDownload(scopedDlMatch[1].toLowerCase(), scopedDlMatch[2], scopedDlMatch[3], env, ctx);
+    }
+
+    // Legacy flat download route: /gallery/dl/:id/:commit
     const dlMatch = pathname.match(/^\/gallery\/dl\/([^/]+)\/([^/]+)$/);
     if (dlMatch) {
-      return handleDownload(dlMatch[1], dlMatch[2], env, ctx);
+      return handleDownload(null, dlMatch[1], dlMatch[2], env, ctx);
     }
 
     return new Response('Not Found', { status: 404, headers: CORS_HEADERS });

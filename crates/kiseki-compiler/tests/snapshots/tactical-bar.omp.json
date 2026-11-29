@@ -22,19 +22,23 @@
             "style": "agnoster_short"
           },
           "style": "plain",
-          "template": "<#0B090A,transparent> </><#F06A22>┃</> <b>{{ .Path }}</b> ",
+          "template": "<#0B090A,transparent> </><#F06A22>┃</> <#F06A22>󰉋</> <b>{{ .Path }}</b> ",
           "type": "path"
         },
         {
           "background": "#221215",
           "foreground": "#FFC08F",
           "properties": {
+            "branch_ahead_icon": "↑",
+            "branch_behind_icon": "↓",
+            "branch_gone_icon": "×",
             "branch_icon": "",
+            "branch_identical_icon": "",
             "fetch_status": true,
             "fetch_upstream_icon": false
           },
           "style": "plain",
-          "template": "<#0B090A,transparent> </><#D8262E>┃</> {{ .HEAD }}{{ if .BranchStatus }} <#62C6F2>{{ .BranchStatus }}</>{{ end }}{{ if .Working.Changed }} <#F5C96A>*{{ .Working.String }}</>{{ end }}{{ if .Staging.Changed }} <#3FE08A>+{{ .Staging.String }}</>{{ end }} ",
+          "template": "<#0B090A,transparent> </><#D8262E>┃</> <b> {{ .HEAD }}</b>{{ if .BranchStatus }} <#62C6F2>{{ .BranchStatus }}</>{{ end }}{{ if .Staging.Changed }} <#3FE08A>{{ .Staging.String }}</>{{ end }}{{ if .Working.Changed }} <#F5C96A>{{ .Working.String }}</>{{ end }} ",
           "type": "git"
         },
         {
@@ -45,7 +49,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0B090A,transparent> </><#F06A22>┃</> rs {{ .Major }}.{{ .Minor }} ",
+          "template": "<#0B090A,transparent> </><#F06A22>┃</>  {{ .Major }}.{{ .Minor }} ",
           "type": "rust"
         },
         {
@@ -56,7 +60,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0B090A,transparent> </><#3FE08A>┃</> node {{ .Major }}.{{ .Minor }} ",
+          "template": "<#0B090A,transparent> </><#3FE08A>┃</>  {{ .Major }}.{{ .Minor }} ",
           "type": "node"
         },
         {
@@ -67,7 +71,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0B090A,transparent> </><#3FE08A>┃</> py {{ if .Venv }}{{ .Venv }} {{ end }}{{ .Major }}.{{ .Minor }} ",
+          "template": "<#0B090A,transparent> </><#3FE08A>┃</>  {{ if .Venv }}{{ .Venv }} {{ end }}{{ .Major }}.{{ .Minor }} ",
           "type": "python"
         },
         {
@@ -78,7 +82,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0B090A,transparent> </><#62C6F2>┃</> go {{ .Major }}.{{ .Minor }} ",
+          "template": "<#0B090A,transparent> </><#62C6F2>┃</>  {{ .Major }}.{{ .Minor }} ",
           "type": "go"
         }
       ],
@@ -96,7 +100,7 @@
             "threshold": 1500
           },
           "style": "plain",
-          "template": "<#F5C96A>┃ {{ .FormattedMs }} </>",
+          "template": "<#F5C96A>┃ 󱎫 {{ .FormattedMs }} </>",
           "type": "executiontime"
         },
         {
@@ -106,7 +110,7 @@
             "time_format": "15:04"
           },
           "style": "plain",
-          "template": "<#0B090A,transparent> </><#F06A22>┃</> {{ .CurrentDate | date .Format }} <#D8262E,transparent>▜</>",
+          "template": "<#0B090A,transparent> </><#F06A22>┃</> <#F06A22></> {{ .CurrentDate | date .Format }} <#D8262E,transparent>▜</>",
           "type": "time"
         }
       ],
@@ -123,7 +127,7 @@
             "always_enabled": true
           },
           "style": "plain",
-          "template": "<#55383B>┗━</>{{ if gt .Code 0 }}<#F0413C>[精神汚染] // ERR:{{ .Code }} ▸</>{{ else }}<#D8262E>[弐号機]</> <#F06A22>▸</>{{ end }}",
+          "template": "<#55383B>┗━</>{{ if gt .Code 0 }}<#F0413C,transparent>▛</><#0B090A,#F0413C><b> [精神汚染] · {{ .Code }} </b></><#F0413C,transparent>▟</> <#F0413C><b>▸</b></>{{ else }}<#D8262E>[弐号機]</> <#F06A22><b>▸</b></>{{ end }}",
           "type": "status"
         }
       ],

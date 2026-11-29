@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Fork-safe static PR check (`pr-check.yml`, runs with zero privileged tokens).
-// Validates every `data/themes/*.yml` file, flat short-ID rules, denylist,
-// and ensures generated READMEs were not manually edited in a submission PR.
+// Validates every `data/themes/<owner>/<id>.yml` file, `@owner/id` namespace rules,
+// denylist, and ensures generated READMEs were not manually edited in a submission PR.
 
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';

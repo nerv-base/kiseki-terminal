@@ -11,7 +11,8 @@
 //! compiler never needs to know about authoring-time optionality.
 
 use kiseki_types::{
-    AgentSurfaceMode, Appearance, Color, Oklch, RenderingProfile, ThemeCategory, ThemeId,
+    AgentSurfaceMode, Appearance, Color, Lang, LocalizedText, Oklch, RenderingProfile,
+    ThemeCategory, ThemeId,
 };
 
 use crate::derive::{derive_agent, derive_diff, derive_markdown, derive_syntax, derive_ui};
@@ -97,6 +98,7 @@ type AuthoredLayers = (
 pub struct ResolvedTheme {
     pub id: ThemeId,
     pub name: String,
+    pub name_i18n: Option<LocalizedText>,
     pub appearance: Appearance,
     pub category: ThemeCategory,
     pub tuned_for: Vec<String>,
@@ -403,6 +405,7 @@ impl ResolvedTheme {
         Self {
             id: pack.manifest.id.clone(),
             name: pack.manifest.name.clone(),
+            name_i18n: pack.manifest.name_i18n.clone(),
             appearance,
             category: pack.manifest.category,
             tuned_for: pack.manifest.tuned_for.clone(),
@@ -425,6 +428,14 @@ impl ResolvedTheme {
             wallpaper_opacity,
             window_opacity,
         }
+    }
+
+    /// Resolves the localized display name for `lang`, falling back to `name`.
+    pub fn name_for(&self, lang: Lang) -> &str {
+        self.name_i18n
+            .as_ref()
+            .and_then(|i18n| i18n.resolve(lang, Some(self.name.as_str())))
+            .unwrap_or(self.name.as_str())
     }
 
     /// All rendering profiles supported by this resolved theme: engine built-ins

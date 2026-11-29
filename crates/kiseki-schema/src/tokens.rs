@@ -113,6 +113,8 @@ pub struct ThemeManifest {
     pub id: ThemeId,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_i18n: Option<LocalizedText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subtitle_i18n: Option<LocalizedText>,
@@ -144,6 +146,14 @@ impl ThemeManifest {
     /// True when the manifest declares the given layer.
     pub fn has_layer(&self, layer: LayerKind) -> bool {
         self.layers.contains(&layer)
+    }
+
+    /// Resolves the localized display name for `lang`, falling back to `name`.
+    pub fn name_for(&self, lang: Lang) -> &str {
+        self.name_i18n
+            .as_ref()
+            .and_then(|i18n| i18n.resolve(lang, Some(self.name.as_str())))
+            .unwrap_or(self.name.as_str())
     }
 
     /// Resolves the localized subtitle for `lang`, falling back to `subtitle`.
@@ -836,6 +846,7 @@ pub enum PromptPreset {
     PixelFrame,
     CinematicLine,
     ShrineRibbon,
+    BubblePill,
     Minimal,
 }
 
@@ -846,6 +857,7 @@ impl PromptPreset {
             Self::PixelFrame => "pixel-frame",
             Self::CinematicLine => "cinematic-line",
             Self::ShrineRibbon => "shrine-ribbon",
+            Self::BubblePill => "bubble-pill",
             Self::Minimal => "minimal",
         }
     }

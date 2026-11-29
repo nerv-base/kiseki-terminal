@@ -3,12 +3,16 @@
   "schemaVersion": 1,
   "id": "starlight-8bit",
   "name": "Starlight 8-Bit",
+  "nameI18n": {
+    "en": "Starlight 8-Bit",
+    "zh": "星屑 8-Bit"
+  },
   "subtitle": "星屑 8-Bit · 复古二次元像素夜空",
   "subtitleI18n": {
     "zh": "星屑 8-Bit · 复古二次元像素夜空",
     "en": "Starlight 8-Bit · Retro anime pixel night sky & shooting stars"
   },
-  "version": "2.1.2",
+  "version": "2.1.3",
   "appearance": "dark",
   "category": "universal",
   "tunedFor": ["pi"],

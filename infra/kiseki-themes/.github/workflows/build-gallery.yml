@@ -78,7 +78,7 @@ jobs:
       - name: Check whether theme entries exist
         id: entries
         run: |
-          count=$(find data/themes -maxdepth 1 -name '*.yml' | wc -l | tr -d ' ')
+          count=$(find data/themes -maxdepth 2 -name '*.yml' | wc -l | tr -d ' ')
           echo "count=${count}" >> "$GITHUB_OUTPUT"
           echo "Found ${count} theme entry file(s)."
 

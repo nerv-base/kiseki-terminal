@@ -3,12 +3,16 @@
   "schemaVersion": 1,
   "id": "nerv-eva",
   "name": "NERV UNIT-02",
+  "nameI18n": {
+    "en": "NERV UNIT-02",
+    "zh": "NERV UNIT-02"
+  },
   "subtitle": "特務機関 NERV 弐号機 · 战术蓝图暗红橙",
   "subtitleI18n": {
     "zh": "特務機関 NERV 弐号機 · 战术蓝图暗红橙",
     "en": "NERV UNIT-02 · Tactical crimson-amber HUD & MAGI scanlines"
   },
-  "version": "2.0.4",
+  "version": "2.0.5",
   "appearance": "dark",
   "pairedTheme": null,
   "tags": ["anime", "mecha", "tactical", "dark", "live-shader"],

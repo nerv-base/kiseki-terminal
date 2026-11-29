@@ -19,7 +19,13 @@ export interface LocalizedText {
 
 export interface GalleryThemeEntry {
   id: string;
+  /** Lowercase GitHub owner namespace for community themes (derived from `repo` when omitted). */
+  owner?: string;
+  /** Canonical scoped gallery identifier (`@<owner>/<id>`) for community themes. */
+  qualifiedId?: string;
   name: string;
+  /** Optional bilingual display titles (`en` / `zh`) resolved to match the active UI language. */
+  nameI18n?: LocalizedText;
   subtitle: string;
   description?: LocalizedText;
   version: string;
@@ -223,6 +229,7 @@ export interface ThemePack {
   manifest: {
     id: ThemeId;
     name: string;
+    nameI18n?: LocalizedText;
     subtitle: string;
     subtitleI18n?: LocalizedText;
     version: string;

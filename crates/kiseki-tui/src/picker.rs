@@ -17,11 +17,17 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
+use ratatui_image::picker::ProtocolType;
+use ratatui_image::{FilterType, Resize, StatefulImage};
 
 use crate::logo::{
     detect_color_mode, logo_ratatui_lines_for_mode, SwatchColors, ThemeSwatch, TuiColorMode,
+};
+use crate::preview_img::{
+    center_rect, clear_kitty_graphics, detect_image_picker, sanitize_graphics_cells,
+    PreviewImageFetcher, PreviewImageManager, PreviewImageSource, PreviewLookup, PreviewSlot,
 };
 use crate::{
     GalleryLoadState, GalleryPickerItem, PickerAction, PickerCategoryFilter, PickerInput,
@@ -57,6 +63,7 @@ fn install_panic_hook() {
 /// including on panic under `panic = "abort"` release builds.
 pub(crate) struct TerminalGuard {
     terminal: Terminal<CrosstermBackend<io::Stdout>>,
+    kitty_cleanup: bool,
 }
 
 impl TerminalGuard {
@@ -79,7 +86,25 @@ impl TerminalGuard {
         TUI_ACTIVE.store(true, Ordering::SeqCst);
         let _ = terminal.hide_cursor();
         let _ = terminal.clear();
-        Ok(Self { terminal })
+        Ok(Self {
+            terminal,
+            kitty_cleanup: false,
+        })
+    }
+
+    pub fn set_kitty_cleanup(&mut self, enabled: bool) {
+        self.kitty_cleanup = enabled;
+    }
+
+    pub fn clear(&mut self) -> Result<()> {
+        // Note: intentionally do NOT send Kitty `a=d,d=A` here! Virtual
+        // placements (`U=1`) disappear automatically when their placeholder
+        // cells are overwritten, whereas deleting all Kitty images mid-session
+        // invalidates `StatefulKitty` entries still cached in `PreviewImageManager`.
+        // Full Kitty memory cleanup runs once in `Drop` on TUI exit.
+        self.terminal
+            .clear()
+            .map_err(|e| KisekiError::other(e.to_string()))
     }
 
     pub fn draw<F>(&mut self, render: F) -> Result<()>
@@ -96,6 +121,9 @@ impl TerminalGuard {
 impl Drop for TerminalGuard {
     fn drop(&mut self) {
         TUI_ACTIVE.store(false, Ordering::SeqCst);
+        if self.kitty_cleanup {
+            clear_kitty_graphics(self.terminal.backend_mut(), ProtocolType::Kitty);
+        }
         let _ = disable_raw_mode();
         let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
         let _ = self.terminal.show_cursor();
@@ -115,10 +143,29 @@ fn spawn_gallery_load(
     Some(rx)
 }
 
-pub(crate) fn run(session: &mut PickerSession, loader: Option<GalleryLoader>) -> Result<()> {
+pub(crate) fn run(
+    session: &mut PickerSession,
+    loader: Option<GalleryLoader>,
+    preview_fetcher: Option<PreviewImageFetcher>,
+    preview_cache_dir: Option<std::path::PathBuf>,
+) -> Result<()> {
     let mut guard = TerminalGuard::enter()?;
     let color_mode = detect_color_mode();
+    let mut preview_mgr = preview_fetcher.and_then(|fetcher| {
+        let picker = detect_image_picker()?;
+        if picker.protocol_type() == ProtocolType::Kitty {
+            guard.set_kitty_cleanup(true);
+        }
+        Some(PreviewImageManager::new_with_cache(
+            picker,
+            fetcher,
+            preview_cache_dir,
+        ))
+    });
     let mut search_mode = false;
+    let mut lightbox = false;
+    let mut last_had_image = false;
+    let mut last_preview_src: Option<PreviewImageSource> = None;
     let mut gallery_rx: Option<Receiver<Result<Vec<GalleryPickerItem>>>> = None;
     let mut tick: usize = 0;
 
@@ -143,9 +190,60 @@ pub(crate) fn run(session: &mut PickerSession, loader: Option<GalleryLoader>) ->
             }
         }
 
-        guard.draw(|frame| draw_picker(frame, session, search_mode, color_mode, tick))?;
+        let current_preview = session.current_preview_source();
+        if let Some(mgr) = preview_mgr.as_mut() {
+            if let Some(src) = current_preview.as_ref() {
+                mgr.request(src.clone());
+            }
+            mgr.poll();
+            let now_has_image = current_preview
+                .as_ref()
+                .is_some_and(|src| matches!(mgr.get_mut(src), PreviewLookup::Ready(_)));
+            if now_has_image && !mgr.has_pending_work() {
+                for neighbor in session.adjacent_local_preview_sources() {
+                    mgr.prefetch(neighbor);
+                    if mgr.has_pending_work() {
+                        break;
+                    }
+                }
+            }
+            // Clear graphics buffer when switching between non-virtual graphics
+            // images (iTerm2 / Sixel) or leaving an image for a text fallback.
+            // Kitty virtual placements (`U=1`) and Halfblocks overwrite cleanly
+            // via normal Ratatui cell diffing without needing a full clear.
+            let needs_clear = matches!(
+                mgr.protocol_type(),
+                ProtocolType::Iterm2 | ProtocolType::Sixel
+            ) && ((last_had_image && !now_has_image)
+                || (last_had_image && now_has_image && last_preview_src != current_preview));
+            if needs_clear {
+                let _ = guard.clear();
+            }
+            last_had_image = now_has_image;
+            last_preview_src = current_preview.clone();
+        }
 
-        let poll_ms = if gallery_rx.is_some() { 80 } else { 250 };
+        guard.draw(|frame| {
+            draw_picker(
+                frame,
+                session,
+                search_mode,
+                lightbox,
+                color_mode,
+                tick,
+                preview_mgr.as_mut(),
+            )
+        })?;
+
+        let poll_ms = if gallery_rx.is_some()
+            || preview_mgr
+                .as_ref()
+                .is_some_and(PreviewImageManager::has_pending_work)
+        {
+            45
+        } else {
+            250
+        };
         if !event::poll(Duration::from_millis(poll_ms))
             .map_err(|e| KisekiError::other(e.to_string()))?
         {
@@ -164,7 +262,25 @@ pub(crate) fn run(session: &mut PickerSession, loader: Option<GalleryLoader>) ->
             return Ok(());
         }
 
-        let input = if search_mode {
+        let input = if lightbox {
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('p') | KeyCode::Char(' ') | KeyCode::Char('q') => {
+                    lightbox = false;
+                    let _ = guard.clear();
+                    None
+                }
+                KeyCode::Up | KeyCode::Char('k') | KeyCode::Left => Some(PickerInput::Up),
+                KeyCode::Down | KeyCode::Char('j') | KeyCode::Right => Some(PickerInput::Down),
+                KeyCode::Home | KeyCode::Char('g') => Some(PickerInput::Home),
+                KeyCode::End | KeyCode::Char('G') => Some(PickerInput::End),
+                KeyCode::Enter => Some(PickerInput::Enter),
+                KeyCode::Tab | KeyCode::BackTab => {
+                    let _ = guard.clear();
+                    Some(PickerInput::SwitchTab)
+                }
+                _ => None,
+            }
+        } else if search_mode {
             match key.code {
                 KeyCode::Esc => {
                     session.clear_query();
@@ -177,6 +293,7 @@ pub(crate) fn run(session: &mut PickerSession, loader: Option<GalleryLoader>) ->
                 }
                 KeyCode::Tab | KeyCode::BackTab => {
                     search_mode = false;
+                    let _ = guard.clear();
                     Some(PickerInput::SwitchTab)
                 }
                 KeyCode::Up => Some(PickerInput::Up),
@@ -202,7 +319,17 @@ pub(crate) fn run(session: &mut PickerSession, loader: Option<GalleryLoader>) ->
                 KeyCode::Home | KeyCode::Char('g') => Some(PickerInput::Home),
                 KeyCode::End | KeyCode::Char('G') => Some(PickerInput::End),
                 KeyCode::Enter => Some(PickerInput::Enter),
-                KeyCode::Tab | KeyCode::BackTab => Some(PickerInput::SwitchTab),
+                KeyCode::Tab | KeyCode::BackTab => {
+                    let _ = guard.clear();
+                    Some(PickerInput::SwitchTab)
+                }
+                KeyCode::Char('p') | KeyCode::Char(' ') => {
+                    if preview_mgr.is_some() {
+                        lightbox = true;
+                        let _ = guard.clear();
+                    }
+                    None
+                }
                 KeyCode::Char('s') if session.tab() == PickerTab::Gallery => {
                     Some(PickerInput::CycleSort)
                 }
@@ -267,8 +394,10 @@ fn draw_picker(
     frame: &mut Frame<'_>,
     session: &PickerSession,
     search_mode: bool,
+    lightbox: bool,
     color_mode: TuiColorMode,
     tick: usize,
+    mut preview_mgr: Option<&mut PreviewImageManager>,
 ) {
     let area = frame.area();
     let lang = session.lang();
@@ -352,6 +481,11 @@ fn draw_picker(
         return;
     }
 
+    if lightbox {
+        draw_lightbox(frame, inner, session, &swatch, &pal, tick, preview_mgr);
+        return;
+    }
+
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Min(4), Constraint::Length(2)])
@@ -359,13 +493,29 @@ fn draw_picker(
 
     let main_area = chunks[0];
     let footer_area = chunks[1];
+    let preview_available = preview_mgr.is_some();
 
     if main_area.width >= 82 {
+        let left_width = if preview_available && main_area.width >= 104 {
+            (main_area.width * 40 / 100).clamp(38, 48)
+        } else if preview_available && main_area.width >= 94 {
+            34
+        } else {
+            28
+        };
         let cols = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([Constraint::Length(28), Constraint::Min(48)])
+            .constraints([Constraint::Length(left_width), Constraint::Min(46)])
             .split(main_area);
-        draw_brand_panel(frame, cols[0], session, &swatch, &pal);
+        draw_brand_panel(
+            frame,
+            cols[0],
+            session,
+            &swatch,
+            &pal,
+            tick,
+            preview_mgr.as_deref_mut(),
+        );
         match session.tab() {
             PickerTab::Local => {
                 draw_local_list_panel(frame, cols[1], session, search_mode, &swatch, &pal)
@@ -385,7 +535,7 @@ fn draw_picker(
         }
     }
 
-    draw_footer(frame, footer_area, session, search_mode, &pal);
+    draw_footer(frame, footer_area, session, search_mode, preview_available, &pal);
 }
 
 fn draw_brand_panel(
@@ -394,30 +544,132 @@ fn draw_brand_panel(
     session: &PickerSession,
     swatch: &ThemeSwatch,
     pal: &SwatchColors,
+    tick: usize,
+    mut preview_mgr: Option<&mut PreviewImageManager>,
 ) {
+    let lang = session.lang();
+    let preview_src = session.current_preview_source();
+    let proto_label = preview_mgr.as_ref().map(|m| m.protocol_label());
+    let has_ready_image = match (&mut preview_mgr, &preview_src) {
+        (Some(mgr), Some(src)) => matches!(mgr.get_mut(src), PreviewLookup::Ready(_)),
+        _ => false,
+    };
+    let is_loading_image = match (&mut preview_mgr, &preview_src) {
+        (Some(mgr), Some(src)) => matches!(mgr.get_mut(src), PreviewLookup::Loading),
+        _ => false,
+    };
+
+    let top_height = if has_ready_image {
+        ((area.height as usize) * 52 / 100).clamp(11, 17) as u16
+    } else if is_loading_image {
+        13
+    } else {
+        12
+    };
+
     let rows = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Length(12), Constraint::Min(3)])
+        .constraints([Constraint::Length(top_height), Constraint::Min(3)])
         .split(area);
 
-    let mut logo_lines = logo_ratatui_lines_for_mode(swatch, pal.mode);
-    for line in &mut logo_lines {
-        *line = line.clone().alignment(Alignment::Center);
+    if has_ready_image {
+        if let (Some(mgr), Some(src)) = (preview_mgr.as_deref_mut(), preview_src.as_ref()) {
+            let label = proto_label.unwrap_or("Preview");
+            let preview_block = Block::default()
+                .borders(Borders::ALL)
+                .border_type(pal.mode.border_type())
+                .border_style(Style::default().fg(pal.border))
+                .title(Span::styled(
+                    lang.pick(" 实机截图 [p 大图] ", " Preview [p zoom] "),
+                    Style::default().fg(pal.accent),
+                ))
+                .title_bottom(
+                    Line::from(Span::styled(
+                        format!(" {label} "),
+                        Style::default().fg(pal.muted),
+                    ))
+                    .alignment(Alignment::Right),
+                );
+            let img_inner = preview_block.inner(rows[0]);
+            frame.render_widget(preview_block, rows[0]);
+            if let PreviewLookup::Ready(proto) = mgr.get_mut(src) {
+                if img_inner.width >= 4 && img_inner.height >= 2 {
+                    let resize = Resize::Fit(Some(FilterType::Triangle));
+                    let fitted = proto.size_for(resize.clone(), img_inner);
+                    let target = center_rect(img_inner, fitted.width, fitted.height);
+                    frame.render_stateful_widget(StatefulImage::new().resize(resize), target, proto);
+                    sanitize_graphics_cells(frame.buffer_mut(), target);
+                }
+            }
+        }
+    } else {
+        let mut logo_lines = logo_ratatui_lines_for_mode(swatch, pal.mode);
+        for line in &mut logo_lines {
+            *line = line.clone().alignment(Alignment::Center);
+        }
+        if is_loading_image {
+            let spinner = pal.mode.spinner(tick);
+            logo_lines.push(
+                Line::from(Span::styled(
+                    match lang {
+                        Lang::Zh => format!("{spinner} 加载实机截图中..."),
+                        Lang::En => format!("{spinner} Loading screenshot..."),
+                    },
+                    Style::default().fg(pal.secondary),
+                ))
+                .alignment(Alignment::Center),
+            );
+        }
+        frame.render_widget(Paragraph::new(logo_lines), rows[0]);
     }
-    frame.render_widget(Paragraph::new(logo_lines), rows[0]);
 
     let mut meta_lines = Vec::new();
     match session.tab() {
         PickerTab::Local => {
             if let Some(item) = session.current() {
                 push_swatch_header(&mut meta_lines, &item.name, item.appearance, pal);
+                if item.id.starts_with('@') {
+                    meta_lines.push(
+                        Line::from(Span::styled(
+                            item.id.clone(),
+                            Style::default().fg(pal.accent),
+                        ))
+                        .alignment(Alignment::Center),
+                    );
+                }
+                let mut badge_parts = vec![format!("[{}]", item.category.short_badge())];
+                if let Some(ver) = item.version.as_deref().filter(|v| !v.is_empty()) {
+                    badge_parts.push(format!("v{ver}"));
+                }
+                if item.has_wallpaper {
+                    badge_parts.push(lang.pick("壁纸", "Wallpaper").to_string());
+                }
+                if item.has_shader {
+                    badge_parts.push("Shader".to_string());
+                }
                 meta_lines.push(
                     Line::from(Span::styled(
-                        format!("[{}]", item.category.short_badge()),
+                        badge_parts.join(" · "),
                         Style::default().fg(pal.secondary),
                     ))
                     .alignment(Alignment::Center),
                 );
+                let mut credit_parts = Vec::new();
+                if let Some(author) = item.author.as_deref().filter(|a| !a.is_empty()) {
+                    credit_parts.push(format!("by {author}"));
+                }
+                if let Some(lic) = item.license.as_deref().filter(|l| !l.is_empty()) {
+                    credit_parts.push(lic.to_string());
+                }
+                if !credit_parts.is_empty() {
+                    meta_lines.push(
+                        Line::from(Span::styled(
+                            credit_parts.join(" · "),
+                            Style::default().fg(pal.fg),
+                        ))
+                        .alignment(Alignment::Center),
+                    );
+                }
                 if !item.tuned_for.is_empty() {
                     meta_lines.push(
                         Line::from(Span::styled(
@@ -479,26 +731,56 @@ fn draw_brand_panel(
                 push_swatch_header(&mut meta_lines, &item.name, item.appearance, pal);
                 meta_lines.push(
                     Line::from(Span::styled(
+                        item.id.clone(),
+                        Style::default().fg(pal.accent),
+                    ))
+                    .alignment(Alignment::Center),
+                );
+                meta_lines.push(
+                    Line::from(Span::styled(
                         format!("★ {}  ↓ {}  v{}", item.stars, item.downloads, item.version),
                         Style::default().fg(pal.star),
                     ))
                     .alignment(Alignment::Center),
                 );
-                let mut caps = Vec::new();
+                let mut caps = vec![format!("[{}]", item.category.short_badge())];
                 if item.has_wallpaper {
-                    caps.push(session.lang().pick("壁纸", "Wallpaper"));
+                    caps.push(session.lang().pick("壁纸", "Wallpaper").to_string());
                 }
                 if item.has_shader {
-                    caps.push("Shader");
+                    caps.push("Shader".to_string());
                 }
                 if !item.wcag_grade.is_empty() {
-                    caps.push(item.wcag_grade.as_str());
+                    caps.push(item.wcag_grade.clone());
                 }
-                if !caps.is_empty() {
+                meta_lines.push(
+                    Line::from(Span::styled(
+                        caps.join(" · "),
+                        Style::default().fg(pal.secondary),
+                    ))
+                    .alignment(Alignment::Center),
+                );
+                let mut credit_parts = Vec::new();
+                if !item.author.is_empty() {
+                    credit_parts.push(format!("by {}", item.author));
+                }
+                if !item.license.is_empty() {
+                    credit_parts.push(item.license.clone());
+                }
+                if !credit_parts.is_empty() {
                     meta_lines.push(
                         Line::from(Span::styled(
-                            caps.join(" · "),
-                            Style::default().fg(pal.secondary),
+                            credit_parts.join(" · "),
+                            Style::default().fg(pal.fg),
+                        ))
+                        .alignment(Alignment::Center),
+                    );
+                }
+                if !item.repo.is_empty() {
+                    meta_lines.push(
+                        Line::from(Span::styled(
+                            item.repo.clone(),
+                            Style::default().fg(pal.muted),
                         ))
                         .alignment(Alignment::Center),
                     );
@@ -513,21 +795,233 @@ fn draw_brand_panel(
                         .alignment(Alignment::Center),
                     );
                 }
-                if !item.author.is_empty() {
-                    meta_lines.push(
-                        Line::from(Span::styled(
-                            format!("by {}", item.author),
-                            Style::default().fg(pal.muted),
-                        ))
-                        .alignment(Alignment::Center),
-                    );
-                }
             }
         }
     }
 
     let meta = Paragraph::new(meta_lines).wrap(Wrap { trim: true });
     frame.render_widget(meta, rows[1]);
+}
+
+fn draw_lightbox(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    session: &PickerSession,
+    swatch: &ThemeSwatch,
+    pal: &SwatchColors,
+    tick: usize,
+    mut preview_mgr: Option<&mut PreviewImageManager>,
+) {
+    let lang = session.lang();
+    let modal_w = (area.width.saturating_mul(94) / 100).max(area.width.min(40));
+    let modal_h = (area.height.saturating_mul(94) / 100).max(area.height.min(12));
+    let modal = center_rect(area, modal_w, modal_h);
+    frame.render_widget(Clear, modal);
+
+    let (title_text, id_text, meta_bar, subtitle_text, action_label) = match session.tab() {
+        PickerTab::Local => match session.current() {
+            Some(item) => {
+                let mut parts = Vec::new();
+                if let Some(author) = item.author.as_deref().filter(|a| !a.is_empty()) {
+                    parts.push(format!("by {author}"));
+                }
+                if let Some(ver) = item.version.as_deref().filter(|v| !v.is_empty()) {
+                    parts.push(format!("v{ver}"));
+                }
+                if let Some(lic) = item.license.as_deref().filter(|l| !l.is_empty()) {
+                    parts.push(lic.to_string());
+                }
+                parts.push(format!("[{}]", item.category.short_badge()));
+                if item.has_wallpaper {
+                    parts.push(lang.pick("壁纸", "Wallpaper").to_string());
+                }
+                if item.has_shader {
+                    parts.push("Shader".to_string());
+                }
+                (
+                    item.name.clone(),
+                    item.id.clone(),
+                    parts.join(" · "),
+                    item.subtitle.clone().unwrap_or_default(),
+                    lang.pick("Enter 应用主题", "Enter apply"),
+                )
+            }
+            None => (String::new(), String::new(), String::new(), String::new(), ""),
+        },
+        PickerTab::Gallery => match session.current_gallery() {
+            Some(item) => {
+                let mut parts = Vec::new();
+                if !item.author.is_empty() {
+                    parts.push(format!("by {}", item.author));
+                }
+                parts.push(format!("v{}", item.version));
+                if !item.license.is_empty() {
+                    parts.push(item.license.clone());
+                }
+                parts.push(format!("★ {}", item.stars));
+                parts.push(format!("↓ {}", item.downloads));
+                if !item.repo.is_empty() {
+                    parts.push(item.repo.clone());
+                }
+                if item.has_wallpaper {
+                    parts.push(lang.pick("壁纸", "Wallpaper").to_string());
+                }
+                if item.has_shader {
+                    parts.push("Shader".to_string());
+                }
+                if !item.wcag_grade.is_empty() {
+                    parts.push(item.wcag_grade.clone());
+                }
+                (
+                    item.name.clone(),
+                    item.id.clone(),
+                    parts.join(" · "),
+                    item.subtitle.clone(),
+                    if item.installed {
+                        lang.pick("Enter 启用主题", "Enter activate")
+                    } else {
+                        lang.pick("Enter 安装并启用", "Enter install & apply")
+                    },
+                )
+            }
+            None => (String::new(), String::new(), String::new(), String::new(), ""),
+        },
+    };
+
+    let proto_badge = preview_mgr
+        .as_ref()
+        .map(|m| m.protocol_label())
+        .unwrap_or("Text");
+
+    let block = Block::default()
+        .style(pal.mode.frame_style(swatch))
+        .borders(Borders::ALL)
+        .border_type(pal.mode.border_type())
+        .border_style(Style::default().fg(pal.accent))
+        .title(Line::from(vec![
+            Span::styled(" ✦ ", Style::default().fg(pal.accent)),
+            Span::styled(
+                title_text,
+                Style::default()
+                    .fg(pal.fg)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" ({id_text}) "), Style::default().fg(pal.muted)),
+        ]))
+        .title_bottom(
+            Line::from(Span::styled(
+                format!(" {proto_badge} "),
+                Style::default().fg(pal.secondary),
+            ))
+            .alignment(Alignment::Right),
+        );
+
+    let inner = block.inner(modal);
+    frame.render_widget(block, modal);
+
+    let caption_height = if subtitle_text.is_empty() { 3 } else { 4 };
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([Constraint::Min(6), Constraint::Length(caption_height)])
+        .split(inner);
+
+    let canvas = rows[0];
+    let caption_area = rows[1];
+    let preview_src = session.current_preview_source();
+
+    match (preview_mgr.as_deref_mut(), preview_src.as_ref()) {
+        (Some(mgr), Some(src)) => match mgr.get_mut_for_slot(src, PreviewSlot::Lightbox) {
+            PreviewLookup::Ready(proto) => {
+                if canvas.width >= 6 && canvas.height >= 4 {
+                    let resize = Resize::Fit(Some(FilterType::Triangle));
+                    let fitted = proto.size_for(resize.clone(), canvas);
+                    let target = center_rect(canvas, fitted.width, fitted.height);
+                    frame.render_stateful_widget(StatefulImage::new().resize(resize), target, proto);
+                    sanitize_graphics_cells(frame.buffer_mut(), target);
+                }
+            }
+            PreviewLookup::Loading => {
+                let spinner = pal.mode.spinner(tick);
+                let msg = Paragraph::new(vec![
+                    Line::raw(""),
+                    Line::from(Span::styled(
+                        match lang {
+                            Lang::Zh => format!("{spinner} 正在加载高分辨率实机截图..."),
+                            Lang::En => format!("{spinner} Loading theme screenshot..."),
+                        },
+                        Style::default().fg(pal.secondary),
+                    ))
+                    .alignment(Alignment::Center),
+                ]);
+                frame.render_widget(msg, canvas);
+            }
+            PreviewLookup::Unavailable => {
+                let msg = Paragraph::new(vec![
+                    Line::raw(""),
+                    Line::from(Span::styled(
+                        lang.pick(
+                            "该主题暂未附带实机截图预览（previews/preview.png）",
+                            "No preview screenshot available for this theme",
+                        ),
+                        Style::default().fg(pal.muted),
+                    ))
+                    .alignment(Alignment::Center),
+                ]);
+                frame.render_widget(msg, canvas);
+            }
+        },
+        _ => {
+            let msg = Paragraph::new(vec![
+                Line::raw(""),
+                Line::from(Span::styled(
+                    lang.pick(
+                        "该主题暂未附带实机截图预览",
+                        "No preview screenshot available for this theme",
+                    ),
+                    Style::default().fg(pal.muted),
+                ))
+                .alignment(Alignment::Center),
+            ]);
+            frame.render_widget(msg, canvas);
+        }
+    }
+
+    let hint = match lang {
+        Lang::Zh => format!("↑/↓ 切换主题 · {action_label} · Tab 切换列表 · p/Space/Esc 关闭大图"),
+        Lang::En => format!("↑/↓ prev/next · {action_label} · Tab switch tab · p/Space/Esc close"),
+    };
+    let mut caption_lines = vec![
+        Line::from(Span::styled(meta_bar, Style::default().fg(pal.secondary)))
+            .alignment(Alignment::Center),
+    ];
+    if !subtitle_text.is_empty() {
+        caption_lines.push(
+            Line::from(Span::styled(subtitle_text, Style::default().fg(pal.fg)))
+                .alignment(Alignment::Center),
+        );
+    }
+    caption_lines.push(
+        Line::from(Span::styled(hint, Style::default().fg(pal.muted)))
+            .alignment(Alignment::Center),
+    );
+    let caption = Paragraph::new(caption_lines).block(
+        Block::default()
+            .borders(Borders::TOP)
+            .border_style(Style::default().fg(pal.surface)),
+    );
+    frame.render_widget(caption, caption_area);
+}
+
+fn format_id_col(id: &str, width: usize) -> String {
+    let char_len = id.chars().count();
+    if char_len <= width {
+        format!("{id:<width$}")
+    } else if width > 1 {
+        let truncated: String = id.chars().take(width - 1).collect();
+        format!("{truncated}…")
+    } else {
+        id.chars().take(width).collect()
+    }
 }
 
 fn push_swatch_header(
@@ -623,7 +1117,7 @@ fn draw_local_list_panel(
         draw_search_bar(frame, rows[0], session.query(), search_mode, pal, lang);
     }
 
-    let id_col = if area.width >= 60 { 18 } else { 15 };
+    let id_col = if area.width >= 68 { 24 } else if area.width >= 56 { 20 } else { 15 };
     let visible = session.visible_indices();
     let mut selected_row = None;
     let list_items: Vec<ListItem<'static>> = visible
@@ -658,7 +1152,8 @@ fn draw_local_list_panel(
             let mut line1 = vec![
                 Span::styled(pointer, Style::default().fg(pal.accent)),
                 Span::styled(active_dot, dot_style),
-                Span::styled(format!("{:<width$}", item.id, width = id_col), title_style),
+                Span::styled(format_id_col(&item.id, id_col), title_style),
+                Span::raw(" "),
             ];
             if pal.mode != TuiColorMode::Plain {
                 let item_pal = item.swatch.for_mode(pal.mode);
@@ -830,7 +1325,7 @@ fn draw_gallery_list_panel(
                 return;
             }
 
-            let id_col = if area.width >= 60 { 18 } else { 15 };
+            let id_col = if area.width >= 68 { 24 } else if area.width >= 56 { 20 } else { 15 };
             let mut selected_row = None;
             let list_items: Vec<ListItem<'static>> = visible
                 .iter()
@@ -859,7 +1354,8 @@ fn draw_gallery_list_panel(
                     let mut line = vec![
                         Span::styled(pointer, Style::default().fg(pal.accent)),
                         Span::styled(mark, mark_style),
-                        Span::styled(format!("{:<width$}", item.id, width = id_col), id_style),
+                        Span::styled(format_id_col(&item.id, id_col), id_style),
+                        Span::raw(" "),
                     ];
                     if pal.mode != TuiColorMode::Plain {
                         let item_pal = item.swatch.for_mode(pal.mode);
@@ -898,6 +1394,7 @@ fn draw_footer(
     area: Rect,
     session: &PickerSession,
     search_mode: bool,
+    preview_available: bool,
     pal: &SwatchColors,
 ) {
     let lang = session.lang();
@@ -912,6 +1409,11 @@ fn draw_footer(
                 "r 重试加载 · Tab 回本地 · q/Esc 退出",
                 "r retry · Tab local · q/Esc quit",
             )
+        } else if preview_available {
+            lang.pick(
+                "↑/↓ 浏览 · Enter 安装启用 · p 大图预览 · f 分类 · s 排序 · / 搜索 · Tab 本地 · q 退出",
+                "↑/↓ browse · Enter install · p zoom · f cat · s sort · / search · Tab local · q quit",
+            )
         } else {
             lang.pick(
                 "↑/↓ 浏览 · Enter 安装启用 · f 分类 · s 排序 · / 搜索 · Tab 本地 · q 退出",
@@ -919,10 +1421,17 @@ fn draw_footer(
             )
         }
     } else if session.gallery_enabled() {
-        lang.pick(
-            "↑/↓ 选择 · Enter 应用 · f 分类 · / 搜索 · Tab 社区市场 · q/Esc 退出",
-            "↑/↓ select · Enter apply · f cat · / search · Tab gallery · q/Esc quit",
-        )
+        if preview_available {
+            lang.pick(
+                "↑/↓ 选择 · Enter 应用 · p 大图预览 · f 分类 · / 搜索 · Tab 社区市场 · q/Esc 退出",
+                "↑/↓ select · Enter apply · p zoom · f cat · / search · Tab gallery · q/Esc quit",
+            )
+        } else {
+            lang.pick(
+                "↑/↓ 选择 · Enter 应用 · f 分类 · / 搜索 · Tab 社区市场 · q/Esc 退出",
+                "↑/↓ select · Enter apply · f cat · / search · Tab gallery · q/Esc quit",
+            )
+        }
     } else {
         lang.pick(
             "↑/↓ 选择 · Enter 应用主题 · f 分类 · / 搜索 · q/Esc 退出",

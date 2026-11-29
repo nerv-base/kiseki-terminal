@@ -81,6 +81,31 @@ pub fn validate_manifest(manifest: &ThemeManifest) -> ValidationOutcome {
         );
     }
 
+    if let Some(name_i18n) = &manifest.name_i18n {
+        for (lang_key, value) in [("en", &name_i18n.en), ("zh", &name_i18n.zh)] {
+            if let Some(text) = value {
+                if text.trim().is_empty() {
+                    outcome.error(
+                        "schema.manifest.name-i18n",
+                        format!("nameI18n.{lang_key} must not be blank"),
+                    );
+                }
+                if text.chars().count() > 64 {
+                    outcome.error(
+                        "schema.manifest.name-i18n",
+                        format!("nameI18n.{lang_key} exceeds 64 characters"),
+                    );
+                }
+                if text.chars().any(char::is_control) {
+                    outcome.error(
+                        "schema.manifest.name-i18n",
+                        format!("nameI18n.{lang_key} contains control characters"),
+                    );
+                }
+            }
+        }
+    }
+
     if let Some(sub_i18n) = &manifest.subtitle_i18n {
         for (lang_key, value) in [("en", &sub_i18n.en), ("zh", &sub_i18n.zh)] {
             if let Some(text) = value {
@@ -245,6 +270,17 @@ pub fn validate_manifest(manifest: &ThemeManifest) -> ValidationOutcome {
                 format!("minEngineVersion {min:?} is not a valid semver string"),
             );
         }
+    }
+
+    if manifest.id.is_scoped() {
+        outcome.error(
+            "schema.manifest.id",
+            format!(
+                "manifest id {:?} must be a short slug (e.g. {:?}); @owner/ namespaces are assigned by the registry or install source",
+                manifest.id.as_str(),
+                manifest.id.slug()
+            ),
+        );
     }
 
     if let Some(paired) = &manifest.paired_theme {

@@ -88,7 +88,7 @@ kiseki completions zsh > ~/.zfunc/_kiseki
 
 | 策略值 | 行为说明 |
 | :--- | :--- |
-| `managed-template`（默认） | 生成零命令段、纯声明式的 `generated/prompt.omp.json`（支持 `tactical-bar` / `shrine-ribbon` / `cinematic-line` / `pixel-frame` / `minimal` 5 套预设）并由 Shell 钩子热加载 |
+| `managed-template`（默认） | 生成零命令段、纯声明式的 `generated/prompt.omp.json`（支持 `tactical-bar` / `shrine-ribbon` / `cinematic-line` / `pixel-frame` / `bubble-pill` / `minimal` 6 套预设）并由 Shell 钩子热加载 |
 | `palette-only` | **不改动你的 Prompt 布局**，仅输出 `generated/prompt.omp.palette.json` 与 `generated/starship-palette.toml` 供你在自己的配置里引用 |
 | `disabled` | 完全不输出也不干预任何 Prompt 配置 |
 

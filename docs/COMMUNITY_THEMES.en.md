@@ -4,7 +4,7 @@
 
 This guide explains how to scaffold, import, validate, debug, install, and publish a community theme pack for **Kiseki Terminal v2**—covering **Terminal**, **Coding Agent**, and **Universal** themes.
 
-> **Submitting to Kiseki Gallery**: Kiseki Gallery launches alongside **`v2.0.0`** (architecture in [RFC-0006](./rfc/0006-community-theme-gallery.md)). To list your theme, open a **1-file PR** adding `data/themes/<id>.yml` to `nerv-base/kiseki-themes` with **bilingual `description.en` and `description.zh` summaries**—no repository age waiting period. After merge, every tag/release or default-branch push in your repo is automatically probed, validated with `kiseki theme validate`, and published with **zero follow-up PRs**. We also recommend filling `subtitleI18n: { "en": "...", "zh": "..." }` in `manifest.json` so local and `github:` installs show localized subtitles too.
+> **Submitting to Kiseki Gallery**: Kiseki Gallery launches alongside **`v2.0.0`** (architecture in [RFC-0006](./rfc/0006-community-theme-gallery.md)). To list your theme, open a **1-file PR** adding `data/themes/<owner>/<id>.yml` (where `<owner>` is your lowercase GitHub username/org) to `nerv-base/kiseki-themes` with **bilingual `description.en` and `description.zh` summaries**—no repository age waiting period. Themes are canonically scoped as `@<owner>/<id>` so different authors can publish themes with the same slug without squatting (and users can still omit `@owner/` whenever the short ID is unambiguous). After merge, every tag/release or default-branch push in your repo is automatically probed, validated with `kiseki theme validate`, and published with **zero follow-up PRs**. We also recommend filling `subtitleI18n: { "en": "...", "zh": "..." }` in `manifest.json` so local and `github:` installs show localized subtitles too.
 
 ---
 
@@ -75,7 +75,7 @@ my-theme/
 │   ├── logo.txt          # Optional: Fastfetch ANSI/TrueColor logo (<= 32 KiB, SGR escapes only)
 │   └── wallpaper.png     # Optional: wallpaper image (.png / .jpg / .jpeg / .webp, <= 8192px)
 ├── previews/
-│   ├── preview.png       # Optional: primary preview screenshot for Kiseki Gallery
+│   ├── preview.png       # Optional: primary screenshot (shown on Gallery web cards & in-terminal via `kiseki pick` / `theme info`)
 │   └── agent.png         # Optional: Coding Agent TUI screenshot (linked via manifest.previews)
 └── shaders/
     ├── live.glsl         # Optional: parameterized Ghostty GLSL template (<= 256 KiB)
@@ -98,20 +98,29 @@ my-theme/
 
 To give both English and Chinese users clean localized cards and cross-language search:
 
-- Inside **`manifest.json`** (auto-scaffolded by `kiseki theme init`):
+- Inside **`manifest.json`** (`nameI18n` is optional—great for anime/localized titles and falls back to `name` when omitted; `subtitleI18n` is recommended):
   ```json
+  "name": "Tokyo Midnight",
+  "nameI18n": {
+    "en": "Tokyo Midnight",
+    "zh": "东京午夜"
+  },
   "subtitle": "Deep indigo city-pop palette with live glow",
   "subtitleI18n": {
     "en": "Deep indigo city-pop palette with live glow",
     "zh": "深靛蓝都市夜景配色，带柔和动态流光"
   }
   ```
-- Inside **`nerv-base/kiseki-themes/data/themes/<id>.yml`** (required by Gallery CI):
+- Inside **`nerv-base/kiseki-themes/data/themes/<owner>/<id>.yml`** (required by Gallery CI; `<owner>` must match the lowercase `repo` owner; `name` is optional and defaults to `manifest.json#name` / `nameI18n`):
   ```yaml
   id: tokyo-midnight
   repo: alice/kiseki-tokyo-midnight
   subpath: .
   track: releases
+  # Optional localized display title override (defaults to manifest.json name / nameI18n)
+  name:
+    en: Tokyo Midnight
+    zh: 东京午夜
   description:
     en: Deep indigo city-pop palette with subtle live shader glow.
     zh: 深靛蓝都市夜景配色，带柔和动态流光 Shader。
@@ -129,7 +138,7 @@ Full schemas: [schemas/manifest.v1.schema.json](../schemas/manifest.v1.schema.js
 | **L2** | `syntax` / `diff` / `ui` / `markdown` / `agent` | Optional | 19 syntax tokens, line/word diff colors, window/tab/statusline chrome, Markdown typography & Coding Agent semantic slots (deterministically derived from L1 in OKLCH when omitted) |
 | **L3** | `atmosphere` | Optional | Window opacity/blur/padding/Mica, wallpaper path/alignment/`codeSafeZone`, live shader templates & params |
 | **L4** | `typography` | Optional | Recommended font stack (Font Catalog IDs such as `jetbrains-mono-nf`), size, line-height, ligatures |
-| **L5** | `overrides` | Optional | Declarative cursor shape, 5 prompt presets (`tactical-bar` / `shrine-ribbon` / `cinematic-line` / `pixel-frame` / `minimal`), fzf/eza glyphs, Fastfetch title/labels, and per-agent pure-color overrides (`claudeCode` / `opencode` / `pi`) |
+| **L5** | `overrides` | Optional | Declarative cursor shape, 6 prompt presets (`tactical-bar` / `shrine-ribbon` / `cinematic-line` / `pixel-frame` / `bubble-pill` / `minimal`), fzf/eza glyphs, Fastfetch title/labels, and per-agent pure-color overrides (`claudeCode` / `opencode` / `pi`) |
 
 > **Zero-code-execution rule**: L5 `overrides.prompt` allows declarative colors and badge labels only—never Oh My Posh `command` segments or Starship `[custom.*]` shell commands. Per-agent L5 overrides accept validated `#RRGGBB` hex colors and enum values only.
 

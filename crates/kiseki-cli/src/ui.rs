@@ -240,7 +240,7 @@ impl Ui {
         println!(
             "{} {verb} {} {}  {}{sub}",
             self.paint_rgb(swatch.accent, "✦", true),
-            self.paint_rgb(swatch.accent, &theme.name, true),
+            self.paint_rgb(swatch.accent, theme.name_for(self.lang), true),
             self.dim(&format!(
                 "({} · {})",
                 theme.id,
@@ -270,7 +270,7 @@ impl Ui {
             "{} {} {} {}  {}",
             if partial { self.yellow("!") } else { self.green("✓") },
             verb,
-            self.paint_rgb(swatch.accent, &theme.name, true),
+            self.paint_rgb(swatch.accent, theme.name_for(self.lang), true),
             self.dim(&format!(
                 "({} · {} · gen {})",
                 theme.id,
@@ -336,7 +336,7 @@ impl Ui {
             "{} {} {} {}  {}",
             self.green("✓"),
             verb,
-            self.paint_rgb(swatch.accent, &theme.name, true),
+            self.paint_rgb(swatch.accent, theme.name_for(lang), true),
             self.dim(&format!(
                 "({} · {} · surface={} · gen {})",
                 theme.id,
@@ -457,7 +457,7 @@ impl Ui {
                         lang.pick("主题", "Theme"),
                         &format!(
                             "{} {}",
-                            self.brand(&theme.name),
+                            self.brand(theme.name_for(lang)),
                             self.dim(&format!(
                                 "({}, {})",
                                 state.active_theme,
@@ -559,7 +559,7 @@ impl Ui {
                         if let Some(resolved) = agent_theme {
                             format!(
                                 "{} {}",
-                                self.accent(&resolved.name),
+                                self.accent(resolved.name_for(lang)),
                                 self.dim(&format!(
                                     "({}, {}, {})",
                                     resolved.id,
@@ -1025,6 +1025,12 @@ impl Ui {
             self.bullet(lang.pick("暂无可用主题", "No themes available"));
             return;
         }
+        let id_width = entries
+            .iter()
+            .map(|e| e.id.as_str().len())
+            .max()
+            .unwrap_or(20)
+            .clamp(20, 32);
         for entry in entries {
             let is_active_term = active == Some(entry.id.as_str());
             let is_active_agent = active_agent == Some(entry.id.as_str());
@@ -1050,7 +1056,7 @@ impl Ui {
                 ThemeCategory::Universal => self.green("[BOTH] "),
                 ThemeCategory::Terminal => self.dim("[TERM] "),
             };
-            let padded_id = format!("{:<20}", entry.id.as_str());
+            let padded_id = format!("{:<width$}", entry.id.as_str(), width = id_width);
             let id_col = if is_active_term {
                 self.brand(&padded_id)
             } else if is_active_agent {
@@ -1075,7 +1081,7 @@ impl Ui {
             };
             println!(
                 "      {}  {}{tuned}",
-                entry.name,
+                entry.name_for(lang),
                 self.dim(entry.tagline_for(lang).unwrap_or(""))
             );
         }
@@ -1218,7 +1224,7 @@ impl Ui {
         let lang = self.lang;
         let manifest = &pack.manifest;
         let swatch = swatch_from_resolved(theme);
-        self.header(&format!("{}  {}", theme.name, self.swatch_strip(&swatch)));
+        self.header(&format!("{}  {}", theme.name_for(lang), self.swatch_strip(&swatch)));
         if let Some(sub) = manifest.subtitle_for(lang).filter(|s| !s.is_empty()) {
             println!("  {}", self.dim(sub));
             println!();
@@ -2078,7 +2084,10 @@ impl Ui {
             } else {
                 String::new()
             };
-            let status_mark = if installed.contains(&theme.id) {
+            let canonical_id = theme.canonical_id();
+            let status_mark = if installed.contains(&canonical_id)
+                || (theme.owner_slug().is_none() && installed.contains(&theme.id))
+            {
                 self.green("✓")
             } else {
                 self.dim("+")
@@ -2105,8 +2114,8 @@ impl Ui {
             };
             println!(
                 "  {status_mark} {strip}{cat_badge}{} {} ★{:<5} ↓{:<6} {}",
-                pad_display_width(&self.accent(&theme.id), 20),
-                pad_display_width(&theme.name, 20),
+                pad_display_width(&self.accent(&canonical_id), 26),
+                pad_display_width(theme.name_for(lang), 20),
                 theme.metrics.stars,
                 theme.metrics.downloads,
                 self.dim(&format!("v{}{cap_str}", theme.version))
@@ -2118,8 +2127,8 @@ impl Ui {
         }
         println!();
         self.info(lang.pick(
-            "安装主题：kiseki theme install <id> && kiseki use <id>",
-            "Install: kiseki theme install <id> && kiseki use <id>",
+            "安装主题：kiseki theme install @owner/id && kiseki use <id>（无同名冲突时可省略 @owner/）",
+            "Install: kiseki theme install @owner/id && kiseki use <id> (short ID works when unambiguous)",
         ));
     }
 
@@ -2133,7 +2142,8 @@ impl Ui {
             return;
         }
         let lang = self.lang;
-        self.header(&format!("{} ({})", theme.name, theme.id));
+        let canonical_id = theme.canonical_id();
+        self.header(&format!("{} ({})", theme.name_for(lang), canonical_id));
         self.kv(lang.pick("版本", "Version"), &format!("v{}", theme.version));
         self.kv(
             lang.pick("明暗属性", "Appearance"),
@@ -2223,14 +2233,26 @@ impl Ui {
         let install_hint = match lang {
             Lang::Zh => format!(
                 "安装命令：kiseki theme install {} && kiseki use {}",
-                theme.id, theme.id
+                canonical_id, canonical_id
             ),
             Lang::En => format!(
                 "Install: kiseki theme install {} && kiseki use {}",
-                theme.id, theme.id
+                canonical_id, canonical_id
             ),
         };
         self.info(&install_hint);
+    }
+
+    /// Subtle footer caption printed below an inline terminal screenshot preview.
+    pub fn preview_caption(&self, protocol: &str) {
+        if self.quiet {
+            return;
+        }
+        let text = match self.lang {
+            Lang::Zh => format!("实机截图预览 ({protocol}) · 传 `--no-preview` 可隐藏"),
+            Lang::En => format!("Screenshot preview ({protocol}) · pass `--no-preview` to hide"),
+        };
+        println!("  {} {}", self.accent("✦"), self.dim(&text));
     }
 
     pub fn theme_updates(&self, outcomes: &[UpdateOutcome], dry_run: bool) {

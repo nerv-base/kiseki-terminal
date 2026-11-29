@@ -35,6 +35,25 @@
       "maxLength": 64,
       "pattern": "^[^\\r\\n\\t\\u0000-\\u001F]+$"
     },
+    "nameI18n": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Optional bilingual display titles (en / zh) for Kiseki CLI, TUI and Gallery.",
+      "properties": {
+        "en": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\r\\n\\t\\u0000-\\u001F]+$"
+        },
+        "zh": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[^\\r\\n\\t\\u0000-\\u001F]+$"
+        }
+      }
+    },
     "subtitle": {
       "type": "string",
       "maxLength": 120,

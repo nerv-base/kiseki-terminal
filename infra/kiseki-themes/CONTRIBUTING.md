@@ -2,11 +2,11 @@
 
 Thanks for sharing your theme with the Kiseki community!
 
-> **Never edit `README.md` or `README.zh.md` by hand.** Both are auto-generated from `data/themes/*.yml` after merge so concurrent PRs never conflict.
+> **Never edit `README.md` or `README.zh.md` by hand.** Both are auto-generated from `data/themes/<owner>/<id>.yml` after merge so concurrent PRs never conflict.
 
 ## Submit a Theme (1 File PR)
 
-Create `data/themes/<id>.yml` where `<id>` is your theme's flat short ID (matching `manifest.json#id`):
+Create `data/themes/<owner>/<id>.yml` where `<owner>` is your lowercase GitHub username/org and `<id>` is your theme's short ID (matching `manifest.json#id`). Your theme's canonical Gallery ID will be `@<owner>/<id>` (users can also install or switch using just `<id>` whenever unambiguous):
 
 ```yaml
 id: tokyo-midnight
@@ -20,8 +20,9 @@ description:
 
 ### Fields
 
-- `id` (**required**): Kebab-case short ID (`^[a-z0-9][a-z0-9-]{2,47}$`). Must match filename `<id>.yml` and your repo's `manifest.json#id`. Official IDs (`nerv-eva`, `kyoto-sakura`, `shinkai-rain`, `starlight-8bit`) and `kiseki-*` / `official-*` prefixes are reserved.
-- `repo` (**required**): Public GitHub repository `owner/repo`.
+- `id` (**required**): Kebab-case short ID (`^[a-z0-9][a-z0-9-]{2,47}$`). Must match filename `<id>.yml` and your repo's `manifest.json#id` (unique within your `<owner>` namespace; different authors may share the same slug!). Official IDs (`nerv-eva`, `kyoto-sakura`, `shinkai-rain`, `starlight-8bit`) and `kiseki-*` / `official-*` prefixes are reserved.
+- `repo` (**required**): Public GitHub repository `owner/repo`. The lowercase `owner` must match the parent directory `data/themes/<owner>/`.
+- `name` (optional): Display title override (a single string or `{ en, zh }` mapping, `<= 64` chars). When omitted, Gallery CI automatically reads `name` and optional `nameI18n: { en, zh }` from your `manifest.json`.
 - `subpath` (optional, default `.`): Subdirectory inside a monorepo containing `manifest.json` + `tokens.json`.
 - `track` (optional, default `releases`): `releases` tracks your latest SemVer GitHub Release/Tag (falling back to default branch if no release exists yet); `branch` always tracks your default branch.
 - `description.en` & `description.zh` (**required**): Bilingual single-line summaries (`<= 240` chars each) displayed in both English and Chinese views of Kiseki Gallery, CLI, and TUI.
@@ -43,7 +44,7 @@ Kiseki ships a curated catalog of **16 popular open-source fonts** out of the bo
 
 ### Adding a New Open-Source Font in the Same PR
 
-If your theme uses another open-source font (`OFL-1.1`, `MIT`, `Apache-2.0`, `UFL-1.0`, or `BSD-3-Clause`) that is not yet in `data/fonts/`, you can add **`data/fonts/<font-id>.yml` in the exact same PR** alongside `data/themes/<theme-id>.yml`:
+If your theme uses another open-source font (`OFL-1.1`, `MIT`, `Apache-2.0`, `UFL-1.0`, or `BSD-3-Clause`) that is not yet in `data/fonts/`, you can add **`data/fonts/<font-id>.yml` in the exact same PR** alongside `data/themes/<owner>/<theme-id>.yml`:
 
 ```yaml
 id: fantasque-sans-nf

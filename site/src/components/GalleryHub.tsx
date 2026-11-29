@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState, type FC, type ReactNode } from 'r
 import {
   GALLERY_REGISTRY_REPO,
   OFFICIAL_GALLERY_THEMES,
+  canonicalGalleryId,
   fetchGalleryIndex,
   fetchGalleryUpdates,
   filterAndSortGallery,
   formatCompactCount,
+  resolveGalleryName,
   resolveGallerySubtitle,
 } from '../data/gallery';
 import type {
@@ -190,13 +192,13 @@ const TokenFallbackPlate: FC<{ theme: GalleryThemeEntry }> = ({ theme }) => {
         </>
       )}
       <div className="relative z-10 flex items-center justify-between kg-mono text-[11px] opacity-65">
-        <span>{theme.id}</span>
+        <span>{canonicalGalleryId(theme)}</span>
         <span>WCAG {theme.capabilities.wcagGrade || 'AA'}</span>
       </div>
       <div className="relative z-10 kg-mono text-[12px] leading-relaxed space-y-1">
         <div>
           <span style={{ color: pal.accentPrimary }}>$</span> kiseki theme install{' '}
-          <span style={{ color: pal.string }}>{theme.id}</span>
+          <span style={{ color: pal.string }}>{canonicalGalleryId(theme)}</span>
         </div>
         <div className="opacity-75">
           <span style={{ color: pal.keyword }}>palette</span> ·{' '}
@@ -223,7 +225,11 @@ const ThemeScreenshotPlate: FC<{ theme: GalleryThemeEntry; lang: Lang }> = ({ th
       {thumb && !imgFailed ? (
         <img
           src={thumb}
-          alt={lang === 'zh' ? `${theme.name} 真实终端实机截图` : `${theme.name} real terminal screenshot`}
+          alt={
+            lang === 'zh'
+              ? `${resolveGalleryName(theme, lang)} 真实终端实机截图`
+              : `${resolveGalleryName(theme, lang)} real terminal screenshot`
+          }
           loading="lazy"
           onError={() => setImgFailed(true)}
           className="kg-plate-img w-full h-full object-cover object-center block"
@@ -363,13 +369,15 @@ export const GalleryHub: FC<GalleryHubProps> = ({
     }
   };
 
-  const installCommandFor = (item: GalleryThemeEntry) =>
-    item.builtin
-      ? `kiseki use ${item.id}`
-      : `kiseki theme install ${item.id} && kiseki use ${item.id}`;
+  const installCommandFor = (item: GalleryThemeEntry) => {
+    const cid = canonicalGalleryId(item);
+    return item.builtin
+      ? `kiseki use ${cid}`
+      : `kiseki theme install ${cid} && kiseki use ${cid}`;
+  };
 
   const composeCommandFor = (item: GalleryThemeEntry) =>
-    `kiseki compose --atmosphere ${item.id}`;
+    `kiseki compose --atmosphere ${canonicalGalleryId(item)}`;
 
   const shortPoeticTag = (item: GalleryThemeEntry) => {
     const localized = resolveGallerySubtitle(item, lang);
@@ -691,9 +699,10 @@ export const GalleryHub: FC<GalleryHubProps> = ({
         ) : (
           <div className="mt-8 kg-grid" data-dense={isDense ? 'true' : undefined}>
             {visible.map((item, idx) => {
+              const cid = canonicalGalleryId(item);
               const indexLabel = String(idx + 1).padStart(2, '0');
               const cmd = installCommandFor(item);
-              const isCopied = copiedKey === `tile-${item.id}`;
+              const isCopied = copiedKey === `tile-${cid}`;
               const author = item.authors.map((a) => a.name).join(', ') || item.repo.split('/')[0];
               const dots = [
                 item.preview.palette.accentPrimary,
@@ -713,7 +722,7 @@ export const GalleryHub: FC<GalleryHubProps> = ({
 
               return (
                 <article
-                  key={item.id}
+                  key={cid}
                   tabIndex={0}
                   onClick={() => setSelected(item)}
                   onKeyDown={(e) => {
@@ -740,7 +749,7 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                           className="font-medium truncate m-0"
                           style={{ fontSize: 'var(--kg-text-lg)', color: 'var(--kg-ink)' }}
                         >
-                          {item.name}
+                          {resolveGalleryName(item, lang)}
                         </h2>
                         {item.category && item.category !== 'terminal' && (
                           <span
@@ -759,7 +768,7 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          copyText(`tile-${item.id}`, cmd);
+                          copyText(`tile-${cid}`, cmd);
                         }}
                         className="kg-tile-action shrink-0 bg-transparent border-0 p-0 cursor-pointer font-medium hover:underline"
                         style={{
@@ -870,7 +879,7 @@ export const GalleryHub: FC<GalleryHubProps> = ({
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={selected.name}
+            aria-label={resolveGalleryName(selected, lang)}
             className="w-full max-w-[1200px] max-h-[calc(100vh-2rem)] sm:max-h-[calc(100vh-4rem)] rounded-[2px] overflow-y-auto lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12"
             style={{
               background: 'var(--kg-modal-bg)',
@@ -890,21 +899,21 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                 {modalMedia === 'wallpaper' && selected.preview.wallpaperUrl ? (
                   <img
                     src={selected.preview.wallpaperUrl}
-                    alt={`${selected.name} wallpaper artwork`}
+                    alt={`${resolveGalleryName(selected, lang)} wallpaper artwork`}
                     className="w-full max-h-[520px] object-contain shadow-2xl block"
                     style={{ borderRadius: '2px' }}
                   />
                 ) : modalMedia === 'agent' && selected.preview.previews?.agent ? (
                   <img
                     src={selected.preview.previews.agent}
-                    alt={`${selected.name} Coding Agent TUI screenshot`}
+                    alt={`${resolveGalleryName(selected, lang)} Coding Agent TUI screenshot`}
                     className="w-full max-h-[520px] object-contain shadow-2xl block"
                     style={{ borderRadius: '2px' }}
                   />
                 ) : selected.preview.previews?.terminal || selected.preview.thumbUrl ? (
                   <img
                     src={selected.preview.previews?.terminal || selected.preview.thumbUrl || ''}
-                    alt={`${selected.name} terminal screenshot`}
+                    alt={`${resolveGalleryName(selected, lang)} terminal screenshot`}
                     className="w-full max-h-[520px] object-contain shadow-2xl block"
                     style={{ borderRadius: '2px' }}
                   />
@@ -1001,13 +1010,13 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                       className="kg-serif text-[26px] font-normal tracking-[0.02em] m-0"
                       style={{ color: 'var(--kg-ink)' }}
                     >
-                      {selected.name}
+                      {resolveGalleryName(selected, lang)}
                     </h2>
                     <div
                       className="mt-1 kg-mono"
                       style={{ fontSize: 'var(--kg-text-sm)', color: 'var(--kg-ink-muted)' }}
                     >
-                      {selected.id} · v{selected.version}
+                      {canonicalGalleryId(selected)} · v{selected.version}
                     </div>
                   </div>
                   <button
@@ -1232,7 +1241,14 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                 </dl>
 
                 {/* Lazy-loaded release notes (rendered safely from GitHub Release Markdown) */}
-                {!selected.builtin && updatesMap?.themes[selected.id]?.releaseNotes && (
+                {(() => {
+                  const notes =
+                    !selected.builtin
+                      ? updatesMap?.themes[canonicalGalleryId(selected)] ??
+                        updatesMap?.themes[selected.id]
+                      : undefined;
+                  if (!notes?.releaseNotes) return null;
+                  return (
                   <div
                     className="pt-4 border-t space-y-2.5"
                     style={{ borderColor: 'var(--kg-hairline)', fontSize: 'var(--kg-text-sm)' }}
@@ -1240,16 +1256,16 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                     <div className="flex items-center justify-between gap-3">
                       <span className="font-medium" style={{ color: 'var(--kg-ink)' }}>
                         {isZh ? '更新说明' : 'Release notes'}
-                        {updatesMap.themes[selected.id]?.latestTag && (
+                        {notes.latestTag && (
                           <span className="ml-2 kg-mono font-normal" style={{ color: 'var(--kg-ink-muted)' }}>
-                            {updatesMap.themes[selected.id]!.latestTag}
+                            {notes.latestTag}
                           </span>
                         )}
                       </span>
-                      {updatesMap.themes[selected.id]?.latestTag && (
+                      {notes.latestTag && (
                         <a
                           href={`https://github.com/${selected.repo}/releases/tag/${encodeURIComponent(
-                            updatesMap.themes[selected.id]!.latestTag!,
+                            notes.latestTag,
                           )}`}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -1260,9 +1276,10 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                         </a>
                       )}
                     </div>
-                    <ReleaseNotesMarkdown markdown={updatesMap.themes[selected.id]!.releaseNotes!} />
+                    <ReleaseNotesMarkdown markdown={notes.releaseNotes} />
                   </div>
-                )}
+                  );
+                })()}
               </div>
 
               {/* Footer links */}
@@ -1285,7 +1302,7 @@ export const GalleryHub: FC<GalleryHubProps> = ({
                 {!selected.builtin && (
                   <a
                     href={`${GALLERY_REGISTRY_REPO}/issues/new?template=takedown.yml&title=${encodeURIComponent(
-                      `[Takedown] ${selected.id}`,
+                      `[Takedown] ${canonicalGalleryId(selected)}`,
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"

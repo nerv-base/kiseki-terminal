@@ -67,7 +67,7 @@ fn badge_text(theme: &ResolvedTheme) -> String {
         .and_then(|prompt| prompt.badge_text.clone())
         .map(|value| sanitize_text(&value, 24))
         .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| theme.id.as_str().chars().take(2).collect())
+        .unwrap_or_else(|| theme.id.slug().chars().take(2).collect())
 }
 
 fn ok_label(theme: &ResolvedTheme) -> String {
@@ -167,7 +167,7 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     "style": "plain",
                     "foreground": path_fg,
                     "background": path_bg,
-                    "template": format!("<{canvas},transparent> </><{accent}>┃</> <b>{{{{ .Path }}}}</b> "),
+                    "template": format!("<{canvas},transparent> </><{accent}>┃</> <{accent}>\u{f024b}</> <b>{{{{ .Path }}}}</b> "),
                     "properties": {
                         "style": "agnoster_short",
                         "folder_separator_icon": "/",
@@ -181,18 +181,22 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     "foreground": git_fg,
                     "background": git_bg,
                     "template": format!(
-                        "<{canvas},transparent> </><{accent2}>┃</> {{{{ .HEAD }}}}{{{{ if .BranchStatus }}}} <{info}>{{{{ .BranchStatus }}}}</>{{{{ end }}}}{{{{ if .Working.Changed }}}} <{warning}>*{{{{ .Working.String }}}}</>{{{{ end }}}}{{{{ if .Staging.Changed }}}} <{success}>+{{{{ .Staging.String }}}}</>{{{{ end }}}} "
+                        "<{canvas},transparent> </><{accent2}>┃</> <b>\u{f418} {{{{ .HEAD }}}}</b>{{{{ if .BranchStatus }}}} <{info}>{{{{ .BranchStatus }}}}</>{{{{ end }}}}{{{{ if .Staging.Changed }}}} <{success}>{{{{ .Staging.String }}}}</>{{{{ end }}}}{{{{ if .Working.Changed }}}} <{warning}>{{{{ .Working.String }}}}</>{{{{ end }}}} "
                     ),
                     "properties": {
                         "branch_icon": "",
+                        "branch_ahead_icon": "↑",
+                        "branch_behind_icon": "↓",
+                        "branch_identical_icon": "",
+                        "branch_gone_icon": "×",
                         "fetch_status": true,
                         "fetch_upstream_icon": false
                     }
                 }),
-                lang_segment("rust", "rs", &accent, &surface0, format!("<{canvas},transparent> </><{accent}>┃</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
-                lang_segment("node", "node", &success, &surface0, format!("<{canvas},transparent> </><{success}>┃</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
-                lang_segment("python", "py", &success, &surface0, format!("<{canvas},transparent> </><{success}>┃</> {{label}} {{{{ if .Venv }}}}{{{{ .Venv }}}} {{{{ end }}}}{{{{ .Major }}}}.{{{{ .Minor }}}} ")),
-                lang_segment("go", "go", &info, &surface0, format!("<{canvas},transparent> </><{info}>┃</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("rust", "\u{e7a8}", &accent, &surface0, format!("<{canvas},transparent> </><{accent}>┃</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("node", "\u{e718}", &success, &surface0, format!("<{canvas},transparent> </><{success}>┃</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("python", "\u{e606}", &success, &surface0, format!("<{canvas},transparent> </><{success}>┃</> {{label}} {{{{ if .Venv }}}}{{{{ .Venv }}}} {{{{ end }}}}{{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("go", "\u{e627}", &info, &surface0, format!("<{canvas},transparent> </><{info}>┃</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
             ];
             let right = vec![
                 json!({
@@ -200,7 +204,7 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     "style": "plain",
                     "foreground": warning,
                     "background": surface0,
-                    "template": format!("<{warning}>┃ {{{{ .FormattedMs }}}} </>"),
+                    "template": format!("<{warning}>┃ \u{f13ab} {{{{ .FormattedMs }}}} </>"),
                     "properties": { "threshold": 1500, "style": "roundrock" }
                 }),
                 json!({
@@ -208,23 +212,30 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     "style": "plain",
                     "foreground": secondary_text,
                     "background": surface0,
-                    "template": format!("<{canvas},transparent> </><{accent}>┃</> {{{{ .CurrentDate | date .Format }}}} <{badge_bg},transparent>▜</>"),
+                    "template": format!("<{canvas},transparent> </><{accent}>┃</> <{accent}>\u{f43a}</> {{{{ .CurrentDate | date .Format }}}} <{badge_bg},transparent>▜</>"),
                     "properties": { "time_format": "15:04" }
                 }),
             ];
             let status = format!(
-                "<{border}>┗━</>{{{{ if gt .Code 0 }}}}<{err_hex}>{error} // ERR:{{{{ .Code }}}} {symbol}</>{{{{ else }}}}<{accent2}>{ok}</> <{accent}>{symbol}</>{{{{ end }}}}"
+                "<{border}>┗━</>{{{{ if gt .Code 0 }}}}<{err_hex},transparent>▛</><{canvas},{err_hex}><b> {error} \u{00b7} {{{{ .Code }}}} </b></><{err_hex},transparent>▟</> <{err_hex}><b>{symbol}</b></>{{{{ else }}}}<{accent2}>{ok}</> <{accent}><b>{symbol}</b></>{{{{ end }}}}"
             );
             (left, right, status)
         }
         PromptPreset::ShrineRibbon => {
             let left = vec![
                 json!({
+                    "type": "text",
+                    "style": "plain",
+                    "foreground": badge_fg,
+                    "background": badge_bg,
+                    "template": format!("<{accent},transparent>「</><b> {badge} </b>")
+                }),
+                json!({
                     "type": "path",
                     "style": "plain",
                     "foreground": path_fg,
                     "background": path_bg,
-                    "template": format!("<{accent},transparent>「</><{accent}> {badge}</> <b>{{{{ .Path }}}}</b> <{accent},transparent>」</>"),
+                    "template": format!(" <{accent}>\u{f024b}</> <b>{{{{ .Path }}}}</b> <{accent},transparent>」</>"),
                     "properties": {
                         "style": "agnoster_short",
                         "folder_separator_icon": "/",
@@ -238,18 +249,22 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     "foreground": git_fg,
                     "background": git_bg,
                     "template": format!(
-                        "<{canvas},transparent> </> <{accent2}>·</> {{{{ .HEAD }}}}{{{{ if .BranchStatus }}}} <{success}>{{{{ .BranchStatus }}}}</>{{{{ end }}}}{{{{ if .Working.Changed }}}} <{warning}>*{{{{ .Working.String }}}}</>{{{{ end }}}}{{{{ if .Staging.Changed }}}} <{success}>+{{{{ .Staging.String }}}}</>{{{{ end }}}} "
+                        "<{accent2},transparent>·</><{canvas},transparent> </> <b>\u{f418} {{{{ .HEAD }}}}</b>{{{{ if .BranchStatus }}}} <{info}>{{{{ .BranchStatus }}}}</>{{{{ end }}}}{{{{ if .Staging.Changed }}}} <{success}>{{{{ .Staging.String }}}}</>{{{{ end }}}}{{{{ if .Working.Changed }}}} <{warning}>{{{{ .Working.String }}}}</>{{{{ end }}}} "
                     ),
                     "properties": {
                         "branch_icon": "",
+                        "branch_ahead_icon": "↑",
+                        "branch_behind_icon": "↓",
+                        "branch_identical_icon": "",
+                        "branch_gone_icon": "×",
                         "fetch_status": true,
                         "fetch_upstream_icon": false
                     }
                 }),
-                lang_segment("rust", "rs", &warning, &surface0, format!("<{canvas},transparent> </> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
-                lang_segment("node", "node", &success, &surface0, format!("<{canvas},transparent> </> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
-                lang_segment("python", "py", &success, &surface0, format!("<{canvas},transparent> </> {{label}} {{{{ if .Venv }}}}{{{{ .Venv }}}} {{{{ end }}}}{{{{ .Major }}}}.{{{{ .Minor }}}} ")),
-                lang_segment("go", "go", &info, &surface0, format!("<{canvas},transparent> </> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("rust", "\u{e7a8}", &warning, &surface0, format!("<{canvas},transparent> </> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("node", "\u{e718}", &success, &surface0, format!("<{canvas},transparent> </> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("python", "\u{e606}", &success, &surface0, format!("<{canvas},transparent> </> {{label}} {{{{ if .Venv }}}}{{{{ .Venv }}}} {{{{ end }}}}{{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("go", "\u{e627}", &info, &surface0, format!("<{canvas},transparent> </> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
             ];
             let right = vec![
                 json!({
@@ -257,7 +272,7 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     "style": "plain",
                     "foreground": warning,
                     "background": surface0,
-                    "template": " {{ .FormattedMs }} ",
+                    "template": " \u{f13ab} {{ .FormattedMs }} ",
                     "properties": { "threshold": 1500, "style": "roundrock" }
                 }),
                 json!({
@@ -265,12 +280,12 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     "style": "plain",
                     "foreground": secondary_text,
                     "background": surface0,
-                    "template": format!("<{canvas},transparent> </><{accent2},transparent>「</> {{{{ .CurrentDate | date .Format }}}} <{accent2},transparent>」</>"),
+                    "template": format!("<{accent2},transparent>「</> <{accent2}>\u{f43a}</> {{{{ .CurrentDate | date .Format }}}} <{accent2},transparent>」</>"),
                     "properties": { "time_format": "15:04" }
                 }),
             ];
             let status = format!(
-                "  {{{{ if gt .Code 0 }}}}<{err_hex}>「{error} {{{{ .Code }}}}」 {symbol}</>{{{{ else }}}}<{accent2}>{ok}</> <{accent}>{symbol}</>{{{{ end }}}}"
+                "{{{{ if gt .Code 0 }}}}<{err_hex}>「<b>{error} \u{00b7} {{{{ .Code }}}}</b>」 <b>{symbol}</b></>{{{{ else }}}} <{accent2}>{ok}</> <{accent}><b>{symbol}</b></>{{{{ end }}}}"
             );
             (left, right, status)
         }
@@ -295,18 +310,22 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     "foreground": git_fg,
                     "background": "transparent",
                     "template": format!(
-                        " <{border}>·</> {{{{ .HEAD }}}}{{{{ if .BranchStatus }}}} <{accent}>{{{{ .BranchStatus }}}}</>{{{{ end }}}}{{{{ if .Working.Changed }}}} <{warning}>*{{{{ .Working.String }}}}</>{{{{ end }}}}{{{{ if .Staging.Changed }}}} <{success}>+{{{{ .Staging.String }}}}</>{{{{ end }}}}"
+                        " <{border}>·</> <b>\u{f418} {{{{ .HEAD }}}}</b>{{{{ if .BranchStatus }}}} <{accent}>{{{{ .BranchStatus }}}}</>{{{{ end }}}}{{{{ if .Staging.Changed }}}} <{success}>{{{{ .Staging.String }}}}</>{{{{ end }}}}{{{{ if .Working.Changed }}}} <{warning}>{{{{ .Working.String }}}}</>{{{{ end }}}}"
                     ),
                     "properties": {
                         "branch_icon": "",
+                        "branch_ahead_icon": "↑",
+                        "branch_behind_icon": "↓",
+                        "branch_identical_icon": "",
+                        "branch_gone_icon": "×",
                         "fetch_status": true,
                         "fetch_upstream_icon": false
                     }
                 }),
-                lang_segment("rust", "rs", &warning, "transparent", format!(" <{border}>·</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}}")),
-                lang_segment("node", "node", &success, "transparent", format!(" <{border}>·</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}}")),
-                lang_segment("python", "py", &success, "transparent", format!(" <{border}>·</> {{label}} {{{{ if .Venv }}}}{{{{ .Venv }}}} {{{{ end }}}}{{{{ .Major }}}}.{{{{ .Minor }}}}")),
-                lang_segment("go", "go", &accent, "transparent", format!(" <{border}>·</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}}")),
+                lang_segment("rust", "\u{e7a8}", &warning, "transparent", format!(" <{border}>·</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}}")),
+                lang_segment("node", "\u{e718}", &success, "transparent", format!(" <{border}>·</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}}")),
+                lang_segment("python", "\u{e606}", &success, "transparent", format!(" <{border}>·</> {{label}} {{{{ if .Venv }}}}{{{{ .Venv }}}} {{{{ end }}}}{{{{ .Major }}}}.{{{{ .Minor }}}}")),
+                lang_segment("go", "\u{e627}", &accent, "transparent", format!(" <{border}>·</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}}")),
             ];
             let right = vec![
                 json!({
@@ -314,7 +333,7 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     "style": "plain",
                     "foreground": warning,
                     "background": surface0,
-                    "template": " {{ .FormattedMs }} ",
+                    "template": format!("<{surface0},transparent>\u{e0b6}</> <{warning}>\u{f13ab}</> {{{{ .FormattedMs }}}} <{surface0},transparent>\u{e0b4}</><{canvas},transparent> </>"),
                     "properties": { "threshold": 1500, "style": "roundrock" }
                 }),
                 json!({
@@ -322,12 +341,12 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     "style": "plain",
                     "foreground": secondary_text,
                     "background": surface0,
-                    "template": format!("<{canvas},transparent> </> <{accent2}>◦</> {{{{ .CurrentDate | date .Format }}}} <{border},transparent>─╮</>"),
+                    "template": format!("<{surface0},transparent>\u{e0b6}</> <{accent2}>\u{f43a}</> {{{{ .CurrentDate | date .Format }}}} <{surface0},transparent>\u{e0b4}</><{border},transparent>─╮</>"),
                     "properties": { "time_format": "15:04" }
                 }),
             ];
             let status = format!(
-                "<{border}>╰─</> {{{{ if gt .Code 0 }}}}<{err_hex}>× {{{{ .Code }}}} {symbol}</>{{{{ else }}}}<{accent}>{symbol}</>{{{{ end }}}}"
+                "<{border}>╰─</> {{{{ if gt .Code 0 }}}}<{err_hex}><b>{error} \u{00b7} {{{{ .Code }}}}</b> <b>{symbol}</b></>{{{{ else }}}}<{accent}><b>{symbol}</b></>{{{{ end }}}}"
             );
             (left, right, status)
         }
@@ -336,16 +355,16 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                 json!({
                     "type": "text",
                     "style": "plain",
-                    "foreground": badge_bg,
-                    "background": "transparent",
-                    "template": format!("<{border}>┌─</>░▒▓")
+                    "foreground": badge_fg,
+                    "background": badge_bg,
+                    "template": format!("<{border},transparent>┌─</><{badge_bg},transparent>░▒▓</><b> {badge} </b><{badge_bg},{path_bg}>▓░</>")
                 }),
                 json!({
                     "type": "path",
                     "style": "plain",
                     "foreground": path_fg,
                     "background": path_bg,
-                    "template": format!(" {badge} <b>{{{{ .Path }}}}</b> "),
+                    "template": format!(" <{badge_bg}>\u{f024b}</> <b>{{{{ .Path }}}}</b> <{path_bg},transparent>▓▒░</>"),
                     "properties": {
                         "style": "agnoster_short",
                         "folder_separator_icon": "/",
@@ -354,30 +373,27 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     }
                 }),
                 json!({
-                    "type": "text",
-                    "style": "plain",
-                    "foreground": badge_bg,
-                    "background": "transparent",
-                    "template": "▓▒░"
-                }),
-                json!({
                     "type": "git",
                     "style": "plain",
                     "foreground": git_fg,
                     "background": git_bg,
                     "template": format!(
-                        "<{canvas},transparent> </><{accent2}>▌</><{git_fg}> {{{{ .HEAD }}}}</>{{{{ if .BranchStatus }}}} <{accent}>{{{{ .BranchStatus }}}}</>{{{{ end }}}}{{{{ if .Working.Changed }}}} <{warning}>*{{{{ .Working.String }}}}</>{{{{ end }}}}{{{{ if .Staging.Changed }}}} <{success}>+{{{{ .Staging.String }}}}</>{{{{ end }}}} "
+                        "<{canvas},transparent> </><{accent2}>▌</> <b>\u{f418} {{{{ .HEAD }}}}</b>{{{{ if .BranchStatus }}}} <{accent}>{{{{ .BranchStatus }}}}</>{{{{ end }}}}{{{{ if .Staging.Changed }}}} <{success}>{{{{ .Staging.String }}}}</>{{{{ end }}}}{{{{ if .Working.Changed }}}} <{warning}>{{{{ .Working.String }}}}</>{{{{ end }}}} "
                     ),
                     "properties": {
                         "branch_icon": "",
+                        "branch_ahead_icon": "↑",
+                        "branch_behind_icon": "↓",
+                        "branch_identical_icon": "",
+                        "branch_gone_icon": "×",
                         "fetch_status": true,
                         "fetch_upstream_icon": false
                     }
                 }),
-                lang_segment("rust", "rs", &warning, &surface0, format!("<{canvas},transparent> </><{accent2}>▌</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
-                lang_segment("node", "node", &success, &surface0, format!("<{canvas},transparent> </><{success}>▌</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
-                lang_segment("python", "py", &success, &surface0, format!("<{canvas},transparent> </><{success}>▌</> {{label}} {{{{ if .Venv }}}}{{{{ .Venv }}}} {{{{ end }}}}{{{{ .Major }}}}.{{{{ .Minor }}}} ")),
-                lang_segment("go", "go", &accent, &surface0, format!("<{canvas},transparent> </><{accent}>▌</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("rust", "\u{e7a8}", &warning, &surface0, format!("<{canvas},transparent> </><{warning}>▌</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("node", "\u{e718}", &success, &surface0, format!("<{canvas},transparent> </><{success}>▌</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("python", "\u{e606}", &success, &surface0, format!("<{canvas},transparent> </><{success}>▌</> {{label}} {{{{ if .Venv }}}}{{{{ .Venv }}}} {{{{ end }}}}{{{{ .Major }}}}.{{{{ .Minor }}}} ")),
+                lang_segment("go", "\u{e627}", &accent, &surface0, format!("<{canvas},transparent> </><{accent}>▌</> {{label}} {{{{ .Major }}}}.{{{{ .Minor }}}} ")),
             ];
             let right = vec![
                 json!({
@@ -385,7 +401,7 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                     "style": "plain",
                     "foreground": warning,
                     "background": surface0,
-                    "template": format!("<{warning}>▌ {{{{ .FormattedMs }}}} </>"),
+                    "template": format!("<{warning}>▌ \u{f13ab} {{{{ .FormattedMs }}}} </>"),
                     "properties": { "threshold": 1500, "style": "roundrock" }
                 }),
                 json!({
@@ -398,7 +414,71 @@ pub fn omp_config(theme: &ResolvedTheme) -> Value {
                 }),
             ];
             let status = format!(
-                "<{border}>└─</> {{{{ if gt .Code 0 }}}}<{err_hex}>{error} {{{{ .Code }}}} {symbol}</>{{{{ else }}}}<{accent2}>{ok}</> <{accent}>{symbol}</>{{{{ end }}}}"
+                "<{border}>└─</> {{{{ if gt .Code 0 }}}}<{err_hex},transparent>░▒▓</><{canvas},{err_hex}><b> {error} \u{00b7} {{{{ .Code }}}} </b></><{err_hex},transparent>▓▒░</> <{err_hex}><b>{symbol}</b></>{{{{ else }}}}<{accent2}>{ok}</> <{accent}><b>{symbol}</b></>{{{{ end }}}}"
+            );
+            (left, right, status)
+        }
+        PromptPreset::BubblePill => {
+            let left = vec![
+                json!({
+                    "type": "text",
+                    "style": "plain",
+                    "foreground": badge_fg,
+                    "background": badge_bg,
+                    "template": format!("<{badge_bg},transparent>\u{e0b6}</> <b>{badge}</b> ")
+                }),
+                json!({
+                    "type": "path",
+                    "style": "plain",
+                    "foreground": path_fg,
+                    "background": path_bg,
+                    "template": format!("<{badge_bg},{path_bg}>\u{e0b0}</> <b>\u{f024b} {{{{ .Path }}}}</b> <{path_bg},transparent>\u{e0b4}</>"),
+                    "properties": {
+                        "style": "agnoster_short",
+                        "folder_separator_icon": "/",
+                        "home_icon": "~",
+                        "max_depth": 2
+                    }
+                }),
+                json!({
+                    "type": "git",
+                    "style": "plain",
+                    "foreground": git_fg,
+                    "background": git_bg,
+                    "template": format!(
+                        "<{canvas},transparent> </><{git_bg},transparent>\u{e0b6}</> <b>\u{f418} {{{{ .HEAD }}}}</b>{{{{ if .BranchStatus }}}} {{{{ .BranchStatus }}}}{{{{ end }}}}{{{{ if .Working.Changed }}}} *{{{{ .Working.String }}}}{{{{ end }}}}{{{{ if .Staging.Changed }}}} +{{{{ .Staging.String }}}}{{{{ end }}}} <{git_bg},transparent>\u{e0b4}</>"
+                    ),
+                    "properties": {
+                        "branch_icon": "",
+                        "fetch_status": true,
+                        "fetch_upstream_icon": false
+                    }
+                }),
+                lang_segment("rust", "\u{e7a8}", &canvas, &tertiary, format!("<{canvas},transparent> </><{tertiary},transparent>\u{e0b6}</> <b>{{label}} {{{{ .Major }}}}.{{{{ .Minor }}}}</b> <{tertiary},transparent>\u{e0b4}</>")),
+                lang_segment("node", "\u{e718}", &canvas, &tertiary, format!("<{canvas},transparent> </><{tertiary},transparent>\u{e0b6}</> <b>{{label}} {{{{ .Major }}}}.{{{{ .Minor }}}}</b> <{tertiary},transparent>\u{e0b4}</>")),
+                lang_segment("python", "\u{e606}", &canvas, &tertiary, format!("<{canvas},transparent> </><{tertiary},transparent>\u{e0b6}</> <b>{{label}} {{{{ if .Venv }}}}{{{{ .Venv }}}} {{{{ end }}}}{{{{ .Major }}}}.{{{{ .Minor }}}}</b> <{tertiary},transparent>\u{e0b4}</>")),
+                lang_segment("go", "\u{e627}", &canvas, &tertiary, format!("<{canvas},transparent> </><{tertiary},transparent>\u{e0b6}</> <b>{{label}} {{{{ .Major }}}}.{{{{ .Minor }}}}</b> <{tertiary},transparent>\u{e0b4}</>")),
+            ];
+            let right = vec![
+                json!({
+                    "type": "executiontime",
+                    "style": "plain",
+                    "foreground": canvas,
+                    "background": warning,
+                    "template": format!("<{warning},transparent>\u{e0b6}</> <b>\u{f13ab} {{{{ .FormattedMs }}}}</b> <{warning},transparent>\u{e0b4}</><{canvas},transparent> </>"),
+                    "properties": { "threshold": 1500, "style": "roundrock" }
+                }),
+                json!({
+                    "type": "time",
+                    "style": "plain",
+                    "foreground": secondary_text,
+                    "background": surface0,
+                    "template": format!("<{surface0},transparent>\u{e0b6}</> <{accent}>\u{f43a}</> {{{{ .CurrentDate | date .Format }}}} <{surface0},transparent>\u{e0b4}</>"),
+                    "properties": { "time_format": "15:04" }
+                }),
+            ];
+            let status = format!(
+                "{{{{ if gt .Code 0 }}}}<{err_hex},transparent>\u{e0b6}</><{canvas},{err_hex}><b> {error} \u{00b7} {{{{ .Code }}}} </b></><{err_hex},transparent>\u{e0b4}</> <{err_hex}><b>{symbol}</b></>{{{{ else }}}}<{accent}><b>{symbol}</b></>{{{{ end }}}}"
             );
             (left, right, status)
         }
@@ -535,7 +615,7 @@ fn escape_starship_text(raw: &str) -> String {
 /// Renders the Starship palette file.
 ///
 /// `managed` adds full preset-aligned layout and style bindings (matching all
-/// five `PromptPreset` skeletons emitted for Oh My Posh, with zero `[custom.*]`
+/// six `PromptPreset` skeletons emitted for Oh My Posh, with zero `[custom.*]`
 /// executable modules); `false` emits only the palette table so a user's own
 /// `starship.toml` can reference it without losing their layout.
 pub fn starship_config(theme: &ResolvedTheme, managed: bool) -> String {
@@ -559,13 +639,13 @@ pub fn starship_config(theme: &ResolvedTheme, managed: bool) -> String {
         let (format, right_format) = match preset {
             PromptPreset::TacticalBar => (
                 format!(
-                    "[▛](badge_bg)[ {badge} ](bold badge_fg bg:badge_bg)[▟](badge_bg)$directory$git_branch$git_status$rust$nodejs$python$golang$line_break[┗━](border)$status$character"
+                    "[▛](badge_bg)[ {badge} ](bold badge_fg bg:badge_bg)[▟](badge_bg)$directory( [┃](secondary bg:git_bg)$git_branch$git_status)$rust$nodejs$python$golang$line_break[┗━](border)$status$character"
                 ),
                 "$cmd_duration$time".to_string(),
             ),
             PromptPreset::ShrineRibbon => (
                 format!(
-                    "[「](primary)[ {badge} ](primary bg:path_bg)$directory[」](primary)$git_branch$git_status$rust$nodejs$python$golang$line_break  $status$character"
+                    "[「](primary)[ {badge} ](bold badge_fg bg:badge_bg)$directory([·](secondary) $git_branch$git_status)$rust$nodejs$python$golang$line_break$status$character"
                 ),
                 "$cmd_duration[「](secondary)$time[」](secondary)".to_string(),
             ),
@@ -573,13 +653,19 @@ pub fn starship_config(theme: &ResolvedTheme, managed: bool) -> String {
                 format!(
                     "[╭─](border) [{badge}](info) $directory$git_branch$git_status$rust$nodejs$python$golang$line_break[╰─](border) $status$character"
                 ),
-                "$cmd_duration[◦](secondary) $time[─╮](border)".to_string(),
+                "$cmd_duration$time[─╮](border)".to_string(),
             ),
             PromptPreset::PixelFrame => (
                 format!(
-                    "[┌─](border)[░▒▓](badge_bg)[ {badge} ](path_fg bg:path_bg)$directory[▓▒░](badge_bg)$git_branch$git_status$rust$nodejs$python$golang$line_break[└─](border) $status$character"
+                    "[┌─](border)[░▒▓](badge_bg)[ {badge} ](bold badge_fg bg:badge_bg)[▓░](badge_bg bg:path_bg)$directory( [▌](secondary bg:git_bg)$git_branch$git_status)$rust$nodejs$python$golang$line_break[└─](border) $status$character"
                 ),
                 "$cmd_duration[▌](tertiary bg:surface)[ ✦ ](tertiary bg:surface)$time[─┐](border)".to_string(),
+            ),
+            PromptPreset::BubblePill => (
+                format!(
+                    "[\u{e0b6}](badge_bg)[ {badge} ](bold badge_fg bg:badge_bg)[\u{e0b0}](badge_bg bg:path_bg)$directory([ \u{e0b6}](git_bg)$git_branch$git_status[\u{e0b4}](git_bg))([ \u{e0b6}](tertiary)$rust$nodejs$python$golang[\u{e0b4}](tertiary))$line_break$status$character"
+                ),
+                "$cmd_duration$time".to_string(),
             ),
             PromptPreset::Minimal => (
                 "$directory$git_branch$git_status$line_break$status$character".to_string(),
@@ -618,64 +704,87 @@ pub fn starship_config(theme: &ResolvedTheme, managed: bool) -> String {
     }
 
     if managed {
-        let (success_symbol, error_symbol, dir_style, dir_fmt, git_style, git_fmt, status_fmt, duration_fmt, time_style, time_fmt) =
+        let git_status_boxed = |ahead_color: &str| {
+            format!(
+                "([$ahead_behind ]({ahead_color} bg:git_bg))([$staged ](success bg:git_bg))([$modified ](warning bg:git_bg))([$deleted ](error bg:git_bg))([$renamed ](info bg:git_bg))([$conflicted ](bold error bg:git_bg))([$untracked ](muted bg:git_bg))([$stashed ](secondary bg:git_bg))"
+            )
+        };
+        let (success_symbol, error_symbol, dir_style, dir_fmt, git_style, git_fmt, git_status_fmt, status_fmt, duration_fmt, time_style, time_fmt) =
             match preset {
                 PromptPreset::TacticalBar => (
-                    format!("[{ok}](secondary) [{symbol}](bold primary) "),
-                    format!("[{error}](bold error) [{symbol}](bold error) "),
+                    format!("[{ok}](secondary) [{symbol}](bold primary)"),
+                    format!("[{symbol}](bold error)"),
                     "bold path_fg bg:path_bg",
-                    " [┃](primary bg:path_bg)[ $path ]($style)",
-                    "git_fg bg:git_bg",
-                    " [┃](secondary bg:git_bg)[ $branch ]($style)",
-                    "[ERR:$status ](bold error)",
-                    "[┃ $duration ](warning bg:surface)",
+                    " [┃](primary bg:path_bg)[ \u{f024b} ](primary bg:path_bg)[$path ]($style)([$read_only ](error bg:path_bg))",
+                    "bold git_fg bg:git_bg",
+                    "[ \u{f418} $branch ]($style)",
+                    git_status_boxed("info"),
+                    format!("[▛](error)[ {error} \u{00b7} $status ](bold canvas bg:error)[▟](error) "),
+                    "[┃ \u{f13ab} $duration ](warning bg:surface)",
                     "text_secondary bg:surface",
-                    " [┃](primary bg:surface)[ $time ]($style)[▜](badge_bg)",
+                    " [┃](primary bg:surface)[ \u{f43a} ](primary bg:surface)[$time ]($style)[▜](badge_bg)",
                 ),
                 PromptPreset::ShrineRibbon => (
-                    format!("[{ok}](secondary) [{symbol}](bold primary) "),
-                    format!("[「{error}」](bold error) [{symbol}](bold error) "),
+                    format!(" [{ok}](secondary) [{symbol}](bold primary)"),
+                    format!("[{symbol}](bold error)"),
                     "bold path_fg bg:path_bg",
-                    "[$path ]($style)",
-                    "git_fg bg:git_bg",
-                    " [·](secondary bg:git_bg)[ $branch ]($style)",
-                    "[「$status」 ](bold error)",
-                    "[ $duration ](warning bg:surface)",
+                    "[ \u{f024b} ](primary bg:path_bg)[$path ]($style)([$read_only ](error bg:path_bg))[」](primary)",
+                    "bold git_fg bg:git_bg",
+                    "[ \u{f418} $branch ]($style)",
+                    git_status_boxed("info"),
+                    format!("[「](error)[{error} \u{00b7} $status](bold error)[」](error) "),
+                    "[ \u{f13ab} $duration ](warning bg:surface)",
                     "text_secondary bg:surface",
-                    "[ $time ]($style)",
+                    "[ \u{f43a} ](secondary bg:surface)[$time ]($style)",
                 ),
                 PromptPreset::CinematicLine => (
-                    format!("[{symbol}](bold primary) "),
-                    format!("[×](bold error) [{symbol}](bold error) "),
+                    format!("[{symbol}](bold primary)"),
+                    format!("[{symbol}](bold error)"),
                     "bold path_fg",
-                    "[$path]($style)",
-                    "git_fg",
-                    " [·](border) [$branch]($style)",
-                    "[× $status ](bold error)",
-                    "[ $duration ](warning bg:surface)",
+                    "[$path]($style)([$read_only](error))",
+                    "bold git_fg",
+                    " [·](border) [\u{f418} $branch]($style)",
+                    "( [$ahead_behind](primary))( [$staged](success))( [$modified](warning))( [$deleted](error))( [$renamed](info))( [$conflicted](bold error))( [$untracked](muted))( [$stashed](secondary))".to_string(),
+                    format!("[{error} \u{00b7} $status ](bold error)"),
+                    "[\u{e0b6}](surface)[ \u{f13ab} $duration ](warning bg:surface)[\u{e0b4}](surface) ",
                     "text_secondary bg:surface",
-                    "[ $time ]($style)",
+                    "[\u{e0b6}](surface)[ \u{f43a} ](secondary bg:surface)[$time ]($style)[\u{e0b4}](surface)",
                 ),
                 PromptPreset::PixelFrame => (
-                    format!("[{ok}](secondary) [{symbol}](bold primary) "),
-                    format!("[{error}](bold error) [{symbol}](bold error) "),
+                    format!("[{ok}](secondary) [{symbol}](bold primary)"),
+                    format!("[{symbol}](bold error)"),
                     "bold path_fg bg:path_bg",
-                    "[$path ]($style)",
-                    "git_fg bg:git_bg",
-                    " [▌](secondary bg:git_bg)[ $branch ]($style)",
-                    "[$status ](bold error)",
-                    "[▌ $duration ](warning bg:surface)",
+                    "[ \u{f024b} ](badge_bg bg:path_bg)[$path ]($style)([$read_only ](error bg:path_bg))[▓▒░](path_bg)",
+                    "bold git_fg bg:git_bg",
+                    "[ \u{f418} $branch ]($style)",
+                    git_status_boxed("primary"),
+                    format!("[░▒▓](error)[ {error} \u{00b7} $status ](bold canvas bg:error)[▓▒░](error) "),
+                    "[▌ \u{f13ab} $duration ](warning bg:surface) ",
                     "text_secondary bg:surface",
                     "[$time ]($style)",
                 ),
+                PromptPreset::BubblePill => (
+                    format!("[{symbol}](bold primary)"),
+                    format!("[{symbol}](bold error)"),
+                    "bold path_fg bg:path_bg",
+                    "[ \u{f024b} $path ]($style)[\u{e0b4}](path_bg)",
+                    "bold git_fg bg:git_bg",
+                    "[ \u{f418} $branch ]($style)",
+                    "([$all_status$ahead_behind ](bold git_fg bg:git_bg))".to_string(),
+                    format!("[\u{e0b6}](error)[ {error} \u{00b7} $status ](bold canvas bg:error)[\u{e0b4}](error) "),
+                    "[\u{e0b6}](warning)[ \u{f13ab} $duration ](bold canvas bg:warning)[\u{e0b4}](warning) ",
+                    "text_secondary bg:surface",
+                    "[\u{e0b6}](surface)[ \u{f43a} $time ]($style)[\u{e0b4}](surface)",
+                ),
                 PromptPreset::Minimal => (
-                    format!("[{symbol}](bold primary) "),
-                    format!("[{symbol}](bold error) "),
+                    format!("[{symbol}](bold primary)"),
+                    format!("[{symbol}](bold error)"),
                     "bold primary",
                     "[$path]($style)",
                     "git_fg",
                     " [$branch]($style)",
-                    "[$status ](bold error)",
+                    "([*$modified](warning) )([+$staged](success) )".to_string(),
+                    "[$status ](bold error)".to_string(),
                     "[$duration ](warning)",
                     "muted",
                     "[$time]($style)",
@@ -686,12 +795,22 @@ pub fn starship_config(theme: &ResolvedTheme, managed: bool) -> String {
         out.push_str("[character]\n");
         out.push_str(&format!("success_symbol = {}\n", toml_string(&success_symbol)));
         out.push_str(&format!("error_symbol = {}\n", toml_string(&error_symbol)));
-        out.push_str("vimcmd_symbol = \"[<](bold muted) \"\n");
+        out.push_str("vimcmd_symbol = \"[<](bold muted)\"\n");
 
         out.push_str("\n[directory]\n");
         out.push_str(&format!("style = {}\n", toml_string(dir_style)));
         out.push_str(&format!("format = {}\n", toml_string(dir_fmt)));
         out.push_str("truncation_length = 2\n");
+        if matches!(
+            preset,
+            PromptPreset::TacticalBar
+                | PromptPreset::ShrineRibbon
+                | PromptPreset::CinematicLine
+                | PromptPreset::PixelFrame
+        ) {
+            out.push_str("truncation_symbol = \"…/\"\n");
+            out.push_str("read_only = \" \u{f033e}\"\n");
+        }
 
         out.push_str("\n[git_branch]\n");
         out.push_str(&format!("style = {}\n", toml_string(git_style)));
@@ -700,31 +819,89 @@ pub fn starship_config(theme: &ResolvedTheme, managed: bool) -> String {
 
         out.push_str("\n[git_status]\n");
         out.push_str("style = \"warning\"\n");
-        out.push_str("format = \"([*$modified](warning) )([+$staged](success) )\"\n");
+        out.push_str(&format!("format = {}\n", toml_string(&git_status_fmt)));
+        if matches!(
+            preset,
+            PromptPreset::TacticalBar
+                | PromptPreset::ShrineRibbon
+                | PromptPreset::CinematicLine
+                | PromptPreset::PixelFrame
+        ) {
+            out.push_str("ahead = \"↑${count}\"\n");
+            out.push_str("behind = \"↓${count}\"\n");
+            out.push_str("diverged = \"↕↑${ahead_count}↓${behind_count}\"\n");
+            out.push_str("conflicted = \"=${count}\"\n");
+            out.push_str("staged = \"+${count}\"\n");
+            out.push_str("modified = \"!${count}\"\n");
+            out.push_str("renamed = \"»${count}\"\n");
+            out.push_str("deleted = \"×${count}\"\n");
+            out.push_str("untracked = \"?${count}\"\n");
+            out.push_str("stashed = \"*${count}\"\n");
+        }
 
-        let (lang_sep, lang_bg) = match preset {
-            PromptPreset::TacticalBar => (" [┃](primary bg:surface)", " bg:surface"),
-            PromptPreset::ShrineRibbon => (" ", " bg:surface"),
-            PromptPreset::CinematicLine => (" [·](border) ", ""),
-            PromptPreset::PixelFrame => (" [▌](secondary bg:surface)", " bg:surface"),
-            PromptPreset::Minimal => (" ", ""),
-        };
-        for (section, label, color_name) in [
-            ("rust", "rs", "warning"),
-            ("nodejs", "node", "success"),
-            ("python", "py", "success"),
-            ("golang", "go", "info"),
+        for (section, nf_icon, default_color) in [
+            ("rust", "\u{e7a8}", "warning"),
+            ("nodejs", "\u{e718}", "success"),
+            ("python", "\u{e606}", "success"),
+            ("golang", "\u{e627}", "info"),
         ] {
-            let fmt = if preset == PromptPreset::Minimal {
-                String::new()
-            } else {
-                format!("{lang_sep}[ {label} $version ]({color_name}{lang_bg})")
+            let color_name = match (preset, section) {
+                (PromptPreset::TacticalBar, "rust") => "primary",
+                (PromptPreset::CinematicLine | PromptPreset::PixelFrame, "golang") => "primary",
+                _ => default_color,
+            };
+            let is_python = section == "python";
+            let fmt = match preset {
+                PromptPreset::Minimal => String::new(),
+                PromptPreset::BubblePill => {
+                    format!("[ {nf_icon} $version ](bold canvas bg:tertiary)")
+                }
+                PromptPreset::TacticalBar => {
+                    let style = format!("{color_name} bg:surface");
+                    if is_python {
+                        format!(" [┃]({style})[ {nf_icon} ]({style})([$virtualenv ]({style}))[$version ]({style})")
+                    } else {
+                        format!(" [┃]({style})[ {nf_icon} $version ]({style})")
+                    }
+                }
+                PromptPreset::ShrineRibbon => {
+                    let style = format!("{color_name} bg:surface");
+                    if is_python {
+                        format!(" [ {nf_icon} ]({style})([$virtualenv ]({style}))[$version ]({style})")
+                    } else {
+                        format!(" [ {nf_icon} $version ]({style})")
+                    }
+                }
+                PromptPreset::CinematicLine => {
+                    if is_python {
+                        format!(" [·](border) [{nf_icon} ]({color_name})([$virtualenv ]({color_name}))[$version]({color_name})")
+                    } else {
+                        format!(" [·](border) [{nf_icon} $version]({color_name})")
+                    }
+                }
+                PromptPreset::PixelFrame => {
+                    let style = format!("{color_name} bg:surface");
+                    if is_python {
+                        format!(" [▌]({style})[ {nf_icon} ]({style})([$virtualenv ]({style}))[$version ]({style})")
+                    } else {
+                        format!(" [▌]({style})[ {nf_icon} $version ]({style})")
+                    }
+                }
             };
             out.push_str(&format!("\n[{section}]\n"));
             if preset == PromptPreset::Minimal {
                 out.push_str("disabled = true\n");
             } else {
                 out.push_str(&format!("format = {}\n", toml_string(&fmt)));
+                if matches!(
+                    preset,
+                    PromptPreset::TacticalBar
+                        | PromptPreset::ShrineRibbon
+                        | PromptPreset::CinematicLine
+                        | PromptPreset::PixelFrame
+                ) {
+                    out.push_str("version_format = \"${major}.${minor}\"\n");
+                }
             }
         }
 
@@ -735,7 +912,7 @@ pub fn starship_config(theme: &ResolvedTheme, managed: bool) -> String {
         out.push_str("\n[status]\n");
         out.push_str("disabled = false\n");
         out.push_str("style = \"bold error\"\n");
-        out.push_str(&format!("format = {}\n", toml_string(status_fmt)));
+        out.push_str(&format!("format = {}\n", toml_string(&status_fmt)));
 
         out.push_str("\n[time]\n");
         out.push_str("disabled = false\n");
@@ -959,6 +1136,7 @@ mod tests {
             (PromptPreset::ShrineRibbon, "「"),
             (PromptPreset::CinematicLine, "╭─"),
             (PromptPreset::PixelFrame, "░▒▓"),
+            (PromptPreset::BubblePill, "\u{e0b6}"),
             (PromptPreset::Minimal, "$directory$git_branch"),
         ] {
             let mut t = theme();
@@ -992,6 +1170,7 @@ mod tests {
             (PromptPreset::ShrineRibbon, "「"),
             (PromptPreset::CinematicLine, "╭─"),
             (PromptPreset::PixelFrame, "░▒▓"),
+            (PromptPreset::BubblePill, "\u{e0b6}"),
             (PromptPreset::Minimal, "{{ .Path }}"),
         ] {
             let mut t = theme();

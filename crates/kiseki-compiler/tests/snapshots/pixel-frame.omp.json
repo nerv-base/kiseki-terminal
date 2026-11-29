@@ -6,15 +6,15 @@
       "newline": true,
       "segments": [
         {
-          "background": "transparent",
-          "foreground": "#66F0FF",
+          "background": "#66F0FF",
+          "foreground": "#0A0F25",
           "style": "plain",
-          "template": "<#2B3466>┌─</>░▒▓",
+          "template": "<#2B3466,transparent>┌─</><#66F0FF,transparent>░▒▓</><b> ★ </b><#66F0FF,#232A54>▓░</>",
           "type": "text"
         },
         {
-          "background": "#66F0FF",
-          "foreground": "#0A0F25",
+          "background": "#232A54",
+          "foreground": "#E8ECFF",
           "properties": {
             "folder_separator_icon": "/",
             "home_icon": "~",
@@ -22,26 +22,23 @@
             "style": "agnoster_short"
           },
           "style": "plain",
-          "template": " ★ <b>{{ .Path }}</b> ",
+          "template": " <#66F0FF>󰉋</> <b>{{ .Path }}</b> <#232A54,transparent>▓▒░</>",
           "type": "path"
-        },
-        {
-          "background": "transparent",
-          "foreground": "#66F0FF",
-          "style": "plain",
-          "template": "▓▒░",
-          "type": "text"
         },
         {
           "background": "#191E3C",
           "foreground": "#D2B8FF",
           "properties": {
+            "branch_ahead_icon": "↑",
+            "branch_behind_icon": "↓",
+            "branch_gone_icon": "×",
             "branch_icon": "",
+            "branch_identical_icon": "",
             "fetch_status": true,
             "fetch_upstream_icon": false
           },
           "style": "plain",
-          "template": "<#0A0F25,transparent> </><#FF82B8>▌</><#D2B8FF> {{ .HEAD }}</>{{ if .BranchStatus }} <#66F0FF>{{ .BranchStatus }}</>{{ end }}{{ if .Working.Changed }} <#FFD580>*{{ .Working.String }}</>{{ end }}{{ if .Staging.Changed }} <#72F1B8>+{{ .Staging.String }}</>{{ end }} ",
+          "template": "<#0A0F25,transparent> </><#FF82B8>▌</> <b> {{ .HEAD }}</b>{{ if .BranchStatus }} <#66F0FF>{{ .BranchStatus }}</>{{ end }}{{ if .Staging.Changed }} <#72F1B8>{{ .Staging.String }}</>{{ end }}{{ if .Working.Changed }} <#FFD580>{{ .Working.String }}</>{{ end }} ",
           "type": "git"
         },
         {
@@ -52,7 +49,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0A0F25,transparent> </><#FF82B8>▌</> rs {{ .Major }}.{{ .Minor }} ",
+          "template": "<#0A0F25,transparent> </><#FFD580>▌</>  {{ .Major }}.{{ .Minor }} ",
           "type": "rust"
         },
         {
@@ -63,7 +60,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0A0F25,transparent> </><#72F1B8>▌</> node {{ .Major }}.{{ .Minor }} ",
+          "template": "<#0A0F25,transparent> </><#72F1B8>▌</>  {{ .Major }}.{{ .Minor }} ",
           "type": "node"
         },
         {
@@ -74,7 +71,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0A0F25,transparent> </><#72F1B8>▌</> py {{ if .Venv }}{{ .Venv }} {{ end }}{{ .Major }}.{{ .Minor }} ",
+          "template": "<#0A0F25,transparent> </><#72F1B8>▌</>  {{ if .Venv }}{{ .Venv }} {{ end }}{{ .Major }}.{{ .Minor }} ",
           "type": "python"
         },
         {
@@ -85,7 +82,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0A0F25,transparent> </><#66F0FF>▌</> go {{ .Major }}.{{ .Minor }} ",
+          "template": "<#0A0F25,transparent> </><#66F0FF>▌</>  {{ .Major }}.{{ .Minor }} ",
           "type": "go"
         }
       ],
@@ -103,7 +100,7 @@
             "threshold": 1500
           },
           "style": "plain",
-          "template": "<#FFD580>▌ {{ .FormattedMs }} </>",
+          "template": "<#FFD580>▌ 󱎫 {{ .FormattedMs }} </>",
           "type": "executiontime"
         },
         {
@@ -130,7 +127,7 @@
             "always_enabled": true
           },
           "style": "plain",
-          "template": "<#2B3466>└─</> {{ if gt .Code 0 }}<#FF6B8B>[ERR] {{ .Code }} ▶</>{{ else }}<#FF82B8>♥</> <#66F0FF>▶</>{{ end }}",
+          "template": "<#2B3466>└─</> {{ if gt .Code 0 }}<#FF6B8B,transparent>░▒▓</><#0A0F25,#FF6B8B><b> [ERR] · {{ .Code }} </b></><#FF6B8B,transparent>▓▒░</> <#FF6B8B><b>▶</b></>{{ else }}<#FF82B8>♥</> <#66F0FF><b>▶</b></>{{ end }}",
           "type": "status"
         }
       ],

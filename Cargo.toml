@@ -52,7 +52,9 @@ ttf-parser = "0.25"
 clap = { version = "4", features = ["derive", "wrap_help"] }
 clap_complete = "4"
 ratatui = "0.30"
+ratatui-image = { version = "10.0.6", default-features = false, features = ["crossterm"] }
 crossterm = "0.29"
+image = { version = "0.25", default-features = false, features = ["webp", "png", "jpeg"] }
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 flate2 = "1"
 tar = "0.4"

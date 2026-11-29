@@ -11,7 +11,9 @@ authors.workspace = true
 kiseki-types.workspace = true
 kiseki-schema.workspace = true
 ratatui.workspace = true
+ratatui-image.workspace = true
 crossterm.workspace = true
+image.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

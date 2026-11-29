@@ -86,7 +86,7 @@ kiseki completions zsh > ~/.zfunc/_kiseki
 
 | Policy | Behavior |
 | :--- | :--- |
-| `managed-template` (default) | Emits a zero-command declarative `generated/prompt.omp.json` (5 built-in presets: `tactical-bar`, `shrine-ribbon`, `cinematic-line`, `pixel-frame`, `minimal`) hot-reloaded by the shell hook |
+| `managed-template` (default) | Emits a zero-command declarative `generated/prompt.omp.json` (6 built-in presets: `tactical-bar`, `shrine-ribbon`, `cinematic-line`, `pixel-frame`, `bubble-pill`, `minimal`) hot-reloaded by the shell hook |
 | `palette-only` | **Leaves your prompt layout untouched**, emitting `generated/prompt.omp.palette.json` and `generated/starship-palette.toml` for you to reference |
 | `disabled` | Emits no prompt artifacts and never touches prompt configuration |
 

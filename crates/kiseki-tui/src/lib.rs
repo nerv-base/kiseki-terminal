@@ -8,6 +8,7 @@
 pub mod agent_targets;
 pub mod logo;
 pub mod picker;
+pub mod preview_img;
 pub mod wizard;
 
 use std::io::IsTerminal;
@@ -19,6 +20,10 @@ pub use agent_targets::{
 };
 pub use logo::{
     detect_color_mode, render_mini_cli_logo, rgb_to_ansi256, ThemeSwatch, TuiColorMode,
+};
+pub use preview_img::{
+    render_inline_preview_stdout, render_inline_preview_stdout_cached, PreviewImageFetcher,
+    PreviewImageSource,
 };
 pub use wizard::{InitWizardSession, WizardEvent, WizardOutcome};
 
@@ -139,10 +144,14 @@ pub struct AgentPreviewInfo {
 pub struct PickerItem {
     /// Theme identifier (`nerv-eva`).
     pub id: String,
-    /// Display name (`NERV UNIT-02`).
+    /// Display name (`NERV UNIT-02`, or localized `八奈见杏菜`).
     pub name: String,
+    /// Optional alternate-language display name included in cross-language search.
+    pub name_alt: Option<String>,
     /// One-line tagline / subtitle.
     pub subtitle: Option<String>,
+    /// Optional alternate-language subtitle included in cross-language search.
+    pub subtitle_alt: Option<String>,
     pub appearance: Appearance,
     /// Primary theme category (`terminal` / `agent` / `universal`).
     pub category: ThemeCategory,
@@ -154,6 +163,18 @@ pub struct PickerItem {
     pub active: bool,
     /// Optional short badge (`built-in`, `02`).
     pub badge: Option<String>,
+    /// Author display string (e.g. `"Kiseki Team"`, `"Alice"`).
+    pub author: Option<String>,
+    /// Semantic version string (e.g. `"2.0.4"`).
+    pub version: Option<String>,
+    /// SPDX license identifier (e.g. `"MIT"`).
+    pub license: Option<String>,
+    /// Whether this theme pack ships a wallpaper image.
+    pub has_wallpaper: bool,
+    /// Whether this theme pack ships a live GLSL/HLSL shader.
+    pub has_shader: bool,
+    /// True when the pack includes a preview screenshot (`previews/preview.png`, etc.).
+    pub has_preview: bool,
     /// Palette colors used to live-tint the TUI & 8-bit Kiseki logo.
     pub swatch: ThemeSwatch,
 }
@@ -163,19 +184,37 @@ impl PickerItem {
         Self {
             id: id.into(),
             name: name.into(),
+            name_alt: None,
             subtitle: None,
+            subtitle_alt: None,
             appearance: Appearance::Dark,
             category: ThemeCategory::Terminal,
             tuned_for: Vec::new(),
             agent_preview: None,
             active: false,
             badge: None,
+            author: None,
+            version: None,
+            license: None,
+            has_wallpaper: false,
+            has_shader: false,
+            has_preview: false,
             swatch: ThemeSwatch::default(),
         }
     }
 
+    pub fn with_name_alt(mut self, name_alt: impl Into<String>) -> Self {
+        self.name_alt = Some(name_alt.into());
+        self
+    }
+
     pub fn with_subtitle(mut self, subtitle: impl Into<String>) -> Self {
         self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    pub fn with_subtitle_alt(mut self, subtitle_alt: impl Into<String>) -> Self {
+        self.subtitle_alt = Some(subtitle_alt.into());
         self
     }
 
@@ -213,6 +252,32 @@ impl PickerItem {
         self.active = active;
         self
     }
+
+    pub fn with_has_preview(mut self, has_preview: bool) -> Self {
+        self.has_preview = has_preview;
+        self
+    }
+
+    pub fn with_author(mut self, author: impl Into<String>) -> Self {
+        self.author = Some(author.into());
+        self
+    }
+
+    pub fn with_version(mut self, version: impl Into<String>) -> Self {
+        self.version = Some(version.into());
+        self
+    }
+
+    pub fn with_license(mut self, license: impl Into<String>) -> Self {
+        self.license = Some(license.into());
+        self
+    }
+
+    pub fn with_capabilities(mut self, has_wallpaper: bool, has_shader: bool) -> Self {
+        self.has_wallpaper = has_wallpaper;
+        self.has_shader = has_shader;
+        self
+    }
 }
 
 /// One community theme entry shown inside the TUI `Gallery` tab.
@@ -220,6 +285,8 @@ impl PickerItem {
 pub struct GalleryPickerItem {
     pub id: String,
     pub name: String,
+    /// Optional alternate-language display name included in cross-language search.
+    pub name_alt: Option<String>,
     pub subtitle: String,
     /// Optional alternate-language subtitle included in cross-language search.
     pub subtitle_alt: Option<String>,
@@ -228,6 +295,7 @@ pub struct GalleryPickerItem {
     pub tuned_for: Vec<String>,
     pub version: String,
     pub author: String,
+    pub license: String,
     pub repo: String,
     pub stars: u64,
     pub downloads: u64,
@@ -238,6 +306,8 @@ pub struct GalleryPickerItem {
     pub has_shader: bool,
     pub wcag_grade: String,
     pub installed: bool,
+    /// Optional CDN preview thumbnail URL (`preview.thumbUrl`, WebP).
+    pub thumb_url: Option<String>,
     pub swatch: ThemeSwatch,
 }
 
@@ -418,9 +488,59 @@ impl PickerSession {
         }
     }
 
+    /// Preview screenshot source for the currently highlighted item (if any).
+    pub fn current_preview_source(&self) -> Option<PreviewImageSource> {
+        match self.tab {
+            PickerTab::Local => self
+                .current()
+                .filter(|item| item.has_preview)
+                .map(|item| PreviewImageSource::LocalTheme(item.id.clone())),
+            PickerTab::Gallery => self.current_gallery().and_then(|item| {
+                item.thumb_url
+                    .as_deref()
+                    .filter(|u| !u.is_empty())
+                    .map(|url| PreviewImageSource::GalleryThumb {
+                        cache_key: item.id.clone(),
+                        url: url.to_string(),
+                    })
+            }),
+        }
+    }
+
+    /// Adjacent local preview sources (`next`, `prev`) used for idle background
+    /// prefetching (strictly local files — never triggers unsolicited network calls).
+    pub fn adjacent_local_preview_sources(&self) -> Vec<PreviewImageSource> {
+        if self.tab != PickerTab::Local {
+            return Vec::new();
+        }
+        let visible = self.visible_indices();
+        if visible.len() <= 1 {
+            return Vec::new();
+        }
+        let pos = visible
+            .iter()
+            .position(|idx| *idx == self.cursor)
+            .unwrap_or(0);
+        let next_idx = visible[(pos + 1) % visible.len()];
+        let prev_idx = visible[if pos == 0 { visible.len() - 1 } else { pos - 1 }];
+        let mut out = Vec::new();
+        for idx in [next_idx, prev_idx] {
+            if idx == self.cursor {
+                continue;
+            }
+            if let Some(item) = self.items.get(idx).filter(|i| i.has_preview) {
+                let src = PreviewImageSource::LocalTheme(item.id.clone());
+                if !out.contains(&src) {
+                    out.push(src);
+                }
+            }
+        }
+        out
+    }
+
     /// Indices currently visible in the Local tab under category filter + search query.
     pub fn visible_indices(&self) -> Vec<usize> {
-        let needle = self.query.to_ascii_lowercase();
+        let needle = self.query.trim().to_lowercase();
         self.items
             .iter()
             .enumerate()
@@ -429,16 +549,28 @@ impl PickerSession {
                     return false;
                 }
                 needle.is_empty()
-                    || item.id.to_ascii_lowercase().contains(&needle)
-                    || item.name.to_ascii_lowercase().contains(&needle)
+                    || item.id.to_lowercase().contains(&needle)
+                    || item.name.to_lowercase().contains(&needle)
+                    || item
+                        .name_alt
+                        .as_deref()
+                        .is_some_and(|alt| alt.to_lowercase().contains(&needle))
                     || item
                         .subtitle
                         .as_deref()
-                        .is_some_and(|sub| sub.to_ascii_lowercase().contains(&needle))
+                        .is_some_and(|sub| sub.to_lowercase().contains(&needle))
+                    || item
+                        .subtitle_alt
+                        .as_deref()
+                        .is_some_and(|alt| alt.to_lowercase().contains(&needle))
+                    || item
+                        .author
+                        .as_deref()
+                        .is_some_and(|a| a.to_lowercase().contains(&needle))
                     || item
                         .tuned_for
                         .iter()
-                        .any(|agent| agent.to_ascii_lowercase().contains(&needle))
+                        .any(|agent| agent.to_lowercase().contains(&needle))
             })
             .map(|(index, _)| index)
             .collect()
@@ -460,6 +592,10 @@ impl PickerSession {
                 needle.is_empty()
                     || item.id.to_lowercase().contains(&needle)
                     || item.name.to_lowercase().contains(&needle)
+                    || item
+                        .name_alt
+                        .as_deref()
+                        .is_some_and(|alt| alt.to_lowercase().contains(&needle))
                     || item.subtitle.to_lowercase().contains(&needle)
                     || item
                         .subtitle_alt
@@ -750,7 +886,7 @@ pub fn run_picker(items: Vec<PickerItem>, active: Option<&str>) -> Result<Picker
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Ok(PickerAction::Cancel);
     }
-    picker::run(&mut session, None).map(|_| session.action().clone())
+    picker::run(&mut session, None, None, None).map(|_| session.action().clone())
 }
 
 /// Runs the interactive theme picker with a lazy-loaded `Gallery` tab.
@@ -780,6 +916,47 @@ pub fn run_picker_with_gallery_and_filter<F>(
 where
     F: Fn() -> Result<Vec<GalleryPickerItem>> + Send + Sync + 'static,
 {
+    run_picker_with_gallery_and_preview(items, active, category_filter, lang, loader, None)
+}
+
+/// Runs the interactive theme picker with a lazy-loaded `Gallery` tab AND
+/// optional real-screenshot preview fetcher (local files + Gallery thumbnails).
+pub fn run_picker_with_gallery_and_preview<F>(
+    items: Vec<PickerItem>,
+    active: Option<&str>,
+    category_filter: PickerCategoryFilter,
+    lang: Lang,
+    loader: F,
+    preview_fetcher: Option<PreviewImageFetcher>,
+) -> Result<PickerAction>
+where
+    F: Fn() -> Result<Vec<GalleryPickerItem>> + Send + Sync + 'static,
+{
+    run_picker_with_gallery_and_preview_cache(
+        items,
+        active,
+        category_filter,
+        lang,
+        loader,
+        preview_fetcher,
+        None,
+    )
+}
+
+/// Same as [`run_picker_with_gallery_and_preview`] with an on-disk decoded
+/// preview cache directory (`<kiseki_cache>/previews`).
+pub fn run_picker_with_gallery_and_preview_cache<F>(
+    items: Vec<PickerItem>,
+    active: Option<&str>,
+    category_filter: PickerCategoryFilter,
+    lang: Lang,
+    loader: F,
+    preview_fetcher: Option<PreviewImageFetcher>,
+    preview_cache_dir: Option<std::path::PathBuf>,
+) -> Result<PickerAction>
+where
+    F: Fn() -> Result<Vec<GalleryPickerItem>> + Send + Sync + 'static,
+{
     let mut session = PickerSession::new(items, active)
         .with_category_filter(category_filter)
         .with_gallery_enabled(true)
@@ -787,7 +964,13 @@ where
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Ok(PickerAction::Cancel);
     }
-    picker::run(&mut session, Some(std::sync::Arc::new(loader))).map(|_| session.action().clone())
+    picker::run(
+        &mut session,
+        Some(std::sync::Arc::new(loader)),
+        preview_fetcher,
+        preview_cache_dir,
+    )
+    .map(|_| session.action().clone())
 }
 
 /// Everything `init` detected before presenting the wizard.
@@ -875,6 +1058,7 @@ mod tests {
             GalleryPickerItem {
                 id: "tokyo-midnight".into(),
                 name: "Tokyo Midnight".into(),
+                name_alt: Some("东京午夜".into()),
                 subtitle: "City pop indigo".into(),
                 subtitle_alt: Some("深靛蓝都市夜景".into()),
                 appearance: Appearance::Dark,
@@ -882,6 +1066,7 @@ mod tests {
                 tuned_for: Vec::new(),
                 version: "1.2.0".into(),
                 author: "Alice".into(),
+                license: "MIT".into(),
                 repo: "alice/tokyo-midnight".into(),
                 stars: 180,
                 downloads: 420,
@@ -891,11 +1076,13 @@ mod tests {
                 has_shader: true,
                 wcag_grade: "AA".into(),
                 installed: false,
+                thumb_url: None,
                 swatch: ThemeSwatch::default(),
             },
             GalleryPickerItem {
                 id: "snow-lotus".into(),
                 name: "Snow Lotus".into(),
+                name_alt: Some("雪莲".into()),
                 subtitle: "Clean daylight".into(),
                 subtitle_alt: Some("清爽浅色日光".into()),
                 appearance: Appearance::Light,
@@ -903,6 +1090,7 @@ mod tests {
                 tuned_for: vec!["claude-code".into(), "opencode".into()],
                 version: "1.0.0".into(),
                 author: "Bob".into(),
+                license: "Apache-2.0".into(),
                 repo: "bob/snow-lotus".into(),
                 stars: 450,
                 downloads: 120,
@@ -912,6 +1100,7 @@ mod tests {
                 has_shader: false,
                 wcag_grade: "AAA".into(),
                 installed: true,
+                thumb_url: Some("https://kisekiterm.dev/gallery/thumbs/bob--snow-lotus-abcdef1.webp".into()),
                 swatch: ThemeSwatch::default(),
             },
         ]

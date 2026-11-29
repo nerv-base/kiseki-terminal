@@ -78,7 +78,7 @@ async function probeGitHubBatch(entries) {
     const data = await ghGraphql(`query { ${blocks} }`);
     chunk.forEach((entry, idx) => {
       const node = data[`r${idx}`];
-      if (node) meta.set(entry.id, node);
+      if (node) meta.set(entry.qualifiedId, node);
     });
   }
   return meta;
@@ -153,6 +153,7 @@ async function main() {
   const selected = targetRepo
     ? allEntries.filter(
         (e) =>
+          e.qualifiedId.toLowerCase() === targetRepo.toLowerCase() ||
           e.id === targetRepo ||
           e.repo.toLowerCase() === targetRepo.toLowerCase(),
       )
@@ -172,16 +173,17 @@ async function main() {
   const ghMeta = await probeGitHubBatch(selected);
 
   for (const entry of selected) {
-    const info = ghMeta.get(entry.id);
+    const key = entry.qualifiedId;
+    const info = ghMeta.get(key);
     if (!info || info.isArchived) {
-      syncStatus.entries[entry.id] = {
+      syncStatus.entries[key] = {
         status: 'unreachable-or-archived',
-        keptPrevious: Boolean(probeState[entry.id]),
+        keptPrevious: Boolean(probeState[key]),
       };
       continue;
     }
 
-    starsCache[entry.id] = {
+    starsCache[key] = {
       stars: info.stargazerCount ?? 0,
       pushedAt: info.pushedAt ?? '',
     };
@@ -196,27 +198,27 @@ async function main() {
       : info.defaultBranchRef?.target?.committedDate || info.pushedAt;
 
     if (!commit) {
-      syncStatus.entries[entry.id] = { status: 'no-commit', keptPrevious: Boolean(probeState[entry.id]) };
+      syncStatus.entries[key] = { status: 'no-commit', keptPrevious: Boolean(probeState[key]) };
       continue;
     }
 
     if (useRelease && release.description) {
-      updatesCache.themes[entry.id] = {
+      updatesCache.themes[key] = {
         latestTag: release.tagName,
         releaseNotes: release.description.slice(0, 4000),
         recentCommits: [],
       };
     }
 
-    const prev = probeState[entry.id];
+    const prev = probeState[key];
     if (prev && prev.commit === commit && !process.env.PROBE_ALL) {
-      syncStatus.entries[entry.id] = { status: 'unchanged', commit };
+      syncStatus.entries[key] = { status: 'unchanged', commit };
       continue;
     }
 
     // Download immutable tarball and run real `kiseki theme validate --json`.
     const archiveUrl = `https://codeload.github.com/${entry.repo}/tar.gz/${commit}`;
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `kiseki-probe-${entry.id}-`));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `kiseki-probe-${entry.storageKey}-`));
     try {
       const res = await fetch(archiveUrl, { headers: { 'User-Agent': 'kiseki-themes-probe' } });
       if (!res.ok) throw new Error(`HTTP ${res.status} fetching archive`);
@@ -262,7 +264,7 @@ async function main() {
       let thumbUrl = null;
       const previewPng = path.join(themeDir, 'previews', 'preview.png');
       if (fs.existsSync(previewPng)) {
-        const thumbName = `${entry.id}-${commit.slice(0, 8)}.webp`;
+        const thumbName = `${entry.storageKey}-${commit.slice(0, 8)}.webp`;
         const destWebp = path.join(outAssetsDir, 'thumbs', thumbName);
         if (tryConvertWebp(previewPng, destWebp)) {
           thumbUrl = `${cdnOrigin}/gallery/thumbs/${thumbName}`;
@@ -272,7 +274,7 @@ async function main() {
       // Mirror wallpaper-free themes directly into R2 archives for fast direct downloads.
       let mirrorArchive = false;
       if (!hasWallpaper && manifest?.provenance?.wallpaperOrigin === 'none') {
-        const destArchive = path.join(outAssetsDir, 'archives', `${entry.id}-${commit}.tar.gz`);
+        const destArchive = path.join(outAssetsDir, 'archives', `${entry.storageKey}-${commit}.tar.gz`);
         fs.mkdirSync(path.dirname(destArchive), { recursive: true });
         fs.writeFileSync(destArchive, tarBuf);
         mirrorArchive = true;
@@ -280,10 +282,19 @@ async function main() {
 
       const descEn = entry.description?.en || manifest.subtitleI18n?.en || manifest.subtitle || '';
       const descZh = entry.description?.zh || manifest.subtitleI18n?.zh || manifest.subtitle || descEn;
+      const nameEn = entry.nameI18n?.en || manifest.nameI18n?.en || '';
+      const nameZh = entry.nameI18n?.zh || manifest.nameI18n?.zh || '';
+      const nameI18n = {
+        ...(nameEn ? { en: nameEn } : {}),
+        ...(nameZh ? { zh: nameZh } : {}),
+      };
 
-      probeState[entry.id] = {
+      probeState[key] = {
         id: entry.id,
+        owner: entry.owner,
+        qualifiedId: entry.qualifiedId,
         name: manifest.name,
+        ...(Object.keys(nameI18n).length > 0 ? { nameI18n } : {}),
         subtitle: descEn || descZh,
         description: {
           ...(descEn ? { en: descEn } : {}),
@@ -291,6 +302,8 @@ async function main() {
         },
         version: manifest.version || '0.1.0',
         appearance: manifest.appearance || 'dark',
+        category: manifest.category || 'terminal',
+        tunedFor: Array.isArray(manifest.tunedFor) ? manifest.tunedFor : [],
         tags: Array.isArray(manifest.tags) ? manifest.tags : [],
         authors: Array.isArray(manifest.authors) ? manifest.authors : [],
         license: manifest.license || 'MIT',
@@ -310,7 +323,7 @@ async function main() {
           wcagGrade: computeWcagGrade(validation.contrast),
         },
         download: {
-          trackUrl: `${cdnOrigin}/gallery/dl/${entry.id}/${commit}`,
+          trackUrl: `${cdnOrigin}/gallery/dl/${entry.owner}/${entry.id}/${commit}`,
           url: archiveUrl,
           sha256,
           bytes: tarBuf.length,
@@ -322,17 +335,17 @@ async function main() {
           palette: extractPalettePreview(tokens),
         },
       };
-      syncStatus.entries[entry.id] = { status: 'ok', commit, hasPreview: Boolean(thumbUrl) };
-      console.log(`✓ probed ${entry.id}@${commit.slice(0, 8)} (v${manifest.version})`);
+      syncStatus.entries[key] = { status: 'ok', commit, hasPreview: Boolean(thumbUrl) };
+      console.log(`✓ probed ${key}@${commit.slice(0, 8)} (v${manifest.version})`);
     } catch (err) {
       // Retain previous known-good entry untouched.
-      syncStatus.entries[entry.id] = {
+      syncStatus.entries[key] = {
         status: 'failed',
         commit,
         error: err.message,
         keptPrevious: Boolean(prev),
       };
-      console.warn(`! probe failed for ${entry.id}@${commit.slice(0, 8)}: ${err.message}`);
+      console.warn(`! probe failed for ${key}@${commit.slice(0, 8)}: ${err.message}`);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

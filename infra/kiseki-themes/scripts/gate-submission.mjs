@@ -8,7 +8,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadDenylist, parseThemeYaml, validateThemeEntry } from './lib/entries.mjs';
+import {
+  discoverEntryFiles,
+  loadDenylist,
+  parseThemeYaml,
+  validateThemeEntry,
+} from './lib/entries.mjs';
 
 const args = process.argv.slice(2);
 const entriesDirIdx = args.indexOf('--entries-dir');
@@ -63,10 +68,7 @@ async function resolveTargetCommit(repo, track) {
 }
 
 async function main() {
-  const files = fs
-    .readdirSync(entriesDir)
-    .filter((f) => f.endsWith('.yml'))
-    .sort();
+  const files = discoverEntryFiles(entriesDir);
   if (files.length === 0) {
     console.log('No theme YAML entries changed in this PR.');
     return;
@@ -74,26 +76,25 @@ async function main() {
 
   const warnings = [];
   for (const file of files) {
-    const slug = file.slice(0, -4);
-    const parsed = parseThemeYaml(fs.readFileSync(path.join(entriesDir, file), 'utf8'), file);
-    const check = validateThemeEntry(parsed, slug, denylist);
+    const parsed = parseThemeYaml(fs.readFileSync(file.fullPath, 'utf8'), file.relPath);
+    const check = validateThemeEntry(parsed, file.slug, denylist, file.expectedOwner);
     if (!check.ok) {
-      throw new Error(`${file}: ${check.errors.join('; ')}`);
+      throw new Error(`${file.relPath}: ${check.errors.join('; ')}`);
     }
 
-    const { id, repo, subpath, track } = check.normalized;
+    const { id, qualifiedId, storageKey, repo, subpath, track } = check.normalized;
     const { commit, ref } = await resolveTargetCommit(repo, track);
-    console.log(`→ gating ${id} (${repo}@${ref} -> ${commit.slice(0, 8)})`);
+    console.log(`→ gating ${qualifiedId} (${repo}@${ref} -> ${commit.slice(0, 8)})`);
 
     const archiveUrl = `https://codeload.github.com/${repo}/tar.gz/${commit}`;
     const res = await fetch(archiveUrl, { headers: { 'User-Agent': 'kiseki-themes-gate' } });
     if (!res.ok) throw new Error(`failed to fetch archive ${archiveUrl} (HTTP ${res.status})`);
     const tarBuf = Buffer.from(await res.arrayBuffer());
     if (tarBuf.length > 30 * 1024 * 1024) {
-      throw new Error(`${id}: archive exceeds 30 MiB hard limit`);
+      throw new Error(`${qualifiedId}: archive exceeds 30 MiB hard limit`);
     }
 
-    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `kiseki-gate-${id}-`));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `kiseki-gate-${storageKey}-`));
     try {
       const tarPath = path.join(tmp, 'pack.tar.gz');
       const unpackDir = path.join(tmp, 'unpacked');

@@ -2599,6 +2599,133 @@ fn gallery_search_info_install_archive_and_update_end_to_end() {
 }
 
 #[test]
+fn gallery_scoped_namespaces_coexist_and_resolve_unambiguous_short_slugs() {
+    let sandbox = Sandbox::new();
+    let alice_src = sandbox.path("src/alice-yanami");
+    let bob_src = sandbox.path("src/bob-yanami");
+    sandbox.run_ok(&[
+        "theme", "init", "yanami-anna", "--dir", alice_src.to_str().unwrap(),
+        "--name", "Yanami Alice", "--author", "Alice",
+    ]);
+    sandbox.run_ok(&[
+        "theme", "init", "yanami-anna", "--dir", bob_src.to_str().unwrap(),
+        "--name", "Yanami Bob", "--author", "Bob",
+    ]);
+    // Scoped IDs are rejected when creating a brand-new pack manifest.
+    let bad_init = sandbox.run(&["theme", "init", "@alice/yanami-anna"]);
+    assert!(!bad_init.status.success());
+
+    let tar_alice = kiseki_gallery::pack_dir_tar_gz(&alice_src, Some("alice-yanami")).unwrap();
+    let sha_alice = kiseki_gallery::sha256_hex(&tar_alice);
+    let tar_bob = kiseki_gallery::pack_dir_tar_gz(&bob_src, Some("bob-yanami")).unwrap();
+    let sha_bob = kiseki_gallery::sha256_hex(&tar_bob);
+
+    std::fs::create_dir_all(sandbox.path("dist")).unwrap();
+    let archive_alice = sandbox.path("dist/alice-yanami.kiseki.tar.gz");
+    let archive_bob = sandbox.path("dist/bob-yanami.kiseki.tar.gz");
+    std::fs::write(&archive_alice, &tar_alice).unwrap();
+    std::fs::write(&archive_bob, &tar_bob).unwrap();
+
+    let index_path = sandbox.path("dist/index.json");
+    let doc = serde_json::json!({
+        "schemaVersion": 1,
+        "generatedAt": "2026-06-01T00:00:00Z",
+        "themes": [
+            {
+                "id": "yanami-anna",
+                "owner": "alice",
+                "qualifiedId": "@alice/yanami-anna",
+                "name": "Yanami Alice",
+                "version": "1.0.0",
+                "appearance": "dark",
+                "authors": [{"name": "Alice", "github": "alice"}],
+                "license": "MIT",
+                "repo": "alice/kiseki-theme-yanami-anna",
+                "commit": "aaaa1111",
+                "download": {
+                    "url": format!("file://{}", archive_alice.display()),
+                    "sha256": sha_alice,
+                    "bytes": tar_alice.len()
+                }
+            },
+            {
+                "id": "yanami-anna",
+                "owner": "bob",
+                "qualifiedId": "@bob/yanami-anna",
+                "name": "Yanami Bob",
+                "version": "1.0.0",
+                "appearance": "dark",
+                "authors": [{"name": "Bob", "github": "bob"}],
+                "license": "MIT",
+                "repo": "bob/kiseki-theme-yanami-anna",
+                "commit": "bbbb2222",
+                "download": {
+                    "url": format!("file://{}", archive_bob.display()),
+                    "sha256": sha_bob,
+                    "bytes": tar_bob.len()
+                }
+            }
+        ]
+    });
+    std::fs::write(&index_path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+    let gallery_src = format!("file://{}", index_path.display());
+
+    // 1. Ambiguous short slug fails clearly in gallery info & install.
+    let ambig_info = sandbox
+        .command()
+        .env("KISEKI_GALLERY_SOURCE", &gallery_src)
+        .args(["gallery", "info", "yanami-anna"])
+        .output()
+        .unwrap();
+    assert!(!ambig_info.status.success());
+    let stderr = String::from_utf8_lossy(&ambig_info.stderr);
+    assert!(stderr.contains("@alice/yanami-anna") && stderr.contains("@bob/yanami-anna"), "{stderr}");
+
+    // 2. Explicit `@alice/yanami-anna` installs cleanly.
+    let out = sandbox
+        .command()
+        .env("KISEKI_GALLERY_SOURCE", &gallery_src)
+        .args(["theme", "install", "@alice/yanami-anna", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let install_json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(install_json["id"], "@alice/yanami-anna");
+
+    // 3. While only Alice's copy is installed locally, short slug resolves unambiguously!
+    sandbox.run_ok(&["use", "yanami-anna", "--render-only", "--quiet"]);
+    let info = sandbox.json(&["theme", "info", "yanami-anna", "--json"]);
+    assert_eq!(info["manifest"]["id"], "@alice/yanami-anna");
+    assert_eq!(info["active"], true);
+
+    // 4. Installing Bob's copy coexists side-by-side.
+    let out = sandbox
+        .command()
+        .env("KISEKI_GALLERY_SOURCE", &gallery_src)
+        .args(["theme", "install", "@bob/yanami-anna", "--json"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let install_bob: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(install_bob["id"], "@bob/yanami-anna");
+
+    // 5. Local short slug is now ambiguous, while explicit `@bob/yanami-anna` works.
+    let ambig_use = sandbox.run(&["use", "yanami-anna", "--render-only"]);
+    assert!(!ambig_use.status.success());
+    let ambig_err = String::from_utf8_lossy(&ambig_use.stderr);
+    assert!(ambig_err.contains("@alice/yanami-anna") && ambig_err.contains("@bob/yanami-anna"), "{ambig_err}");
+
+    sandbox.run_ok(&["use", "@bob/yanami-anna", "--render-only", "--quiet"]);
+    let info_bob = sandbox.json(&["theme", "info", "--json"]);
+    assert_eq!(info_bob["manifest"]["id"], "@bob/yanami-anna");
+
+    // 6. Removing `@alice/yanami-anna` restores unambiguous short-slug lookup for Bob.
+    sandbox.run_ok(&["theme", "remove", "@alice/yanami-anna", "--quiet"]);
+    let info_after = sandbox.json(&["theme", "info", "yanami-anna", "--json"]);
+    assert_eq!(info_after["manifest"]["id"], "@bob/yanami-anna");
+}
+
+#[test]
 fn theme_info_supports_optional_id_and_postfix_syntax() {
     let sandbox = Sandbox::new();
     sandbox.run_ok(&["use", "kyoto-sakura", "--render-only", "--quiet"]);

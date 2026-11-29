@@ -45,6 +45,7 @@ fn distinct_dark_pack() -> ThemePack {
         schema_version: SCHEMA_VERSION,
         id: ThemeId::new("parity-dark").unwrap(),
         name: "Parity Dark".to_string(),
+        name_i18n: None,
         subtitle: Some("Cross-target parity fixture".to_string()),
         subtitle_i18n: None,
         version: "1.0.0".to_string(),

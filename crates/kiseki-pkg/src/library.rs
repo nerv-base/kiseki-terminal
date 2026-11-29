@@ -55,6 +55,7 @@ impl ThemeSource {
 pub struct ThemeEntry {
     pub id: ThemeId,
     pub name: String,
+    pub name_i18n: LocalizedText,
     pub version: String,
     pub appearance: Appearance,
     pub category: ThemeCategory,
@@ -64,13 +65,22 @@ pub struct ThemeEntry {
     pub tagline: Option<String>,
     pub tagline_i18n: LocalizedText,
     pub layers: Vec<String>,
+    /// Optional local preview screenshot path (e.g. `previews/preview.png`).
+    pub preview_path: Option<PathBuf>,
 }
 
 impl ThemeEntry {
-    fn from_manifest(manifest: &ThemeManifest, source: ThemeSource, root: Option<PathBuf>) -> Self {
+    fn from_manifest(
+        manifest: &ThemeManifest,
+        effective_id: ThemeId,
+        source: ThemeSource,
+        root: Option<PathBuf>,
+    ) -> Self {
+        let preview_path = root.as_ref().and_then(|dir| resolve_preview_file(dir, manifest));
         Self {
-            id: manifest.id.clone(),
+            id: effective_id,
             name: manifest.name.clone(),
+            name_i18n: manifest.name_i18n.clone().unwrap_or_default(),
             version: manifest.version.clone(),
             appearance: manifest.appearance,
             category: manifest.category,
@@ -80,13 +90,37 @@ impl ThemeEntry {
             tagline: manifest.subtitle.clone(),
             tagline_i18n: manifest.subtitle_i18n.clone().unwrap_or_default(),
             layers: manifest.layers.iter().map(|layer| layer.as_str().to_string()).collect(),
+            preview_path,
         }
+    }
+
+    /// Resolves the localized display name for `lang`, falling back to `name`.
+    pub fn name_for(&self, lang: Lang) -> &str {
+        self.name_i18n
+            .resolve(lang, Some(self.name.as_str()))
+            .unwrap_or(self.name.as_str())
     }
 
     /// Resolves the localized tagline for `lang`, falling back to `tagline`.
     pub fn tagline_for(&self, lang: Lang) -> Option<&str> {
         self.tagline_i18n.resolve(lang, self.tagline.as_deref())
     }
+}
+
+fn resolve_preview_file(dir: &Path, manifest: &ThemeManifest) -> Option<PathBuf> {
+    let candidates = [
+        manifest.preview.as_deref(),
+        manifest.previews.as_ref().and_then(|p| p.terminal.as_deref()),
+        manifest.previews.as_ref().and_then(|p| p.agent.as_deref()),
+        Some("previews/preview.png"),
+    ];
+    for rel in candidates.into_iter().flatten() {
+        let candidate = dir.join(rel);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// A theme ready for compilation, with its external assets loaded.
@@ -193,6 +227,10 @@ impl ThemeLibrary {
     }
 
     /// Lists every theme, highest precedence last (so the map is deduped).
+    ///
+    /// Discovers both flat `<root>/<slug>` packs and namespace-scoped
+    /// `<root>/@<owner>/<slug>` packs so themes from multiple authors sharing
+    /// a short slug coexist cleanly.
     pub fn list(&self, platform: &dyn Platform) -> Result<Vec<ThemeEntry>> {
         let mut entries: BTreeMap<String, ThemeEntry> = BTreeMap::new();
         for theme in bundled_themes() {
@@ -201,6 +239,7 @@ impl ThemeLibrary {
                 ThemeEntry {
                     id: ThemeId::new(theme.id).expect("bundled theme id is valid"),
                     name: theme.name.to_string(),
+                    name_i18n: theme.name_i18n(),
                     version: theme.version.to_string(),
                     appearance: bundled_appearance(theme),
                     category: bundled_category(theme),
@@ -210,6 +249,7 @@ impl ThemeLibrary {
                     tagline: Some(theme.tagline.to_string()),
                     tagline_i18n: theme.tagline_i18n(),
                     layers: bundled_layers(theme),
+                    preview_path: None,
                 },
             );
         }
@@ -221,6 +261,36 @@ impl ThemeLibrary {
                 if !dir.is_dir() {
                     continue;
                 }
+                let dir_name = dir
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or_default();
+                if let Some(owner) = dir_name.strip_prefix('@') {
+                    if !ThemeId::is_valid_owner(owner) {
+                        continue;
+                    }
+                    let scoped_dirs = platform.list_dir(&dir)?;
+                    for scoped_dir in scoped_dirs {
+                        if !scoped_dir.is_dir() {
+                            continue;
+                        }
+                        let Some(manifest) = read_manifest(&scoped_dir)? else {
+                            continue;
+                        };
+                        let Ok(scoped_id) = ThemeId::new_scoped(owner, manifest.id.slug()) else {
+                            continue;
+                        };
+                        let entry = ThemeEntry::from_manifest(
+                            &manifest,
+                            scoped_id,
+                            *source,
+                            Some(scoped_dir),
+                        );
+                        entries.insert(entry.id.as_str().to_string(), entry);
+                    }
+                    continue;
+                }
+
                 let Some(manifest) = read_manifest(&dir)? else {
                     continue;
                 };
@@ -235,12 +305,83 @@ impl ThemeLibrary {
                         }
                     }
                 }
-                let entry = ThemeEntry::from_manifest(&manifest, *source, Some(dir.clone()));
+                let entry =
+                    ThemeEntry::from_manifest(&manifest, manifest.id.clone(), *source, Some(dir));
                 entries.insert(entry.id.as_str().to_string(), entry);
             }
         }
 
         Ok(entries.into_values().collect())
+    }
+
+    /// Resolves a user-supplied theme reference (`@owner/slug`, `owner/slug`,
+    /// or short `slug`) against installed & bundled themes.
+    ///
+    /// Resolution order:
+    /// 1. Exact scoped or short match (bundled/official/community/user);
+    /// 2. Unique `@<owner>/<slug>` match for a short slug;
+    /// 3. Clear ambiguity error listing all matching `@<owner>/<slug>` IDs.
+    pub fn resolve_id(&self, platform: &dyn Platform, raw: &str) -> Result<ThemeId> {
+        let parsed = ThemeId::parse_normalized(raw)?;
+        let entries = self.list(platform)?;
+
+        // 1. Exact ID match (including `@owner/slug` or flat `<slug>`).
+        if let Some(exact) = entries.iter().find(|entry| entry.id == parsed) {
+            return Ok(exact.id.clone());
+        }
+
+        // 2. If user supplied a short slug, check scoped community packs with that slug.
+        if !parsed.is_scoped() {
+            let matches: Vec<&ThemeEntry> = entries
+                .iter()
+                .filter(|entry| entry.id.is_scoped() && entry.id.slug() == parsed.slug())
+                .collect();
+            match matches.len() {
+                1 => return Ok(matches[0].id.clone()),
+                n if n > 1 => {
+                    let candidates: Vec<&str> =
+                        matches.iter().map(|e| e.id.as_str()).collect();
+                    return Err(KisekiError::other(format!(
+                        "ambiguous theme `{}`: installed from multiple authors ({}); specify one explicitly (e.g. `{}`)",
+                        parsed.slug(),
+                        candidates.join(", "),
+                        candidates[0],
+                    )));
+                }
+                _ => {}
+            }
+        }
+
+        // Fall back to the parsed ID so downstream callers report ThemeNotFound consistently.
+        Ok(parsed)
+    }
+
+    /// Loads raw preview screenshot bytes (`previews/preview.png`, etc.) for an
+    /// installed or bundled theme, without mutating disk state.
+    pub fn preview_image_bytes(&self, id: &ThemeId) -> Option<Vec<u8>> {
+        let rel = id.store_rel_path();
+        for (_, root) in &self.roots {
+            let dir = root.join(&rel);
+            if let Ok(Some(manifest)) = read_manifest(&dir) {
+                if let Some(path) = resolve_preview_file(&dir, &manifest) {
+                    if let Ok(bytes) = std::fs::read(&path) {
+                        if !bytes.is_empty() && bytes.len() <= 8 * 1024 * 1024 {
+                            return Some(bytes);
+                        }
+                    }
+                }
+            }
+        }
+        if !id.is_scoped() {
+            if let Some(theme) = bundled_theme(id.as_str()) {
+                for candidate in ["previews/preview.png", "previews/terminal.png"] {
+                    if let Some(file) = theme.file(candidate) {
+                        return Some(file.bytes.to_vec());
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Loads a theme by ID, materialising or upgrading a bundled official theme
@@ -300,27 +441,38 @@ impl ThemeLibrary {
         write_cache: bool,
     ) -> Result<(LoadedTheme, crate::validate::ThemeValidation)> {
         let cache_dir = Some(platform.paths().cache_dir());
+        let rel = id.store_rel_path();
         for (source, root) in &self.roots {
-            let dir = root.join(id.as_str());
-            if *source == ThemeSource::Official {
+            let dir = root.join(&rel);
+            if *source == ThemeSource::Official && !id.is_scoped() {
                 if let Some(theme) = bundled_theme(id.as_str()) {
                     self.materialize_one(platform, theme)?;
                 }
             }
             if dir.join("manifest.json").exists() {
-                return load_from_dir_with_validation(&dir, *source, cache_dir, scope, write_cache);
+                let (mut loaded, mut validation) =
+                    load_from_dir_with_validation(&dir, *source, cache_dir, scope, write_cache)?;
+                if id.is_scoped() {
+                    loaded.pack.manifest.id = id.clone();
+                    if let Some(pack) = validation.pack.as_mut() {
+                        pack.manifest.id = id.clone();
+                    }
+                }
+                return Ok((loaded, validation));
             }
         }
-        if let Some(theme) = bundled_theme(id.as_str()) {
-            self.materialize_one(platform, theme)?;
-            let dir = platform.paths().official_themes_dir().join(theme.id);
-            return load_from_dir_with_validation(
-                &dir,
-                ThemeSource::Official,
-                cache_dir,
-                scope,
-                write_cache,
-            );
+        if !id.is_scoped() {
+            if let Some(theme) = bundled_theme(id.as_str()) {
+                self.materialize_one(platform, theme)?;
+                let dir = platform.paths().official_themes_dir().join(theme.id);
+                return load_from_dir_with_validation(
+                    &dir,
+                    ThemeSource::Official,
+                    cache_dir,
+                    scope,
+                    write_cache,
+                );
+            }
         }
         Err(KisekiError::ThemeNotFound(id.to_string()))
     }
@@ -367,13 +519,22 @@ impl ThemeLibrary {
         scope: ValidationScope,
     ) -> Result<(LoadedTheme, crate::validate::ThemeValidation)> {
         let cache_dir = Some(platform.paths().cache_dir());
+        let rel = id.store_rel_path();
         for (source, root) in &self.roots {
-            let dir = root.join(id.as_str());
+            let dir = root.join(&rel);
             if dir.join("manifest.json").exists() {
-                return load_from_dir_with_validation(&dir, *source, cache_dir, scope, false);
+                let (mut loaded, mut validation) =
+                    load_from_dir_with_validation(&dir, *source, cache_dir, scope, false)?;
+                if id.is_scoped() {
+                    loaded.pack.manifest.id = id.clone();
+                    if let Some(pack) = validation.pack.as_mut() {
+                        pack.manifest.id = id.clone();
+                    }
+                }
+                return Ok((loaded, validation));
             }
         }
-        let Some(theme) = bundled_theme(id.as_str()) else {
+        let Some(theme) = (!id.is_scoped()).then(|| bundled_theme(id.as_str())).flatten() else {
             return Err(KisekiError::ThemeNotFound(id.to_string()));
         };
         let pack = pack_from_bundled(theme)?;
@@ -449,14 +610,21 @@ impl ThemeLibrary {
     /// it never calls `materialize_one`. The picker uses this so `kiseki init`
     /// followed by `Esc` writes nothing at all.
     pub fn load_pack_readonly(&self, id: &ThemeId) -> Result<ThemePack> {
+        let rel = id.store_rel_path();
         for (_, root) in &self.roots {
-            let dir = root.join(id.as_str());
+            let dir = root.join(&rel);
             if dir.join("manifest.json").exists() {
-                return read_pack(&dir);
+                let mut pack = read_pack(&dir)?;
+                if id.is_scoped() {
+                    pack.manifest.id = id.clone();
+                }
+                return Ok(pack);
             }
         }
-        if let Some(theme) = bundled_theme(id.as_str()) {
-            return pack_from_bundled(theme);
+        if !id.is_scoped() {
+            if let Some(theme) = bundled_theme(id.as_str()) {
+                return pack_from_bundled(theme);
+            }
         }
         Err(KisekiError::ThemeNotFound(id.to_string()))
     }
@@ -952,5 +1120,95 @@ mod tests {
             )
             .unwrap();
         assert!(!platform.paths().cache_dir().join("validation").exists());
+    }
+
+    #[test]
+    fn scoped_community_packs_coexist_and_resolve_unambiguous_short_slugs() {
+        let (_dir, platform) = platform();
+        let src_a = tempfile::tempdir().unwrap();
+        let pack_a = src_a.path().join("yanami-anna");
+        crate::scaffold_theme_pack(
+            &pack_a,
+            &crate::ScaffoldOptions {
+                id: ThemeId::new("yanami-anna").unwrap(),
+                name: "Alice Yanami".to_string(),
+                author: "Alice".to_string(),
+                appearance: Appearance::Dark,
+                category: ThemeCategory::Terminal,
+                tuned_for: Vec::new(),
+                with_shader: false,
+                force: true,
+            },
+        )
+        .unwrap();
+
+        let installed_a =
+            crate::install_from_dir_scoped(&platform, &pack_a, Some("alice"), false).unwrap();
+        assert_eq!(installed_a.id, "@alice/yanami-anna");
+        assert!(installed_a.path.ends_with("@alice/yanami-anna"));
+
+        let library = ThemeLibrary::open(&platform, &[]);
+        // Short slug resolves unambiguously when only one scoped pack owns it.
+        let resolved = library.resolve_id(&platform, "yanami-anna").unwrap();
+        assert_eq!(resolved.as_str(), "@alice/yanami-anna");
+        // Bare `owner/slug` normalizes cleanly too.
+        assert_eq!(
+            library.resolve_id(&platform, "Alice/yanami-anna").unwrap().as_str(),
+            "@alice/yanami-anna"
+        );
+        let loaded = library.load(&platform, &resolved).unwrap();
+        assert_eq!(loaded.pack.manifest.id.as_str(), "@alice/yanami-anna");
+        assert_eq!(loaded.pack.manifest.name, "Alice Yanami");
+
+        // Install a second author's theme with the exact same short slug.
+        let src_b = tempfile::tempdir().unwrap();
+        let pack_b = src_b.path().join("yanami-anna");
+        crate::scaffold_theme_pack(
+            &pack_b,
+            &crate::ScaffoldOptions {
+                id: ThemeId::new("yanami-anna").unwrap(),
+                name: "Bob Yanami".to_string(),
+                author: "Bob".to_string(),
+                appearance: Appearance::Light,
+                category: ThemeCategory::Terminal,
+                tuned_for: Vec::new(),
+                with_shader: false,
+                force: true,
+            },
+        )
+        .unwrap();
+        let installed_b =
+            crate::install_from_dir_scoped(&platform, &pack_b, Some("bob"), false).unwrap();
+        assert_eq!(installed_b.id, "@bob/yanami-anna");
+
+        // Both coexist in list().
+        let entries = library.list(&platform).unwrap();
+        assert!(entries.iter().any(|e| e.id.as_str() == "@alice/yanami-anna"));
+        assert!(entries.iter().any(|e| e.id.as_str() == "@bob/yanami-anna"));
+
+        // Short slug now reports clear ambiguity listing both authors.
+        let err = library.resolve_id(&platform, "yanami-anna").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("@alice/yanami-anna"), "{msg}");
+        assert!(msg.contains("@bob/yanami-anna"), "{msg}");
+
+        // Explicit scoped IDs load independently.
+        let loaded_b = library
+            .load(&platform, &ThemeId::new("@bob/yanami-anna").unwrap())
+            .unwrap();
+        assert_eq!(loaded_b.pack.manifest.name, "Bob Yanami");
+
+        // Bundled preview screenshot bytes are readable without materialising.
+        assert!(library
+            .preview_image_bytes(&ThemeId::new("nerv-eva").unwrap())
+            .is_some());
+
+        // Removing a scoped pack cleans up its empty @owner directory.
+        crate::remove_installed(&platform, "@bob/yanami-anna").unwrap();
+        assert!(!platform.paths().community_themes_dir().join("@bob").exists());
+        assert_eq!(
+            library.resolve_id(&platform, "yanami-anna").unwrap().as_str(),
+            "@alice/yanami-anna"
+        );
     }
 }

@@ -9,10 +9,12 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use kiseki_pkg::{install_from_dir, validate_theme_dir, InstalledTheme, MAX_BYTES};
+use kiseki_pkg::{
+    install_from_dir, install_from_dir_scoped, validate_theme_dir, InstalledTheme, MAX_BYTES,
+};
 use kiseki_platform::Platform;
 use kiseki_state::GalleryConfig;
-use kiseki_types::{KisekiError, Result};
+use kiseki_types::{KisekiError, Result, ThemeId};
 use serde::{Deserialize, Serialize};
 
 use crate::archive::{extract_tar_gz_safely, sha256_hex};
@@ -23,6 +25,10 @@ use crate::model::{
 
 /// Maximum allowed size of a single `gallery/index.json` or `updates.json` (8 MiB).
 pub const MAX_INDEX_BYTES: u64 = 8 * 1024 * 1024;
+/// Maximum allowed size of a single preview thumbnail download (2 MiB).
+pub const MAX_THUMB_BYTES: u64 = 2 * 1024 * 1024;
+/// Disk cache budget for downloaded preview thumbnails (50 MiB).
+const MAX_THUMB_CACHE_BYTES: u64 = 50 * 1024 * 1024;
 /// Default HTTP timeout in seconds.
 const DEFAULT_TIMEOUT_SECS: u64 = 20;
 
@@ -329,8 +335,41 @@ impl GalleryClient {
         Ok(())
     }
 
-    /// Unified install handler: local directory, local `.tar.gz`, Gallery short ID,
-    /// or `github:owner/repo[@ref][#subpath]`.
+    /// Downloads and disk-caches a preview thumbnail image (`<= 2 MiB`),
+    /// returning raw image bytes (WebP / PNG / JPEG). Cached hits perform zero
+    /// network I/O.
+    pub fn fetch_thumbnail_bytes(&self, cache_key: &str, url: &str) -> Result<Vec<u8>> {
+        let thumbs_dir = self.cache_dir.join("thumbs");
+        let digest = sha256_hex(format!("{cache_key}\n{url}").as_bytes());
+        let file_path = thumbs_dir.join(format!("{}.img", &digest[..24]));
+
+        if let Ok(cached) = read_file_bounded(&file_path, MAX_THUMB_BYTES) {
+            if !cached.is_empty() {
+                return Ok(cached);
+            }
+        }
+
+        let FetchOutcome::Body { bytes, .. } = self.fetch_bounded(url, MAX_THUMB_BYTES, None)?
+        else {
+            return Err(KisekiError::other("unexpected empty thumbnail response"));
+        };
+        if bytes.is_empty() {
+            return Err(KisekiError::other("thumbnail image was empty"));
+        }
+
+        if std::fs::create_dir_all(&thumbs_dir).is_ok() {
+            let tmp = thumbs_dir.join(format!(".{}.tmp", &digest[..16]));
+            if std::fs::write(&tmp, &bytes).is_ok() {
+                let _ = std::fs::rename(&tmp, &file_path);
+            }
+            prune_thumb_cache(&thumbs_dir, MAX_THUMB_CACHE_BYTES);
+        }
+
+        Ok(bytes)
+    }
+
+    /// Unified install handler: local directory, local `.tar.gz`, Gallery ID
+    /// (`@owner/slug` or unambiguous `slug`), or `github:owner/repo[@ref][#subpath]`.
     pub fn install_target(
         &self,
         platform: &dyn Platform,
@@ -384,6 +423,7 @@ impl GalleryClient {
                     platform,
                     temp.path(),
                     "archive",
+                    None,
                     force,
                     dry_run,
                     |id, version| ThemeOrigin {
@@ -401,11 +441,7 @@ impl GalleryClient {
             }
             InstallTarget::GalleryId(id) => {
                 let loaded = self.load_index(false)?;
-                let entry = loaded.index.find(&id).ok_or_else(|| {
-                    KisekiError::ThemeNotFound(format!(
-                        "{id} (not found in gallery index; run `kiseki gallery refresh` or pass a local path)"
-                    ))
-                })?;
+                let entry = loaded.index.resolve_unique(&id)?;
                 self.install_gallery_entry(platform, entry, force, dry_run)
             }
             InstallTarget::GitHub {
@@ -433,10 +469,13 @@ impl GalleryClient {
                     temp.path(),
                 )?;
                 let repo_slug = format!("{owner}/{repo}");
+                let owner_lc = owner.to_ascii_lowercase();
+                let scope_owner = ThemeId::is_valid_owner(&owner_lc).then_some(owner_lc.as_str());
                 self.finish_extracted_install(
                     platform,
                     temp.path(),
                     "github",
+                    scope_owner,
                     force,
                     dry_run,
                     |id, version| ThemeOrigin {
@@ -474,11 +513,13 @@ impl GalleryClient {
             subpath.as_deref(),
             temp.path(),
         )?;
+        let owner = entry.owner_slug();
 
         self.finish_extracted_install(
             platform,
             temp.path(),
             "gallery",
+            owner.as_deref(),
             force,
             dry_run,
             |id, version| ThemeOrigin {
@@ -509,14 +550,49 @@ impl GalleryClient {
     ) -> Result<Vec<UpdateOutcome>> {
         let origins = OriginRegistry::load(platform, platform.paths())?;
         let candidates: Vec<&ThemeOrigin> = match target_id {
-            Some(id) => match origins.themes.get(id) {
-                Some(origin) => vec![origin],
-                None => {
-                    return Err(KisekiError::ThemeNotFound(format!(
-                        "{id} is not tracked as an installed gallery/github theme"
-                    )))
+            Some(raw_id) => {
+                let normalized = ThemeId::parse_normalized(raw_id)
+                    .map(|tid| tid.into_string())
+                    .unwrap_or_else(|_| raw_id.trim().to_string());
+                if let Some(origin) = origins
+                    .themes
+                    .get(&normalized)
+                    .or_else(|| origins.themes.get(raw_id))
+                {
+                    vec![origin]
+                } else {
+                    // Fall back to unique short-slug match across scoped origins.
+                    let slug = normalized
+                        .strip_prefix('@')
+                        .and_then(|rest| rest.split_once('/').map(|(_, s)| s))
+                        .unwrap_or(&normalized);
+                    let slug_matches: Vec<&ThemeOrigin> = origins
+                        .themes
+                        .values()
+                        .filter(|o| {
+                            ThemeId::new(&o.id)
+                                .map(|tid| tid.slug() == slug)
+                                .unwrap_or(false)
+                        })
+                        .collect();
+                    match slug_matches.len() {
+                        1 => slug_matches,
+                        n if n > 1 => {
+                            let names: Vec<&str> =
+                                slug_matches.iter().map(|o| o.id.as_str()).collect();
+                            return Err(KisekiError::other(format!(
+                                "ambiguous theme `{raw_id}`: multiple installed origins ({}); specify one explicitly",
+                                names.join(", ")
+                            )));
+                        }
+                        _ => {
+                            return Err(KisekiError::ThemeNotFound(format!(
+                                "{raw_id} is not tracked as an installed gallery/github theme"
+                            )))
+                        }
+                    }
                 }
-            },
+            }
             None => origins.themes.values().collect(),
         };
 
@@ -596,11 +672,13 @@ impl GalleryClient {
         Ok(outcomes)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn finish_extracted_install<F>(
         &self,
         platform: &dyn Platform,
         extracted_dir: &Path,
         source_kind: &str,
+        scope_owner: Option<&str>,
         force: bool,
         dry_run: bool,
         make_origin: F,
@@ -610,11 +688,17 @@ impl GalleryClient {
     {
         // Always run local full validation (defense in depth — RFC-0006 §6.3).
         let validation = validate_theme_dir(extracted_dir)?;
-        let id = validation
+        let raw_slug = validation
             .pack
             .as_ref()
-            .map(|p| p.manifest.id.as_str().to_string())
+            .map(|p| p.manifest.id.slug().to_string())
             .unwrap_or_else(|| extracted_dir.display().to_string());
+        let id = match scope_owner {
+            Some(owner) => ThemeId::new_scoped(owner, &raw_slug)
+                .map(|t| t.into_string())
+                .unwrap_or_else(|_| raw_slug.clone()),
+            None => raw_slug,
+        };
         let version = validation
             .pack
             .as_ref()
@@ -643,7 +727,7 @@ impl GalleryClient {
             return Err(KisekiError::schema(first));
         }
 
-        let installed = install_from_dir(platform, extracted_dir, force)?;
+        let installed = install_from_dir_scoped(platform, extracted_dir, scope_owner, force)?;
         let origin = make_origin(installed.id.clone(), version);
         OriginRegistry::record(platform, platform.paths(), origin.clone())?;
         Ok(report_from_installed(installed, source_kind, Some(origin)))
@@ -813,4 +897,36 @@ fn unix_now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+fn prune_thumb_cache(dir: &Path, max_bytes: u64) {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
+    let mut total: u64 = 0;
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        if let Ok(meta) = entry.metadata() {
+            let len = meta.len();
+            let modified = meta.modified().unwrap_or(UNIX_EPOCH);
+            total = total.saturating_add(len);
+            files.push((path, len, modified));
+        }
+    }
+    if total <= max_bytes {
+        return;
+    }
+    files.sort_by_key(|(_, _, mtime)| *mtime);
+    for (path, len, _) in files {
+        if total <= max_bytes {
+            break;
+        }
+        if std::fs::remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
 }

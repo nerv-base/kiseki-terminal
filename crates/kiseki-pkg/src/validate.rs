@@ -1057,12 +1057,25 @@ pub struct InstalledTheme {
 }
 
 /// Validates and copies a local directory into the community theme store.
+/// Installs a validated pack into the community store.
 ///
 /// Only allowlisted files are copied. Symlinks are rejected rather than
 /// followed, so a malicious pack cannot smuggle `~/.ssh` into the store.
 pub fn install_from_dir(
     platform: &dyn Platform,
     source: &Path,
+    force: bool,
+) -> Result<InstalledTheme> {
+    install_from_dir_scoped(platform, source, None, force)
+}
+
+/// Installs a validated pack into the community store, optionally scoped under
+/// `@<owner>/<slug>` (used by Kiseki Gallery and `github:owner/repo` installs
+/// so multiple authors can publish packs sharing the same short slug).
+pub fn install_from_dir_scoped(
+    platform: &dyn Platform,
+    source: &Path,
+    owner: Option<&str>,
     force: bool,
 ) -> Result<InstalledTheme> {
     let validation = validate_theme_dir(source)?;
@@ -1082,8 +1095,14 @@ pub fn install_from_dir(
         .pack
         .as_ref()
         .ok_or_else(|| KisekiError::security("theme pack has no manifest"))?;
-    let id = pack.manifest.id.as_str().to_string();
-    let destination = platform.paths().community_themes_dir().join(&id);
+    let slug = pack.manifest.id.slug();
+    let effective_id = match owner {
+        Some(o) => kiseki_types::ThemeId::new_scoped(o, slug)?,
+        None => kiseki_types::ThemeId::new_slug(slug)?,
+    };
+    let id = effective_id.as_str().to_string();
+    let community = platform.paths().community_themes_dir();
+    let destination = community.join(effective_id.store_rel_path());
     if destination.exists() && !force {
         return Err(KisekiError::security(format!(
             "theme '{id}' is already installed at {}; pass --force to replace it",
@@ -1106,16 +1125,7 @@ pub fn install_from_dir(
     }
 
     if destination.exists() {
-        let community = platform.paths().community_themes_dir();
-        let canonical = std::fs::canonicalize(&destination)
-            .map_err(|error| KisekiError::io(&destination, error))?;
-        let canonical_root = std::fs::canonicalize(&community)
-            .map_err(|error| KisekiError::io(&community, error))?;
-        if canonical == canonical_root || canonical.parent() != Some(canonical_root.as_path()) {
-            return Err(KisekiError::security(format!(
-                "refusing to replace {id}: destination is not a direct child of the community theme store"
-            )));
-        }
+        verify_community_theme_target(&community, &destination, &effective_id)?;
         std::fs::remove_dir_all(&destination)
             .map_err(|error| KisekiError::io(&destination, error))?;
     }
@@ -1140,27 +1150,63 @@ pub fn install_from_dir(
     })
 }
 
-/// Removes a community theme. Official/bundled themes are protected.
+fn verify_community_theme_target(
+    community: &Path,
+    destination: &Path,
+    effective_id: &kiseki_types::ThemeId,
+) -> Result<()> {
+    let canonical = std::fs::canonicalize(destination)
+        .map_err(|error| KisekiError::io(destination, error))?;
+    let canonical_root = std::fs::canonicalize(community)
+        .map_err(|error| KisekiError::io(community, error))?;
+    let expected_parent = if let Some(owner) = effective_id.owner() {
+        let scope_dir = community.join(format!("@{owner}"));
+        let canonical_scope = std::fs::canonicalize(&scope_dir)
+            .map_err(|error| KisekiError::io(&scope_dir, error))?;
+        if canonical_scope == canonical_root
+            || canonical_scope.parent() != Some(canonical_root.as_path())
+        {
+            return Err(KisekiError::security(format!(
+                "refusing to touch {effective_id}: scope directory escapes the community theme store"
+            )));
+        }
+        canonical_scope
+    } else {
+        canonical_root
+    };
+    if canonical == expected_parent || canonical.parent() != Some(expected_parent.as_path()) {
+        return Err(KisekiError::security(format!(
+            "refusing to touch {effective_id}: destination is not a direct child of the community theme store"
+        )));
+    }
+    Ok(())
+}
+
+/// Removes a community theme (supports both `<slug>` and `@<owner>/<slug>`).
+/// Official/bundled themes are protected.
 pub fn remove_installed(platform: &dyn Platform, id: &str) -> Result<PathBuf> {
     // Validate before joining so `.`, `..` or a nested path can never escape
-    // the community store, and require the target to be a *direct* child.
-    let theme_id = kiseki_types::ThemeId::new(id)?;
+    // the community store, and require the target to be a verified child.
+    let theme_id = kiseki_types::ThemeId::parse_normalized(id)?;
     let community = platform.paths().community_themes_dir();
-    let destination = community.join(theme_id.as_str());
+    let destination = community.join(theme_id.store_rel_path());
     if !destination.exists() {
         return Err(KisekiError::ThemeNotFound(id.to_string()));
     }
-    let canonical = std::fs::canonicalize(&destination)
-        .map_err(|error| KisekiError::io(&destination, error))?;
-    let canonical_root = std::fs::canonicalize(&community)
-        .map_err(|error| KisekiError::io(&community, error))?;
-    if canonical == canonical_root || canonical.parent() != Some(canonical_root.as_path()) {
-        return Err(KisekiError::security(format!(
-            "refusing to remove {id}: it is not a direct child of the community theme store"
-        )));
-    }
+    verify_community_theme_target(&community, &destination, &theme_id)?;
     std::fs::remove_dir_all(&destination)
         .map_err(|error| KisekiError::io(&destination, error))?;
+    // Clean up an empty `@<owner>` scope directory after removing its last pack.
+    if let Some(owner) = theme_id.owner() {
+        let scope_dir = community.join(format!("@{owner}"));
+        if std::fs::read_dir(&scope_dir)
+            .ok()
+            .and_then(|mut iter| iter.next())
+            .is_none()
+        {
+            let _ = std::fs::remove_dir(&scope_dir);
+        }
+    }
     Ok(destination)
 }
 

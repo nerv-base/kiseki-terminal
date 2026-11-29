@@ -15,19 +15,23 @@
             "style": "agnoster_short"
           },
           "style": "plain",
-          "template": "<#214459>╭─</> <#7FB8FF>◦</> <b>{{ .Path }}</b>",
+          "template": "<#214459>╭─</> <#7FB8FF></> <b>{{ .Path }}</b>",
           "type": "path"
         },
         {
           "background": "transparent",
           "foreground": "#7FB8FF",
           "properties": {
+            "branch_ahead_icon": "↑",
+            "branch_behind_icon": "↓",
+            "branch_gone_icon": "×",
             "branch_icon": "",
+            "branch_identical_icon": "",
             "fetch_status": true,
             "fetch_upstream_icon": false
           },
           "style": "plain",
-          "template": " <#214459>·</> {{ .HEAD }}{{ if .BranchStatus }} <#5CE6D0>{{ .BranchStatus }}</>{{ end }}{{ if .Working.Changed }} <#FFCB77>*{{ .Working.String }}</>{{ end }}{{ if .Staging.Changed }} <#9AE6A0>+{{ .Staging.String }}</>{{ end }}",
+          "template": " <#214459>·</> <b> {{ .HEAD }}</b>{{ if .BranchStatus }} <#5CE6D0>{{ .BranchStatus }}</>{{ end }}{{ if .Staging.Changed }} <#9AE6A0>{{ .Staging.String }}</>{{ end }}{{ if .Working.Changed }} <#FFCB77>{{ .Working.String }}</>{{ end }}",
           "type": "git"
         },
         {
@@ -38,7 +42,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": " <#214459>·</> rs {{ .Major }}.{{ .Minor }}",
+          "template": " <#214459>·</>  {{ .Major }}.{{ .Minor }}",
           "type": "rust"
         },
         {
@@ -49,7 +53,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": " <#214459>·</> node {{ .Major }}.{{ .Minor }}",
+          "template": " <#214459>·</>  {{ .Major }}.{{ .Minor }}",
           "type": "node"
         },
         {
@@ -60,7 +64,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": " <#214459>·</> py {{ if .Venv }}{{ .Venv }} {{ end }}{{ .Major }}.{{ .Minor }}",
+          "template": " <#214459>·</>  {{ if .Venv }}{{ .Venv }} {{ end }}{{ .Major }}.{{ .Minor }}",
           "type": "python"
         },
         {
@@ -71,7 +75,7 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": " <#214459>·</> go {{ .Major }}.{{ .Minor }}",
+          "template": " <#214459>·</>  {{ .Major }}.{{ .Minor }}",
           "type": "go"
         }
       ],
@@ -89,7 +93,7 @@
             "threshold": 1500
           },
           "style": "plain",
-          "template": " {{ .FormattedMs }} ",
+          "template": "<#132330,transparent></> <#FFCB77>󱎫</> {{ .FormattedMs }} <#132330,transparent></><#0C1823,transparent> </>",
           "type": "executiontime"
         },
         {
@@ -99,7 +103,7 @@
             "time_format": "15:04"
           },
           "style": "plain",
-          "template": "<#0C1823,transparent> </> <#FFCB77>◦</> {{ .CurrentDate | date .Format }} <#214459,transparent>─╮</>",
+          "template": "<#132330,transparent></> <#FFCB77></> {{ .CurrentDate | date .Format }} <#132330,transparent></><#214459,transparent>─╮</>",
           "type": "time"
         }
       ],
@@ -116,7 +120,7 @@
             "always_enabled": true
           },
           "style": "plain",
-          "template": "<#214459>╰─</> {{ if gt .Code 0 }}<#FF7A99>× {{ .Code }} ❯</>{{ else }}<#5CE6D0>❯</>{{ end }}",
+          "template": "<#214459>╰─</> {{ if gt .Code 0 }}<#FF7A99><b>雨断 · {{ .Code }}</b> <b>❯</b></>{{ else }}<#5CE6D0><b>❯</b></>{{ end }}",
           "type": "status"
         }
       ],
