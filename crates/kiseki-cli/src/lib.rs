@@ -196,6 +196,11 @@ pub enum AgentCommand {
         /// Action: `on`, `off`, or `status` (omit to view current auto-switch state and active sessions).
         action: Option<String>,
     },
+    /// Enable, disable, or inspect Kiseki's optional transparent 8-Bit HUD extension for Pi Coding Agent.
+    Hud {
+        /// Action: `on`, `off`, or `status` (omit to view current HUD status and extension path).
+        action: Option<String>,
+    },
     /// Internal: switch the active terminal in place to the Coding Agent theme for a shell session.
     #[command(hide = true)]
     Enter {
@@ -1242,12 +1247,13 @@ impl App {
             None => loaded.logo.clone(),
         };
 
-        // Resolve independent Coding Agent pack assets, fonts and shaders.
+        // Resolve independent Coding Agent pack assets, fonts, shaders & logo.
         let mut agent_theme_root: Option<PathBuf> = None;
         let mut agent_atmosphere_dir: Option<PathBuf> = None;
         let mut agent_font_families: Vec<String> = Vec::new();
         let mut agent_glsl: Option<String> = None;
         let mut agent_hlsl: Option<String> = None;
+        let mut agent_logo: Option<String> = None;
         if let Some(ag) = agent_theme {
             if ag.id != theme.id || state.agent.mode == AgentSlotMode::Independent {
                 let ag_statuses = font_status(&ag.typography.families, &inventory, self.platform.os());
@@ -1266,6 +1272,12 @@ impl App {
                     .atmosphere
                     .as_ref()
                     .and_then(|id| self.load_theme_for_profile(id, ag.profile).ok());
+                let ag_ov_donor = state
+                    .agent
+                    .composition
+                    .overrides
+                    .as_ref()
+                    .and_then(|id| self.load_theme_for_profile(id, ag.profile).ok());
 
                 if let Some(donor) = ag_atmo_donor.as_ref() {
                     agent_atmosphere_dir = Some(donor.root.clone());
@@ -1275,6 +1287,10 @@ impl App {
                     agent_glsl = ag_pack_ref.glsl.clone();
                     agent_hlsl = ag_pack_ref.hlsl.clone();
                 }
+                agent_logo = ag_ov_donor
+                    .as_ref()
+                    .and_then(|d| d.logo.clone())
+                    .or_else(|| ag_pack_ref.logo.clone());
             }
         }
 
@@ -1308,7 +1324,8 @@ impl App {
                 .with_hlsl(hlsl.as_deref())
                 .with_logo(logo.as_deref())
                 .with_agent_glsl(agent_glsl.as_deref())
-                .with_agent_hlsl(agent_hlsl.as_deref()),
+                .with_agent_hlsl(agent_hlsl.as_deref())
+                .with_agent_logo(agent_logo.as_deref()),
         )
     }
 
@@ -1327,6 +1344,7 @@ impl App {
             explicit_only,
             agent_targets: Vec::new(),
             agent_terminal_profile: self.config.agent_terminal_profile,
+            agent_hud: self.config.agent_hud,
             aliases: self.config.shell_aliases,
             prompt_policy: self.config.prompt_policy,
             allow_create_host_files: allow_create,
@@ -2163,6 +2181,7 @@ impl App {
             explicit_only: true,
             agent_targets: targets.to_vec(),
             agent_terminal_profile: self.config.agent_terminal_profile,
+            agent_hud: self.config.agent_hud,
             aliases: self.config.shell_aliases,
             prompt_policy: self.config.prompt_policy,
             allow_create_host_files: true,
@@ -2524,6 +2543,94 @@ impl App {
                     other => {
                         return Err(KisekiError::other(format!(
                             "invalid `agent switch` action {other:?}; expected on, off, or status"
+                        )));
+                    }
+                }
+            }
+            AgentCommand::Hud { action } => {
+                let mode = action
+                    .as_deref()
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .unwrap_or_else(|| "status".to_string());
+                let pi_hud_artifact = self
+                    .paths
+                    .generated(kiseki_compiler::artifact_names::AGENTS_PI_HUD_TS);
+                let pi_hud_meta = self
+                    .paths
+                    .generated(kiseki_compiler::artifact_names::AGENTS_PI_HUD_JSON);
+                let pi_ext_path = self
+                    .registry
+                    .by_id("pi")
+                    .and_then(|a| a.detect(self.env(), &self.platform).ok())
+                    .and_then(|d| d.extra_config_paths.into_iter().next().map(|(p, _)| p));
+                match mode.as_str() {
+                    "status" => {
+                        if self.json {
+                            self.emit_json(json!({
+                                "enabled": self.config.agent_hud,
+                                "extensionPath": pi_ext_path,
+                                "generatedExtension": pi_hud_artifact,
+                                "generatedMetadata": pi_hud_meta,
+                            }));
+                        } else {
+                            self.ui.header(lang.pick(
+                                "Pi Coding Agent 透明 8-Bit HUD 扩展",
+                                "Pi Coding Agent Transparent 8-Bit HUD Extension",
+                            ));
+                            self.ui.kv(
+                                lang.pick("HUD 状态", "HUD Status"),
+                                if self.config.agent_hud {
+                                    lang.pick("已开启（Pi 内可用 `/kiseki-hud` 随时切换）", "enabled (toggle inside Pi with `/kiseki-hud`)")
+                                } else {
+                                    lang.pick("关闭（运行 `kiseki agent hud on` 开启）", "disabled (run `kiseki agent hud on` to enable)")
+                                },
+                            );
+                            if let Some(ext) = pi_ext_path.as_ref() {
+                                self.ui.kv(lang.pick("Pi 扩展路径", "Pi Extension"), &ext.display().to_string());
+                            }
+                            self.ui.kv(lang.pick("元数据", "Metadata"), &pi_hud_meta.display().to_string());
+                        }
+                    }
+                    "on" | "enable" | "true" | "off" | "disable" | "false" => {
+                        let enable = matches!(mode.as_str(), "on" | "enable" | "true");
+                        self.config.agent_hud = enable;
+                        self.save_config()?;
+                        let state = self.state_or_initial();
+                        let mut targets = self.config.agent_targets.clone().unwrap_or_default();
+                        if !targets.iter().any(|t| t == "pi") {
+                            targets.push("pi".to_string());
+                        }
+                        let (report, resolved) = self.sync_agent_slot(
+                            state,
+                            if enable { "agent hud on" } else { "agent hud off" },
+                            &targets,
+                        )?;
+                        if self.json {
+                            self.emit_json(json!({
+                                "enabled": enable,
+                                "extensionPath": pi_ext_path,
+                                "agentTheme": theme_json(&resolved),
+                                "transaction": transaction_json(&report),
+                            }));
+                        } else {
+                            let msg = if enable {
+                                lang.pick(
+                                    "已开启 Pi 透明 8-Bit HUD 扩展（~/.pi/agent/extensions/kiseki-hud.ts 已同步，Pi 中运行 /reload 或重进即可生效）",
+                                    "Enabled Pi transparent 8-Bit HUD extension (~/.pi/agent/extensions/kiseki-hud.ts synced; run /reload or restart Pi)",
+                                )
+                            } else {
+                                lang.pick(
+                                    "已关闭 Pi 透明 8-Bit HUD 扩展并安全移除扩展文件",
+                                    "Disabled Pi transparent 8-Bit HUD extension and removed the extension file",
+                                )
+                            };
+                            self.ui.success(msg);
+                            self.ui.print_reloads(&report);
+                        }
+                    }
+                    other => {
+                        return Err(KisekiError::other(format!(
+                            "invalid `agent hud` action {other:?}; expected on, off, or status"
                         )));
                     }
                 }

@@ -1473,6 +1473,8 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
             "agents/iterm2-visual.json",
             "agents/kitty.conf",
             "agents/opencode.json",
+            "agents/pi-hud.json",
+            "agents/pi-kiseki-hud.ts",
             "agents/pi.json",
             "agents/wezterm.lua",
             "agents/wt-profile.json",
@@ -2645,4 +2647,88 @@ fn coding_agent_phase2_pi_gemini_crush_agy_profile_and_phase3_import_end_to_end(
     assert_eq!(imported_cc["valid"], true, "{imported_cc}");
     assert_eq!(imported_cc["id"], "amber-dusk");
     assert_eq!(imported_cc["surfaceMode"], "transparent");
+}
+
+#[test]
+fn agent_auto_switch_and_pi_hud_end_to_end() {
+    let sandbox = Sandbox::new();
+    let pi_dir = sandbox.dir.path().join("pi-agent");
+    let pi_theme = pi_dir.join("themes").join("kiseki.json");
+    let pi_hud = pi_dir.join("extensions").join("kiseki-hud.ts");
+    let wt_settings = sandbox.path("wt-settings.json");
+    let env = vec![
+        ("PI_CODING_AGENT_DIR".to_string(), pi_dir.to_string_lossy().into_owned()),
+    ];
+
+    let json_env = |args: &[&str]| -> Value {
+        let mut cmd = sandbox.command();
+        cmd.args(args);
+        for (k, v) in &env {
+            cmd.env(k, v);
+        }
+        let out = cmd.output().expect("run kiseki");
+        assert!(
+            out.status.success(),
+            "kiseki {:?} failed:\nstdout: {}\nstderr: {}",
+            args,
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).expect("valid JSON")
+    };
+
+    // Terminal slot -> kyoto-sakura, Agent slot -> starlight-8bit (transparent)
+    json_env(&["use", "kyoto-sakura", "--target", "terminal", "--json"]);
+    json_env(&["agent", "targets", "--set", "pi", "--json"]);
+    json_env(&[
+        "use",
+        "starlight-8bit",
+        "--target",
+        "agent",
+        "--surface",
+        "transparent",
+        "--json",
+    ]);
+
+    // Enable Pi 8-Bit HUD extension
+    let hud_on = json_env(&["agent", "hud", "on", "--json"]);
+    assert_eq!(hud_on["enabled"], true);
+    assert!(pi_theme.exists(), "kiseki.json must be written");
+    assert!(pi_hud.exists(), "kiseki-hud.ts must be written");
+    let hud_ts = fs::read_to_string(&pi_hud).unwrap();
+    assert!(hud_ts.contains("class KisekiPixelEditor extends CustomEditor"));
+
+    // Enable in-place auto-switch -> env.ps1 wraps `pi`
+    let sw_on = json_env(&["agent", "switch", "on", "--json"]);
+    assert_eq!(sw_on["enabled"], true);
+    let env_ps1 = fs::read_to_string(sandbox.kiseki_home().join("generated/env.ps1")).unwrap();
+    assert!(env_ps1.contains("function global:pi {"));
+    assert!(env_ps1.contains("--use-theme"));
+
+    // Simulate live shell entering & leaving Pi
+    let my_pid = std::process::id().to_string();
+    let entered = json_env(&["agent", "enter", "--agent", "pi", "--pid", &my_pid, "--json"]);
+    assert_eq!(entered["action"], "switched-to-agent");
+    assert_eq!(entered["themeId"], "starlight-8bit");
+    let wt_agent = fs::read_to_string(&wt_settings).unwrap();
+    assert!(wt_agent.contains("Kiseki: Starlight 8-Bit"), "{wt_agent}");
+    assert!(wt_agent.contains("starlight-8bit"), "{wt_agent}");
+
+    let left = json_env(&["agent", "leave", "--pid", &my_pid, "--json"]);
+    assert_eq!(left["action"], "restored-terminal");
+    assert_eq!(left["themeId"], "kyoto-sakura");
+    let wt_restored = fs::read_to_string(&wt_settings).unwrap();
+    assert!(wt_restored.contains("Kiseki: Kyoto Sakura"), "{wt_restored}");
+    assert!(!sandbox.kiseki_home().join("agent-sessions.json").exists());
+
+    // Disabling HUD removes extension file cleanly
+    let hud_off = json_env(&["agent", "hud", "off", "--json"]);
+    assert_eq!(hud_off["enabled"], false);
+    assert!(!pi_hud.exists(), "kiseki-hud.ts must be removed when hud off");
+
+    // Disabling switch removes `function global:pi` from env.ps1
+    let sw_off = json_env(&["agent", "switch", "off", "--json"]);
+    assert_eq!(sw_off["enabled"], false);
+    let env_ps1_off = fs::read_to_string(sandbox.kiseki_home().join("generated/env.ps1")).unwrap();
+    assert!(!env_ps1_off.contains("function global:pi {"));
 }

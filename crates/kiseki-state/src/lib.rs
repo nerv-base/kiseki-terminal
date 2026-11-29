@@ -493,6 +493,9 @@ pub struct Config {
     /// Opt-in in-place terminal auto-switch when launching opted-in Coding Agents (`kiseki agent switch on`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub agent_auto_switch: bool,
+    /// Opt-in transparent Kiseki HUD extension for Pi Coding Agent (`kiseki agent hud on`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub agent_hud: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -517,6 +520,7 @@ impl Default for Config {
             gallery: GalleryConfig::default(),
             agent_terminal_profile: false,
             agent_auto_switch: false,
+            agent_hud: false,
         }
     }
 }
@@ -774,6 +778,7 @@ mod tests {
             agent_targets: Some(vec!["claude-code".to_string(), "opencode".to_string()]),
             agent_terminal_profile: true,
             agent_auto_switch: true,
+            agent_hud: true,
             render_only: true,
             shell_aliases: true,
             font_locked: true,

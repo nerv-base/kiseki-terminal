@@ -155,6 +155,8 @@ pub mod names {
     pub const AGENTS_CLAUDE_CODE_JSON: &str = "agents/claude-code.json";
     pub const AGENTS_CODEX_TMTHEME: &str = "agents/codex.tmTheme";
     pub const AGENTS_PI_JSON: &str = "agents/pi.json";
+    pub const AGENTS_PI_HUD_JSON: &str = "agents/pi-hud.json";
+    pub const AGENTS_PI_HUD_TS: &str = "agents/pi-kiseki-hud.ts";
     pub const AGENTS_GEMINI_CLI_JSON: &str = "agents/gemini-cli.json";
     pub const AGENTS_CRUSH_JSON: &str = "agents/crush.json";
     // Pre-compiled Coding Agent visual & shader artefacts (in-place switch & side-by-side profile)

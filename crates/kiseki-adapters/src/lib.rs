@@ -262,6 +262,8 @@ pub struct PlanOptions {
     pub agent_targets: Vec<String>,
     /// Opt-in dedicated `Kiseki Agent` terminal profile (RFC-0007 §5.3).
     pub agent_terminal_profile: bool,
+    /// Opt-in transparent Kiseki HUD extension for Pi Coding Agent.
+    pub agent_hud: bool,
 }
 
 impl Default for PlanOptions {
@@ -275,6 +277,7 @@ impl Default for PlanOptions {
             explicit_only: false,
             agent_targets: Vec::new(),
             agent_terminal_profile: false,
+            agent_hud: false,
         }
     }
 }

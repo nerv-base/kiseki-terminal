@@ -779,6 +779,9 @@ mod tests {
                 )))
                 .with_agent_hlsl(Some(include_str!(
                     "../../../themes/starlight-8bit/shaders/live.hlsl"
+                )))
+                .with_agent_logo(Some(include_str!(
+                    "../../../themes/starlight-8bit/assets/logo.txt"
                 ))),
         )
         .unwrap();

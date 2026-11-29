@@ -54,6 +54,8 @@ pub struct TransactionOptions {
     pub agent_targets: Vec<String>,
     /// Opt-in dedicated `Kiseki Agent` terminal profile (RFC-0007 §5.3).
     pub agent_terminal_profile: bool,
+    /// Opt-in transparent Kiseki HUD extension for Pi Coding Agent.
+    pub agent_hud: bool,
     pub aliases: bool,
     pub prompt_policy: PromptPolicy,
     pub allow_create_host_files: bool,
@@ -76,6 +78,7 @@ impl Default for TransactionOptions {
             explicit_only: false,
             agent_targets: Vec::new(),
             agent_terminal_profile: false,
+            agent_hud: false,
             aliases: false,
             prompt_policy: PromptPolicy::ManagedTemplate,
             allow_create_host_files: false,
@@ -97,6 +100,7 @@ impl TransactionOptions {
             explicit_only: self.explicit_only,
             agent_targets: self.agent_targets.clone(),
             agent_terminal_profile: self.agent_terminal_profile,
+            agent_hud: self.agent_hud,
         }
     }
 }

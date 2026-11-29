@@ -870,6 +870,22 @@ impl PiAdapter {
         }
         Some(Self::pi_dir(platform)?.join("themes").join("kiseki.json"))
     }
+
+    fn hud_path(platform: &dyn Platform) -> Option<PathBuf> {
+        if let Some(explicit) = platform
+            .env_var("KISEKI_PI_HUD_FILE")
+            .filter(|v| !v.trim().is_empty())
+        {
+            return Some(PathBuf::from(explicit));
+        }
+        if platform
+            .env_var("KISEKI_PI_THEME_FILE")
+            .is_some_and(|v| !v.trim().is_empty())
+        {
+            return None;
+        }
+        Some(Self::pi_dir(platform)?.join("extensions").join("kiseki-hud.ts"))
+    }
 }
 
 impl Adapter for PiAdapter {
@@ -884,6 +900,12 @@ impl Adapter for PiAdapter {
             .as_deref()
             .map(|p| platform.inspect(p))
             .unwrap_or(PathKind::Missing);
+        let extra_config_paths = Self::hud_path(platform)
+            .map(|hud| {
+                let kind = platform.inspect(&hud);
+                vec![(hud, kind)]
+            })
+            .unwrap_or_default();
         let dir_exists = Self::pi_dir(platform).is_some_and(|dir| platform.exists(&dir));
         let installed = platform.which("pi").is_some() || path_kind != PathKind::Missing || dir_exists;
         Ok(DetectionReport {
@@ -891,24 +913,47 @@ impl Adapter for PiAdapter {
             version: None,
             config_path,
             path_kind,
-            extra_config_paths: Vec::new(),
+            extra_config_paths,
             active_in_session: false,
-            notes: vec!["Coding Agent TUI: select `kiseki-*` in Pi `/theme` (native \"\" transparency)".to_string()],
+            notes: vec!["Coding Agent TUI: select `kiseki` in Pi `/settings` → Theme (or `pi --use-theme kiseki`, native hot-reload & \"\" transparency)".to_string()],
         })
     }
 
     fn capabilities(&self, _d: &DetectionReport, _e: &EnvContext) -> CapabilityFlags {
-        CapabilityFlags::TRUECOLOR
+        CapabilityFlags::TRUECOLOR | CapabilityFlags::HOT_RELOAD_WATCH
     }
 
     fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
-        Ok(plan_agent_drop_in_theme(
+        let mut plan = plan_agent_drop_in_theme(
             self.id(),
             artifact_names::AGENTS_PI_JSON,
             ctx,
             detection,
-            "run `/theme` in Pi Coding Agent and pick the `kiseki-*` theme",
-        ))
+            "open `/settings` → Theme in Pi Coding Agent and select `kiseki` (or launch `pi --use-theme kiseki`)",
+        );
+        if ctx.options.allows_agent_host_write(self.id()) {
+            plan.add_generated(ctx.artifacts, artifact_names::AGENTS_PI_HUD_JSON);
+            plan.add_generated(ctx.artifacts, artifact_names::AGENTS_PI_HUD_TS);
+            if ctx.options.host_writes_allowed(ctx.env) {
+                if let Some((hud_target, hud_kind)) = detection.extra_config_paths.first() {
+                    if ctx.options.agent_hud {
+                        if hud_kind.is_writable() {
+                            if let Some(content) = ctx.artifacts.get(artifact_names::AGENTS_PI_HUD_TS) {
+                                plan.push(FileOperation::WriteHostFile {
+                                    target: hud_target.clone(),
+                                    content: content.to_string(),
+                                });
+                            }
+                        }
+                    } else if *hud_kind != PathKind::Missing && hud_kind.is_writable() {
+                        plan.push(FileOperation::RemoveHostFile {
+                            target: hud_target.clone(),
+                        });
+                    }
+                }
+            }
+        }
+        Ok(plan)
     }
 
     fn validate(&self, plan: &AdapterPlan, _pl: &dyn Platform) -> Result<ValidationReport> {
@@ -933,7 +978,15 @@ impl Adapter for PiAdapter {
     }
 
     fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
-        Ok(plan_drop_in_unhook(self.id(), detection))
+        let mut plan = plan_drop_in_unhook(self.id(), detection);
+        for (extra, kind) in &detection.extra_config_paths {
+            if *kind != PathKind::Missing {
+                plan.push(FileOperation::RemoveHostFile {
+                    target: extra.clone(),
+                });
+            }
+        }
+        Ok(plan)
     }
 }
 
@@ -1785,5 +1838,96 @@ mod agent_tests {
         assert!(restored.contains("\"selectedAuthType\""));
         assert!(restored.contains("\"UserTheme\""));
         assert!(!restored.contains("\"Kiseki\""));
+    }
+
+    #[test]
+    fn pi_adapter_deploys_and_removes_optional_hud_extension() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = MockPlatform::new(dir.path());
+        let pi_dir = dir.path().join("pi-agent");
+        platform.set_env("PI_CODING_AGENT_DIR", &pi_dir.to_string_lossy());
+        let env = EnvContext::default();
+
+        let pack = ThemePack {
+            manifest: serde_json::from_str(include_str!(
+                "../../../themes/starlight-8bit/manifest.json"
+            ))
+            .unwrap(),
+            tokens: serde_json::from_str(include_str!(
+                "../../../themes/starlight-8bit/tokens.json"
+            ))
+            .unwrap(),
+        };
+        let theme = ResolvedTheme::from_pack(&pack, RenderingProfile::Static);
+        let output = compile(&CompileInput::new(
+            &theme,
+            CompileOptions::new(platform.paths().config_dir(), dir.path()),
+        ))
+        .unwrap();
+
+        let adapter = PiAdapter;
+        let expected_theme = pi_dir.join("themes").join("kiseki.json");
+        let expected_hud = pi_dir.join("extensions").join("kiseki-hud.ts");
+
+        // 1. agent_hud = true deploys both theme and extension
+        let opts_on = PlanOptions {
+            agent_targets: vec!["pi".to_string()],
+            agent_hud: true,
+            ..PlanOptions::default()
+        };
+        let ctx_on = PlanContext {
+            theme: &theme,
+            artifacts: &output.artifacts,
+            env: &env,
+            paths: platform.paths(),
+            options: &opts_on,
+        };
+        let det = adapter.detect(&env, &platform).unwrap();
+        let caps = adapter.capabilities(&det, &env);
+        let plan_on = adapter.plan(&ctx_on, &det, caps).unwrap();
+        assert!(plan_on.operations.iter().any(|op| matches!(
+            op,
+            FileOperation::WriteHostFile { target, .. } if target == &expected_theme
+        )));
+        assert!(plan_on.operations.iter().any(|op| matches!(
+            op,
+            FileOperation::WriteHostFile { target, .. } if target == &expected_hud
+        )));
+
+        // 2. agent_hud = false removes existing extension while keeping theme
+        std::fs::create_dir_all(expected_hud.parent().unwrap()).unwrap();
+        std::fs::write(&expected_hud, b"// hud").unwrap();
+        let det_existing = adapter.detect(&env, &platform).unwrap();
+        let opts_off = PlanOptions {
+            agent_targets: vec!["pi".to_string()],
+            agent_hud: false,
+            ..PlanOptions::default()
+        };
+        let ctx_off = PlanContext {
+            theme: &theme,
+            artifacts: &output.artifacts,
+            env: &env,
+            paths: platform.paths(),
+            options: &opts_off,
+        };
+        let plan_off = adapter.plan(&ctx_off, &det_existing, caps).unwrap();
+        assert!(plan_off.operations.iter().any(|op| matches!(
+            op,
+            FileOperation::RemoveHostFile { target } if target == &expected_hud
+        )));
+
+        // 3. plan_unhook removes both theme and HUD extension
+        std::fs::create_dir_all(expected_theme.parent().unwrap()).unwrap();
+        std::fs::write(&expected_theme, b"{}").unwrap();
+        let det_both = adapter.detect(&env, &platform).unwrap();
+        let unhook = adapter.plan_unhook(&det_both, platform.paths()).unwrap();
+        assert!(unhook.operations.iter().any(|op| matches!(
+            op,
+            FileOperation::RemoveHostFile { target } if target == &expected_theme
+        )));
+        assert!(unhook.operations.iter().any(|op| matches!(
+            op,
+            FileOperation::RemoveHostFile { target } if target == &expected_hud
+        )));
     }
 }

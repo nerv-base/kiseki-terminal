@@ -216,6 +216,8 @@ pub struct CompileInput<'a> {
     pub agent_glsl_template: Option<&'a str>,
     /// Contents of the independent Coding Agent theme's `shaders/live.hlsl`.
     pub agent_hlsl_template: Option<&'a str>,
+    /// Contents of the independent Coding Agent theme's `assets/logo.txt`.
+    pub agent_logo_text: Option<&'a str>,
 }
 
 impl<'a> CompileInput<'a> {
@@ -229,6 +231,7 @@ impl<'a> CompileInput<'a> {
             logo_text: None,
             agent_glsl_template: None,
             agent_hlsl_template: None,
+            agent_logo_text: None,
         }
     }
 
@@ -259,6 +262,11 @@ impl<'a> CompileInput<'a> {
 
     pub fn with_agent_hlsl(mut self, template: Option<&'a str>) -> Self {
         self.agent_hlsl_template = template;
+        self
+    }
+
+    pub fn with_agent_logo(mut self, logo: Option<&'a str>) -> Self {
+        self.agent_logo_text = logo;
         self
     }
 }
@@ -506,6 +514,11 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
     // --- Coding Agent TUI artefacts (RFC-0007 §7) ------------------------
     let agent_theme = input.agent_theme.unwrap_or(theme);
     let same_agent_theme = std::ptr::eq(agent_theme, theme);
+    let agent_logo = if same_agent_theme {
+        input.logo_text
+    } else {
+        input.agent_logo_text
+    };
     let opencode_json = tier2::render_opencode(agent_theme);
     artifacts.insert(artifact::names::OPENCODE_JSON, opencode_json.clone())?;
     artifacts.insert(artifact::names::AGENTS_OPENCODE_JSON, opencode_json)?;
@@ -520,6 +533,14 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
     artifacts.insert(
         artifact::names::AGENTS_PI_JSON,
         tier2::render_pi(agent_theme),
+    )?;
+    artifacts.insert(
+        artifact::names::AGENTS_PI_HUD_JSON,
+        tier2::render_pi_hud_json(agent_theme, agent_logo),
+    )?;
+    artifacts.insert(
+        artifact::names::AGENTS_PI_HUD_TS,
+        tier2::render_pi_hud_extension(&options.config_dir),
     )?;
     artifacts.insert(
         artifact::names::AGENTS_GEMINI_CLI_JSON,

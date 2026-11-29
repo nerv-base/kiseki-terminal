@@ -121,6 +121,12 @@ fn localize_root_zh(cmd: Command) -> Command {
                             a.help("操作：`on` 开启、`off` 关闭或 `status` 查看当前状态与活跃会话（默认 status）")
                         })
                 })
+                .mut_subcommand("hud", |c| {
+                    c.about("开关 Pi Coding Agent 可选透明 8-Bit 像素 HUD 扩展")
+                        .mut_arg("action", |a| {
+                            a.help("操作：`on` 开启、`off` 关闭或 `status` 查看状态与扩展路径（默认 status）")
+                        })
+                })
                 .mut_subcommand("enter", |c| {
                     c.about("内部命令：进入 Coding Agent 会话并将当前终端就地切换为 Agent 主题")
                         .mut_arg("agent", |a| a.help("目标 Coding Agent 适配器 ID（例如 `pi`）"))
