@@ -272,30 +272,58 @@ impl Platform for SystemPlatform {
     }
 
     fn process_alive(&self, pid: u32) -> bool {
-        if cfg!(target_os = "linux") {
+        if pid == 0 {
+            return false;
+        }
+        #[cfg(target_os = "linux")]
+        {
             return Path::new("/proc").join(pid.to_string()).exists();
         }
-        if cfg!(target_os = "windows") {
-            let output = std::process::Command::new("tasklist")
-                .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
-                .output();
-            let needle = format!(",\"{pid}\",");
-            return output
-                .map(|output| {
-                    output.status.success()
-                        && String::from_utf8_lossy(&output.stdout).contains(&needle)
-                })
-                .unwrap_or(false);
+        #[cfg(target_os = "windows")]
+        {
+            const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+            const STILL_ACTIVE: u32 = 259;
+            const ERROR_ACCESS_DENIED: u32 = 5;
+
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn OpenProcess(
+                    dw_desired_access: u32,
+                    b_inherit_handle: i32,
+                    dw_process_id: u32,
+                ) -> *mut std::ffi::c_void;
+                fn GetExitCodeProcess(
+                    h_process: *mut std::ffi::c_void,
+                    lp_exit_code: *mut u32,
+                ) -> i32;
+                fn CloseHandle(h_object: *mut std::ffi::c_void) -> i32;
+                fn GetLastError() -> u32;
+            }
+
+            // SAFETY: Win32 handle lifecycle is strictly paired with `CloseHandle`.
+            unsafe {
+                let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if handle.is_null() {
+                    return GetLastError() == ERROR_ACCESS_DENIED;
+                }
+                let mut exit_code: u32 = 0;
+                let ok = GetExitCodeProcess(handle, &mut exit_code);
+                let _ = CloseHandle(handle);
+                return ok != 0 && exit_code == STILL_ACTIVE;
+            }
         }
-        // `kill -0` never delivers a signal; it only probes existence.
-        std::process::Command::new("kill")
-            .arg("-0")
-            .arg(pid.to_string())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false)
+        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        {
+            // `kill -0` never delivers a signal; it only probes existence.
+            std::process::Command::new("kill")
+                .arg("-0")
+                .arg(pid.to_string())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map(|status| status.success())
+                .unwrap_or(false)
+        }
     }
 
     fn now_rfc3339(&self) -> String {

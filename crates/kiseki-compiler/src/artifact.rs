@@ -157,6 +157,13 @@ pub mod names {
     pub const AGENTS_PI_JSON: &str = "agents/pi.json";
     pub const AGENTS_GEMINI_CLI_JSON: &str = "agents/gemini-cli.json";
     pub const AGENTS_CRUSH_JSON: &str = "agents/crush.json";
+    // Pre-compiled Coding Agent visual & shader artefacts (in-place switch & side-by-side profile)
+    pub const AGENTS_SHADER_GLSL: &str = "agents/active.glsl";
+    pub const AGENTS_SHADER_HLSL: &str = "agents/active.hlsl";
+    pub const AGENTS_WT_VISUAL: &str = "agents/wt-visual.json";
+    pub const AGENTS_GHOSTTY_CONF: &str = "agents/ghostty.conf";
+    pub const AGENTS_ALACRITTY_TOML: &str = "agents/alacritty.toml";
+    pub const AGENTS_ITERM2_VISUAL_JSON: &str = "agents/iterm2-visual.json";
     // Optional same-screen `Kiseki Agent` terminal profile artefacts (RFC-0007 §5.3)
     pub const AGENTS_WT_PROFILE_JSON: &str = "agents/wt-profile.json";
     pub const AGENTS_ITERM2_PROFILE_JSON: &str = "agents/iterm2-profile.json";

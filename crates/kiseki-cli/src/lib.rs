@@ -4,6 +4,7 @@
 //! `--json` form for scripts. Interactive selection and the init wizard are
 //! delegated to `kiseki-tui`.
 
+pub mod agent_switch;
 pub mod deps_install;
 pub mod help_i18n;
 pub mod release_net;
@@ -189,6 +190,31 @@ pub enum AgentCommand {
     Profile {
         /// Action: `on`, `off`, or `status` (omit to view current status & generated profile paths).
         action: Option<String>,
+    },
+    /// Enable, disable, or inspect in-place terminal auto-switching when launching opted-in Coding Agents.
+    Switch {
+        /// Action: `on`, `off`, or `status` (omit to view current auto-switch state and active sessions).
+        action: Option<String>,
+    },
+    /// Internal: switch the active terminal in place to the Coding Agent theme for a shell session.
+    #[command(hide = true)]
+    Enter {
+        /// Coding Agent adapter ID entering an interactive session (for example `pi`).
+        #[arg(long)]
+        agent: Option<String>,
+        /// Owning shell PID used for multi-tab reference counting and crash recovery.
+        #[arg(long)]
+        pid: Option<u32>,
+    },
+    /// Internal: release a Coding Agent session lease and restore the terminal theme when the last session exits.
+    #[command(hide = true)]
+    Leave {
+        /// Owning shell PID leaving the Coding Agent session.
+        #[arg(long)]
+        pid: Option<u32>,
+        /// Prune exited session PIDs without removing a specific PID.
+        #[arg(long)]
+        prune: bool,
     },
 }
 
@@ -1161,12 +1187,6 @@ impl App {
         (dirs, inventory)
     }
 
-    fn font_families(&self, theme: &ResolvedTheme) -> Vec<String> {
-        let (_, inventory) = self.font_inventory();
-        let statuses = font_status(&theme.typography.families, &inventory, self.platform.os());
-        kiseki_platform::config_families(&statuses)
-    }
-
     fn compile_theme_with_donors(
         &self,
         loaded: &kiseki_pkg::LoadedTheme,
@@ -1199,7 +1219,11 @@ impl App {
         donors: &BTreeMap<ThemeId, kiseki_pkg::LoadedTheme>,
         shader_validated_for_profile: bool,
     ) -> Result<kiseki_compiler::CompileOutput> {
-        let families = self.font_families(theme);
+        let (_, inventory) = self.font_inventory();
+        let families = {
+            let statuses = font_status(&theme.typography.families, &inventory, self.platform.os());
+            kiseki_platform::config_families(&statuses)
+        };
         // `kiseki compose` may donate the atmosphere (wallpaper + shaders) and
         // the overrides (logo) from other themes. The resolved theme already
         // names the donor's assets, so the compile options must point at the
@@ -1217,12 +1241,50 @@ impl App {
             Some(donor) => donor.logo.clone(),
             None => loaded.logo.clone(),
         };
+
+        // Resolve independent Coding Agent pack assets, fonts and shaders.
+        let mut agent_theme_root: Option<PathBuf> = None;
+        let mut agent_atmosphere_dir: Option<PathBuf> = None;
+        let mut agent_font_families: Vec<String> = Vec::new();
+        let mut agent_glsl: Option<String> = None;
+        let mut agent_hlsl: Option<String> = None;
+        if let Some(ag) = agent_theme {
+            if ag.id != theme.id || state.agent.mode == AgentSlotMode::Independent {
+                let ag_statuses = font_status(&ag.typography.families, &inventory, self.platform.os());
+                agent_font_families = kiseki_platform::config_families(&ag_statuses);
+                let ag_loaded = if ag.id == loaded.pack.manifest.id {
+                    None
+                } else {
+                    self.load_theme_for_profile(&ag.id, ag.profile).ok()
+                };
+                let ag_pack_ref = ag_loaded.as_ref().unwrap_or(loaded);
+                agent_theme_root = Some(ag_pack_ref.root.clone());
+
+                let ag_atmo_donor = state
+                    .agent
+                    .composition
+                    .atmosphere
+                    .as_ref()
+                    .and_then(|id| self.load_theme_for_profile(id, ag.profile).ok());
+
+                if let Some(donor) = ag_atmo_donor.as_ref() {
+                    agent_atmosphere_dir = Some(donor.root.clone());
+                    agent_glsl = donor.glsl.clone();
+                    agent_hlsl = donor.hlsl.clone();
+                } else {
+                    agent_glsl = ag_pack_ref.glsl.clone();
+                    agent_hlsl = ag_pack_ref.hlsl.clone();
+                }
+            }
+        }
+
         let macos_font_scale = self.platform.os() == kiseki_types::OsKind::MacOs
             && state.typography.size_override_pt.is_none();
         let skip_shader_validation = shader_validated_for_profile
             && composition.atmosphere.is_none()
             && composition.palette.is_none()
             && state.rendering.bg_opacity_override.is_none();
+        let switch_targets = self.config.agent_targets.clone().unwrap_or_default();
         let mut options = CompileOptions::new(self.paths.config_dir(), loaded.root.clone())
             .with_prompt_policy(self.config.prompt_policy)
             .with_aliases(self.config.shell_aliases)
@@ -1230,7 +1292,12 @@ impl App {
             .with_macos_font_scale(macos_font_scale)
             .with_atmosphere_dir(atmosphere_dir)
             .with_overrides_dir(overrides_dir)
-            .with_skip_shader_validation(skip_shader_validation);
+            .with_skip_shader_validation(skip_shader_validation)
+            .with_agent_theme_root(agent_theme_root)
+            .with_agent_atmosphere_dir(agent_atmosphere_dir)
+            .with_agent_font_families(agent_font_families)
+            .with_agent_auto_switch(self.config.agent_auto_switch)
+            .with_agent_switch_targets(switch_targets);
         if self.platform.os() == kiseki_types::OsKind::Windows {
             options.windows_vendor_bin = Some(deps::installer_bin(&self.platform));
         }
@@ -1239,7 +1306,9 @@ impl App {
                 .with_agent_theme(agent_theme)
                 .with_glsl(glsl.as_deref())
                 .with_hlsl(hlsl.as_deref())
-                .with_logo(logo.as_deref()),
+                .with_logo(logo.as_deref())
+                .with_agent_glsl(agent_glsl.as_deref())
+                .with_agent_hlsl(agent_hlsl.as_deref()),
         )
     }
 
@@ -1348,6 +1417,7 @@ impl App {
                 TargetStatus::Applied | TargetStatus::Skipped | TargetStatus::DryRun => false,
             });
         if !self.dry_run && !blocked {
+            let _ = agent_switch::reset_after_terminal_apply(&self.platform, &self.paths);
             self.state = Some(report.state.clone());
         }
         if !self.config.render_only && !self.render_only && !self.dry_run {
@@ -2342,6 +2412,218 @@ impl App {
                             "invalid `agent profile` action {other:?}; expected on, off, or status"
                         )));
                     }
+                }
+            }
+            AgentCommand::Switch { action } => {
+                let mode = action
+                    .as_deref()
+                    .map(|s| s.trim().to_ascii_lowercase())
+                    .unwrap_or_else(|| "status".to_string());
+                let state = self.state_or_initial();
+                let targets = self.config.agent_targets.clone().unwrap_or_default();
+                let live_sessions = agent_switch::active_live_sessions(&self.platform, &self.paths);
+                match mode.as_str() {
+                    "status" => {
+                        if self.json {
+                            self.emit_json(json!({
+                                "enabled": self.config.agent_auto_switch,
+                                "agentTargets": targets,
+                                "terminalTheme": state.active_theme,
+                                "agentMode": state.agent.mode.as_str(),
+                                "agentTheme": state.agent.effective_theme(&state.active_theme),
+                                "activeSessions": live_sessions,
+                            }));
+                        } else {
+                            self.ui.header(lang.pick(
+                                "Coding Agent 就地自动切换终端主题",
+                                "Coding Agent In-Place Terminal Auto-Switch",
+                            ));
+                            self.ui.kv(
+                                lang.pick("自动切换", "Auto-Switch"),
+                                if self.config.agent_auto_switch {
+                                    lang.pick("已开启（启动目标 Agent 时当前终端就地切至 Agent 主题，退出自动恢复）", "enabled (morphs terminal in place when entering opted-in agent, restores on exit)")
+                                } else {
+                                    lang.pick("关闭（运行 `kiseki agent switch on` 开启）", "disabled (run `kiseki agent switch on` to enable)")
+                                },
+                            );
+                            self.ui.kv(
+                                lang.pick("终端主题", "Terminal Theme"),
+                                state.active_theme.as_str(),
+                            );
+                            self.ui.kv(
+                                lang.pick("Agent 主题", "Agent Theme"),
+                                &format!(
+                                    "{} ({})",
+                                    state.agent.effective_theme(&state.active_theme),
+                                    state.agent.mode.as_str()
+                                ),
+                            );
+                            self.ui.kv(
+                                lang.pick("托管目标", "Wrapped Targets"),
+                                &if targets.is_empty() {
+                                    lang.pick("无（请先运行 `kiseki agent targets`）", "none (run `kiseki agent targets`)").to_string()
+                                } else {
+                                    targets.join(", ")
+                                },
+                            );
+                            self.ui.kv(
+                                lang.pick("活跃会话", "Active Sessions"),
+                                &live_sessions.len().to_string(),
+                            );
+                        }
+                    }
+                    "on" | "enable" | "true" | "off" | "disable" | "false" => {
+                        let enable = matches!(mode.as_str(), "on" | "enable" | "true");
+                        self.config.agent_auto_switch = enable;
+                        self.save_config()?;
+                        if !enable && !self.dry_run {
+                            let _ = agent_switch::leave_session(
+                                &self.platform,
+                                &self.paths,
+                                &self.config,
+                                &state,
+                                None,
+                                false,
+                            );
+                        }
+                        let (report, resolved) = self.sync_agent_slot(
+                            state.clone(),
+                            if enable { "agent switch on" } else { "agent switch off" },
+                            &targets,
+                        )?;
+                        if self.json {
+                            self.emit_json(json!({
+                                "enabled": enable,
+                                "agentTargets": targets,
+                                "terminalTheme": state.active_theme,
+                                "agentTheme": theme_json(&resolved),
+                                "transaction": transaction_json(&report),
+                            }));
+                        } else {
+                            let msg = if enable {
+                                lang.pick(
+                                    "已开启 Coding Agent 就地自动切换（已更新 env.* 并递增 state.gen，当前终端下一次提示符自动生效）",
+                                    "Enabled in-place Coding Agent auto-switch (updated env.* & bumped state.gen; active on your next shell prompt)",
+                                )
+                            } else {
+                                lang.pick(
+                                    "已关闭 Coding Agent 就地自动切换（Shell 包装函数将在下一次提示符自动清理）",
+                                    "Disabled in-place Coding Agent auto-switch (shell wrappers will be removed on your next prompt)",
+                                )
+                            };
+                            self.ui.success(msg);
+                            if enable && targets.is_empty() {
+                                self.ui.warn(lang.pick(
+                                    "尚未勾选任何目标 Coding Agent，请运行 `kiseki agent targets` 勾选（例如 pi）",
+                                    "No Coding Agent targets selected yet; run `kiseki agent targets` (for example `pi`)",
+                                ));
+                            }
+                            self.ui.print_reloads(&report);
+                        }
+                    }
+                    other => {
+                        return Err(KisekiError::other(format!(
+                            "invalid `agent switch` action {other:?}; expected on, off, or status"
+                        )));
+                    }
+                }
+            }
+            AgentCommand::Enter { agent, pid } => {
+                let state = self.state_or_initial();
+                let agent_name = agent.as_deref().unwrap_or("agent");
+                let owner_pid = pid.unwrap_or_else(std::process::id);
+                // Ensure pre-compiled agent visuals exist if switching for the first time.
+                if state.agent.mode == AgentSlotMode::Independent
+                    && state.agent.effective_theme(&state.active_theme) != &state.active_theme
+                    && (!self
+                        .platform
+                        .exists(&self.paths.generated(kiseki_compiler::artifact_names::AGENTS_WT_VISUAL))
+                        || !self.platform.exists(
+                            &self.paths.generated(kiseki_compiler::artifact_names::AGENTS_GHOSTTY_CONF),
+                        ))
+                    && !self.dry_run
+                {
+                    let targets = self.config.agent_targets.clone().unwrap_or_default();
+                    let _ = self.sync_agent_slot(state.clone(), "agent enter (warmup)", &targets);
+                }
+                let outcome = agent_switch::enter_session(
+                    &self.platform,
+                    &self.paths,
+                    &self.config,
+                    &state,
+                    agent_name,
+                    owner_pid,
+                    self.dry_run,
+                )?;
+                if self.json {
+                    self.emit_json(match outcome {
+                        agent_switch::SwitchOutcome::NoOp { reason } => {
+                            json!({ "action": "noop", "reason": reason })
+                        }
+                        agent_switch::SwitchOutcome::SwitchedToAgent {
+                            theme_id,
+                            active_sessions,
+                            terminal_updated,
+                        } => json!({
+                            "action": "switched-to-agent",
+                            "themeId": theme_id,
+                            "activeSessions": active_sessions,
+                            "terminalUpdated": terminal_updated,
+                        }),
+                        agent_switch::SwitchOutcome::KeptAgent { active_sessions } => json!({
+                            "action": "kept-agent",
+                            "activeSessions": active_sessions,
+                        }),
+                        agent_switch::SwitchOutcome::RestoredTerminal {
+                            theme_id,
+                            terminal_updated,
+                        } => json!({
+                            "action": "restored-terminal",
+                            "themeId": theme_id,
+                            "terminalUpdated": terminal_updated,
+                        }),
+                    });
+                }
+            }
+            AgentCommand::Leave { pid, prune } => {
+                let state = self.state_or_initial();
+                let target_pid = if prune { None } else { pid };
+                let outcome = agent_switch::leave_session(
+                    &self.platform,
+                    &self.paths,
+                    &self.config,
+                    &state,
+                    target_pid,
+                    self.dry_run,
+                )?;
+                if self.json {
+                    self.emit_json(match outcome {
+                        agent_switch::SwitchOutcome::NoOp { reason } => {
+                            json!({ "action": "noop", "reason": reason })
+                        }
+                        agent_switch::SwitchOutcome::KeptAgent { active_sessions } => json!({
+                            "action": "kept-agent",
+                            "activeSessions": active_sessions,
+                        }),
+                        agent_switch::SwitchOutcome::RestoredTerminal {
+                            theme_id,
+                            terminal_updated,
+                        } => json!({
+                            "action": "restored-terminal",
+                            "themeId": theme_id,
+                            "terminalUpdated": terminal_updated,
+                        }),
+                        agent_switch::SwitchOutcome::SwitchedToAgent {
+                            theme_id,
+                            active_sessions,
+                            terminal_updated,
+                        } => json!({
+                            "action": "switched-to-agent",
+                            "themeId": theme_id,
+                            "activeSessions": active_sessions,
+                            "terminalUpdated": terminal_updated,
+                        }),
+                    });
                 }
             }
         }

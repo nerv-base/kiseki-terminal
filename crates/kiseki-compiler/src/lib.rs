@@ -64,6 +64,20 @@ pub struct CompileOptions {
     /// Skip redundant `naga` validation inside `compile` when the caller
     /// already validated the exact `(theme, profile)` shader templates.
     pub skip_shader_validation: bool,
+    /// Directory containing the independent Coding Agent theme pack when the
+    /// agent slot differs from the terminal slot. Defaults to [`Self::theme_root`].
+    pub agent_theme_root: Option<PathBuf>,
+    /// Directory that supplies L3 atmosphere assets (wallpaper, shaders) for
+    /// the independent Coding Agent slot. Defaults to [`Self::agent_theme_root`].
+    pub agent_atmosphere_dir: Option<PathBuf>,
+    /// Resolved font families for the independent Coding Agent theme. Empty
+    /// falls back to the agent theme's declared typography families.
+    pub agent_font_families: Vec<String>,
+    /// Whether opt-in Coding Agent shell auto-switch wrappers (`kiseki agent switch on`)
+    /// are emitted into `generated/env.*`.
+    pub agent_auto_switch: bool,
+    /// Opted-in Coding Agent IDs wrapped when `agent_auto_switch` is true.
+    pub agent_switch_targets: Vec<String>,
 }
 
 impl CompileOptions {
@@ -79,11 +93,41 @@ impl CompileOptions {
             font_families: Vec::new(),
             macos_font_scale: false,
             skip_shader_validation: false,
+            agent_theme_root: None,
+            agent_atmosphere_dir: None,
+            agent_font_families: Vec::new(),
+            agent_auto_switch: false,
+            agent_switch_targets: Vec::new(),
         }
     }
 
     pub fn with_skip_shader_validation(mut self, skip: bool) -> Self {
         self.skip_shader_validation = skip;
+        self
+    }
+
+    pub fn with_agent_theme_root(mut self, dir: Option<PathBuf>) -> Self {
+        self.agent_theme_root = dir;
+        self
+    }
+
+    pub fn with_agent_atmosphere_dir(mut self, dir: Option<PathBuf>) -> Self {
+        self.agent_atmosphere_dir = dir;
+        self
+    }
+
+    pub fn with_agent_font_families(mut self, families: Vec<String>) -> Self {
+        self.agent_font_families = families;
+        self
+    }
+
+    pub fn with_agent_auto_switch(mut self, enabled: bool) -> Self {
+        self.agent_auto_switch = enabled;
+        self
+    }
+
+    pub fn with_agent_switch_targets(mut self, targets: Vec<String>) -> Self {
+        self.agent_switch_targets = targets;
         self
     }
 
@@ -129,11 +173,27 @@ impl CompileOptions {
         self.overrides_dir.as_deref().unwrap_or(&self.theme_root)
     }
 
+    /// Root that owns the independent Coding Agent theme's wallpaper and shaders.
+    pub fn agent_atmosphere_root(&self) -> &std::path::Path {
+        self.agent_atmosphere_dir
+            .as_deref()
+            .or(self.agent_theme_root.as_deref())
+            .unwrap_or(&self.theme_root)
+    }
+
     fn effective_families(&self, theme: &ResolvedTheme) -> Vec<String> {
         if self.font_families.is_empty() {
             theme.typography.families.clone()
         } else {
             self.font_families.clone()
+        }
+    }
+
+    fn effective_agent_families(&self, agent_theme: &ResolvedTheme) -> Vec<String> {
+        if self.agent_font_families.is_empty() {
+            agent_theme.typography.families.clone()
+        } else {
+            self.agent_font_families.clone()
         }
     }
 }
@@ -152,6 +212,10 @@ pub struct CompileInput<'a> {
     pub hlsl_template: Option<&'a str>,
     /// Contents of `assets/logo.txt`, when the theme ships one.
     pub logo_text: Option<&'a str>,
+    /// Contents of the independent Coding Agent theme's `shaders/live.glsl`.
+    pub agent_glsl_template: Option<&'a str>,
+    /// Contents of the independent Coding Agent theme's `shaders/live.hlsl`.
+    pub agent_hlsl_template: Option<&'a str>,
 }
 
 impl<'a> CompileInput<'a> {
@@ -163,6 +227,8 @@ impl<'a> CompileInput<'a> {
             glsl_template: None,
             hlsl_template: None,
             logo_text: None,
+            agent_glsl_template: None,
+            agent_hlsl_template: None,
         }
     }
 
@@ -183,6 +249,16 @@ impl<'a> CompileInput<'a> {
 
     pub fn with_logo(mut self, logo: Option<&'a str>) -> Self {
         self.logo_text = logo;
+        self
+    }
+
+    pub fn with_agent_glsl(mut self, template: Option<&'a str>) -> Self {
+        self.agent_glsl_template = template;
+        self
+    }
+
+    pub fn with_agent_hlsl(mut self, template: Option<&'a str>) -> Self {
+        self.agent_hlsl_template = template;
         self
     }
 }
@@ -345,33 +421,54 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
     )?;
 
     // --- shell environments ---------------------------------------------
-    let zsh = shell::env_zsh(theme, &options.config_dir, options.prompt_policy, options.aliases);
+    let switch_targets: &[String] = if options.agent_auto_switch {
+        &options.agent_switch_targets
+    } else {
+        &[]
+    };
+    let zsh = shell::env_zsh_with_agent_switch(
+        theme,
+        &options.config_dir,
+        options.prompt_policy,
+        options.aliases,
+        switch_targets,
+    );
     diagnostics.extend(shell::lint_shell_artifacts(&zsh));
     artifacts.insert(artifact::names::ENV_ZSH, zsh)?;
 
-    let bash = shell::env_bash(theme, &options.config_dir, options.prompt_policy, options.aliases);
+    let bash = shell::env_bash_with_agent_switch(
+        theme,
+        &options.config_dir,
+        options.prompt_policy,
+        options.aliases,
+        switch_targets,
+    );
     diagnostics.extend(shell::lint_shell_artifacts(&bash));
     artifacts.insert(artifact::names::ENV_BASH, bash)?;
 
-    let fish = shell::env_fish(theme, &options.config_dir, options.prompt_policy, options.aliases);
+    let fish = shell::env_fish_with_agent_switch(
+        theme,
+        &options.config_dir,
+        options.prompt_policy,
+        options.aliases,
+        switch_targets,
+    );
     diagnostics.extend(shell::lint_shell_artifacts(&fish));
     artifacts.insert(artifact::names::ENV_FISH, fish)?;
 
-    let ps1 = match options.windows_vendor_bin.as_deref() {
-        Some(vendor_bin) => shell::env_ps1_with_vendor(
-            theme,
-            &options.config_dir,
-            options.prompt_policy,
-            options.aliases,
-            vendor_bin,
-        ),
-        None => shell::env_ps1(
-            theme,
-            &options.config_dir,
-            options.prompt_policy,
-            options.aliases,
-        ),
-    };
+    let default_vendor_bin = options.config_dir.join("vendor/bin");
+    let vendor_bin = options
+        .windows_vendor_bin
+        .as_deref()
+        .unwrap_or(&default_vendor_bin);
+    let ps1 = shell::env_ps1_with_options(
+        theme,
+        &options.config_dir,
+        options.prompt_policy,
+        options.aliases,
+        vendor_bin,
+        switch_targets,
+    );
     diagnostics.extend(shell::lint_shell_artifacts(&ps1));
     artifacts.insert(artifact::names::ENV_PS1, ps1)?;
 
@@ -408,6 +505,7 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
 
     // --- Coding Agent TUI artefacts (RFC-0007 §7) ------------------------
     let agent_theme = input.agent_theme.unwrap_or(theme);
+    let same_agent_theme = std::ptr::eq(agent_theme, theme);
     let opencode_json = tier2::render_opencode(agent_theme);
     artifacts.insert(artifact::names::OPENCODE_JSON, opencode_json.clone())?;
     artifacts.insert(artifact::names::AGENTS_OPENCODE_JSON, opencode_json)?;
@@ -432,20 +530,105 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         tier2::render_crush(agent_theme),
     )?;
 
-    // --- Optional side-by-side `Kiseki Agent` terminal profile artefacts (RFC-0007 §5.3) ---
-    let agent_families = options.effective_families(agent_theme);
-    let agent_wallpaper = if std::ptr::eq(agent_theme, theme) {
+    // --- Coding Agent visual & side-by-side profile artefacts (RFC-0007 §5.3) ---
+    let agent_families = if same_agent_theme {
+        families.clone()
+    } else {
+        options.effective_agent_families(agent_theme)
+    };
+    let agent_wallpaper = if same_agent_theme {
         wallpaper.clone()
     } else {
         agent_theme
             .wallpaper_path()
-            .map(|path| join_relative(options.atmosphere_root(), path))
+            .map(|path| join_relative(options.agent_atmosphere_root(), path))
     };
-    let agent_hlsl = if std::ptr::eq(agent_theme, theme) {
-        hlsl_artifact.clone()
-    } else {
-        None
-    };
+    let mut agent_glsl: Option<PathBuf> = None;
+    let mut agent_hlsl: Option<PathBuf> = None;
+    if same_agent_theme {
+        agent_glsl = glsl_artifact.clone();
+        agent_hlsl = hlsl_artifact.clone();
+    } else if agent_theme.shader_enabled {
+        if agent_theme.glsl_path().is_some() {
+            if let Some(template) = input.agent_glsl_template {
+                if !options.skip_shader_validation {
+                    let report = kiseki_shader::validate_glsl(agent_theme, template);
+                    if report.has_fatal() {
+                        return Err(KisekiError::shader(format!(
+                            "Agent GLSL template rejected at {}: {}",
+                            agent_theme.profile,
+                            summarize(&report.diagnostics)
+                        )));
+                    }
+                }
+                let program = kiseki_shader::compile_glsl_for(agent_theme, template);
+                artifacts.insert(artifact::names::AGENTS_SHADER_GLSL, program.source)?;
+                agent_glsl = Some(join_relative(
+                    &options.config_dir.join("generated"),
+                    artifact::names::AGENTS_SHADER_GLSL,
+                ));
+            }
+        }
+        if agent_theme.hlsl_path().is_some() {
+            if let Some(template) = input.agent_hlsl_template {
+                if !options.skip_shader_validation {
+                    let report = kiseki_shader::validate_hlsl(agent_theme, template);
+                    if report.has_fatal() {
+                        return Err(KisekiError::shader(format!(
+                            "Agent HLSL template rejected at {}: {}",
+                            agent_theme.profile,
+                            summarize(&report.diagnostics)
+                        )));
+                    }
+                }
+                let program = kiseki_shader::compile_hlsl_for(agent_theme, template);
+                artifacts.insert(artifact::names::AGENTS_SHADER_HLSL, program.source)?;
+                agent_hlsl = Some(join_relative(
+                    &options.config_dir.join("generated"),
+                    artifact::names::AGENTS_SHADER_HLSL,
+                ));
+            }
+        }
+    }
+    let ghostty_agent = ghostty::render_with_scale(
+        agent_theme,
+        &agent_families,
+        agent_wallpaper.as_deref(),
+        agent_glsl.as_deref(),
+        options.macos_font_scale,
+    )?;
+    diagnostics.extend(ghostty::lint(&ghostty_agent));
+    artifacts.insert(artifact::names::AGENTS_GHOSTTY_CONF, ghostty_agent)?;
+
+    let alacritty_agent = alacritty::render(agent_theme, &agent_families, options.macos_font_scale);
+    diagnostics.extend(alacritty::lint(&alacritty_agent));
+    artifacts.insert(artifact::names::AGENTS_ALACRITTY_TOML, alacritty_agent)?;
+
+    let iterm2_agent_visual = iterm2::render(
+        agent_theme,
+        &agent_families,
+        agent_wallpaper.as_deref(),
+        options.macos_font_scale,
+        None,
+    )?;
+    diagnostics.extend(iterm2::lint(&iterm2_agent_visual));
+    artifacts.insert(
+        artifact::names::AGENTS_ITERM2_VISUAL_JSON,
+        iterm2_agent_visual,
+    )?;
+
+    let wt_agent_visual = windows_terminal::build(
+        agent_theme,
+        &agent_families,
+        agent_wallpaper.as_deref(),
+        agent_hlsl.as_deref(),
+    );
+    diagnostics.extend(wt_agent_visual.lint());
+    artifacts.insert(
+        artifact::names::AGENTS_WT_VISUAL,
+        serde_json::to_string_pretty(&wt_agent_visual)
+            .map_err(|error| KisekiError::Json(error.to_string()))?,
+    )?;
     let wt_agent_payload = windows_terminal::build_agent_profile(
         agent_theme,
         &agent_families,

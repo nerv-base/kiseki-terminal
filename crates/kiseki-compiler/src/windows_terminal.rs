@@ -344,6 +344,18 @@ pub fn build_agent_profile(
         obj.insert("name".to_string(), Value::String(scheme_name.clone()));
     }
     let mut profile = base.defaults;
+    // Profiles in Windows Terminal inherit unspecified keys from `profiles.defaults`.
+    // Explicitly null out shader/wallpaper keys that this agent theme does not use so
+    // the terminal slot's live shader or wallpaper never leaks into `Kiseki Agent`.
+    if !profile.contains_key("experimental.pixelShaderPath") {
+        profile.insert("experimental.pixelShaderPath".to_string(), Value::Null);
+        profile.insert("experimental.pixelShaderImagePath".to_string(), Value::Null);
+    } else if !profile.contains_key("experimental.pixelShaderImagePath") {
+        profile.insert("experimental.pixelShaderImagePath".to_string(), Value::Null);
+    }
+    if !profile.contains_key("backgroundImage") {
+        profile.insert("backgroundImage".to_string(), Value::Null);
+    }
     profile.insert(
         "guid".to_string(),
         Value::String(AGENT_PROFILE_GUID.to_string()),

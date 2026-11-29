@@ -115,6 +115,22 @@ fn localize_root_zh(cmd: Command) -> Command {
                             a.help("操作：`on` 开启、`off` 关闭或 `status` 查看状态与产物路径（默认 status）")
                         })
                 })
+                .mut_subcommand("switch", |c| {
+                    c.about("开关进入/退出 Coding Agent 时当前终端就地自动切换主题")
+                        .mut_arg("action", |a| {
+                            a.help("操作：`on` 开启、`off` 关闭或 `status` 查看当前状态与活跃会话（默认 status）")
+                        })
+                })
+                .mut_subcommand("enter", |c| {
+                    c.about("内部命令：进入 Coding Agent 会话并将当前终端就地切换为 Agent 主题")
+                        .mut_arg("agent", |a| a.help("目标 Coding Agent 适配器 ID（例如 `pi`）"))
+                        .mut_arg("pid", |a| a.help("宿主 Shell 进程 PID，用于多标签引用计数与崩溃恢复"))
+                })
+                .mut_subcommand("leave", |c| {
+                    c.about("内部命令：退出 Coding Agent 会话并在最后一个会话结束时恢复终端主题")
+                        .mut_arg("pid", |a| a.help("退出的宿主 Shell 进程 PID"))
+                        .mut_arg("prune", |a| a.help("仅清理已失效的残留 PID 租约"))
+                })
         })
         .mut_subcommand("status", |sc| sc.about("查看当前主题、环境与适配器状态"))
         .mut_subcommand("compose", |sc| {

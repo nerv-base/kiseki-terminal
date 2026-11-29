@@ -490,6 +490,9 @@ pub struct Config {
     /// Opt-in dedicated `Kiseki Agent` terminal profile for side-by-side dual theming (RFC-0007 §5.3).
     #[serde(default, skip_serializing_if = "is_false")]
     pub agent_terminal_profile: bool,
+    /// Opt-in in-place terminal auto-switch when launching opted-in Coding Agents (`kiseki agent switch on`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub agent_auto_switch: bool,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -513,6 +516,7 @@ impl Default for Config {
             lang: LangPreference::Auto,
             gallery: GalleryConfig::default(),
             agent_terminal_profile: false,
+            agent_auto_switch: false,
         }
     }
 }
@@ -769,6 +773,7 @@ mod tests {
             enabled_adapters: Some(vec!["ghostty".to_string()]),
             agent_targets: Some(vec!["claude-code".to_string(), "opencode".to_string()]),
             agent_terminal_profile: true,
+            agent_auto_switch: true,
             render_only: true,
             shell_aliases: true,
             font_locked: true,

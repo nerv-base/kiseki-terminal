@@ -157,6 +157,17 @@ impl KisekiPaths {
         self.preview_dir().join("active-preview.lock")
     }
 
+    /// Active Coding Agent shell-wrapper session leases (`<kiseki_config>/agent-sessions.json`).
+    pub fn agent_sessions_file(&self) -> PathBuf {
+        self.config.join("agent-sessions.json")
+    }
+
+    /// Temporary terminal-slot backup directory used while an in-place Coding Agent
+    /// session is active on include-based terminals (Ghostty, Kitty, WezTerm, Alacritty, iTerm2).
+    pub fn agent_switch_restore_dir(&self) -> PathBuf {
+        self.config.join("agent-switch-restore")
+    }
+
     pub fn journal_dir(&self) -> PathBuf {
         self.data.join("journal")
     }
