@@ -3332,30 +3332,37 @@ impl LiveRenderer {
     }
 
     fn render(&mut self, state: &ProgressState, is_final: bool) {
-        let width = crossterm::terminal::size()
+        let term_width = crossterm::terminal::size()
             .map(|(w, _)| w as usize)
-            .unwrap_or(100)
-            .max(50);
+            .unwrap_or(80)
+            .max(40);
+        let max_cols = term_width.saturating_sub(1);
 
-        let lines = format_progress_frame(state, self.frame, width, self.color, is_final, self.lang);
+        let lines = format_progress_frame(
+            state,
+            self.frame,
+            term_width,
+            self.color,
+            is_final,
+            self.lang,
+        );
         self.frame = self.frame.wrapping_add(1);
 
+        // Hide cursor only during the sub-millisecond frame rewrite and restore
+        // it immediately in the same flush so Ctrl+C (SIGINT) can never strand
+        // the user's terminal with a permanently invisible cursor.
         let mut stderr = io::stderr().lock();
-        if !self.cursor_hidden {
-            let _ = write!(stderr, "\x1b[?25l");
-            self.cursor_hidden = true;
-        }
+        let _ = write!(stderr, "\x1b[?25l");
         if self.rendered_lines > 0 {
             let _ = write!(stderr, "\x1b[{}A", self.rendered_lines);
         }
         for line in &lines {
-            let _ = write!(stderr, "\r\x1b[2K{line}\n");
+            let clamped = crate::release_net::truncate_ansi_to_width(line, max_cols);
+            let _ = write!(stderr, "\r\x1b[2K{clamped}\n");
         }
-        if is_final && self.cursor_hidden {
-            let _ = write!(stderr, "\x1b[?25h");
-            self.cursor_hidden = false;
-        }
+        let _ = write!(stderr, "\x1b[?25h");
         let _ = stderr.flush();
+        self.cursor_hidden = false;
         self.rendered_lines = lines.len();
     }
 }

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use kiseki_types::{KisekiError, OsKind, Result};
+use kiseki_types::{Appearance, KisekiError, OsKind, PowerSource, Result};
 
 use crate::fs::{self as fsutil, list_dir, read_bytes, read_to_string, PathKind, SyncMode, WriteOutcome};
 use crate::lock::{Lock, DEFAULT_TIMEOUT};
@@ -47,8 +47,26 @@ pub trait Platform: Send + Sync {
     fn paths(&self) -> &KisekiPaths;
     fn env_var(&self, key: &str) -> Option<String>;
 
+    /// Resolves the user's home directory with OS-appropriate precedence
+    /// (`USERPROFILE` > `HOME` on Windows; `HOME` > `USERPROFILE` on Unix).
+    fn home_dir(&self) -> Option<PathBuf> {
+        crate::paths::home_dir(self.os(), &|key| self.env_var(key))
+    }
+
     /// Identifies the stable or preview Windows Terminal package hosting this console.
     fn windows_terminal_package_family(&self) -> Option<String> {
+        None
+    }
+
+    /// Queries the native OS appearance (Dark / Light) without spawning subprocesses.
+    /// Returns `None` in mocks or on platforms without a direct native probe.
+    fn os_appearance(&self) -> Option<Appearance> {
+        None
+    }
+
+    /// Queries the native OS power source (AC / Battery) without spawning subprocesses.
+    /// Returns `None` in mocks or when unknown.
+    fn os_power_source(&self) -> Option<PowerSource> {
         None
     }
 
@@ -341,23 +359,174 @@ impl Platform for SystemPlatform {
     fn allow_cache_writes(&self) -> bool {
         !self.dry_run
     }
+
+    fn os_appearance(&self) -> Option<Appearance> {
+        detect_native_os_appearance()
+    }
+
+    fn os_power_source(&self) -> Option<PowerSource> {
+        detect_native_os_power_source()
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn detect_native_os_appearance() -> Option<Appearance> {
+    // Zero-fork CoreFoundation read of global `AppleInterfaceStyle`.
+    // Absent in Light mode, `"Dark"` in Dark mode.
+    match crate::env::macos_cf_pref_string("AppleInterfaceStyle") {
+        Some(style) if style.eq_ignore_ascii_case("dark") => Some(Appearance::Dark),
+        _ => Some(Appearance::Light),
+    }
+}
+
+#[cfg(windows)]
+fn detect_native_os_appearance() -> Option<Appearance> {
+    const HKEY_CURRENT_USER: isize = -2147483647; // 0x8000_0001
+    const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegGetValueW(
+            hkey: isize,
+            lp_sub_key: *const u16,
+            lp_value: *const u16,
+            dw_flags: u32,
+            pdw_type: *mut u32,
+            pv_data: *mut std::ffi::c_void,
+            pcb_data: *mut u32,
+        ) -> i32;
+    }
+    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
+        .encode_utf16()
+        .collect();
+    let value: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
+    let mut data: u32 = 0;
+    let mut size: u32 = std::mem::size_of::<u32>() as u32;
+    // SAFETY: valid null-terminated UTF-16 strings and properly sized DWORD output buffer.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut data as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    if status == 0 {
+        Some(if data == 0 {
+            Appearance::Dark
+        } else {
+            Appearance::Light
+        })
+    } else {
+        None
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn detect_native_os_appearance() -> Option<Appearance> {
+    None
+}
+
+#[cfg(target_os = "macos")]
+fn detect_native_os_power_source() -> Option<PowerSource> {
+    use std::ffi::c_void;
+    #[link(name = "IOKit", kind = "framework")]
+    extern "C" {
+        fn IOPSCopyPowerSourcesInfo() -> *const c_void;
+        fn IOPSGetProvidingPowerSourceType(snapshot: *const c_void) -> *const c_void;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(cf: *const c_void);
+    }
+    // SAFETY: `IOPSCopyPowerSourcesInfo` returns a +1 CFTypeRef that we release;
+    // `IOPSGetProvidingPowerSourceType` follows the Get rule (borrowed CFStringRef).
+    unsafe {
+        let info = IOPSCopyPowerSourcesInfo();
+        if info.is_null() {
+            return None;
+        }
+        let kind_ref = IOPSGetProvidingPowerSourceType(info);
+        let text = crate::env::macos_cf_string_to_rust(kind_ref);
+        CFRelease(info);
+        match text.as_deref() {
+            Some("AC Power") => Some(PowerSource::Ac),
+            Some("Battery Power") | Some("UPS Power") => Some(PowerSource::Battery),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(windows)]
+fn detect_native_os_power_source() -> Option<PowerSource> {
+    #[repr(C)]
+    struct SystemPowerStatus {
+        ac_line_status: u8,
+        battery_flag: u8,
+        battery_life_percent: u8,
+        system_status_flag: u8,
+        battery_life_time: u32,
+        battery_full_life_time: u32,
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetSystemPowerStatus(lp_system_power_status: *mut SystemPowerStatus) -> i32;
+    }
+    let mut status = SystemPowerStatus {
+        ac_line_status: 255,
+        battery_flag: 0,
+        battery_life_percent: 255,
+        system_status_flag: 0,
+        battery_life_time: u32::MAX,
+        battery_full_life_time: u32::MAX,
+    };
+    // SAFETY: `status` is a valid, stack-allocated Win32 SYSTEM_POWER_STATUS struct.
+    if unsafe { GetSystemPowerStatus(&mut status) } == 0 {
+        return None;
+    }
+    match status.ac_line_status {
+        0 => Some(PowerSource::Battery),
+        1 => Some(PowerSource::Ac),
+        _ => None,
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn detect_native_os_power_source() -> Option<PowerSource> {
+    None
 }
 
 fn is_executable(path: &Path) -> bool {
-    let Ok(metadata) = fs::metadata(path) else {
-        return false;
-    };
-    if !metadata.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
+    match fs::metadata(path) {
+        Ok(metadata) => {
+            if !metadata.is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                metadata.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        }
+        Err(_) => {
+            // Windows Store App Execution Aliases (`IO_REPARSE_TAG_APPEXECLINK`
+            // under `%LOCALAPPDATA%\Microsoft\WindowsApps`) can fail `metadata`
+            // with `ERROR_CANT_ACCESS_FILE` even though `CreateProcessW` runs them.
+            #[cfg(windows)]
+            {
+                fs::symlink_metadata(path).is_ok_and(|meta| !meta.is_dir())
+            }
+            #[cfg(not(windows))]
+            {
+                false
+            }
+        }
     }
 }
 
@@ -382,6 +551,15 @@ fn build_which_index(path_env: &str) -> HashMap<String, PathBuf> {
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
+            // On Windows, Store App Execution Aliases (`IO_REPARSE_TAG_APPEXECLINK`,
+            // e.g. `wt.exe`, `winget.exe`, `pwsh.exe` in `WindowsApps`) report
+            // `is_file() == false` and `is_symlink() == false` while also reporting
+            // `is_dir() == false`. Skipping directories rather than requiring
+            // `is_file() || is_symlink()` preserves Store aliases.
+            if file_type.is_dir() {
+                continue;
+            }
+            #[cfg(not(windows))]
             if !file_type.is_file() && !file_type.is_symlink() {
                 continue;
             }

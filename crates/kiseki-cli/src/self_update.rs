@@ -1528,15 +1528,38 @@ impl SingleProgressBar {
         let spinner = SPINNER[self.frame % SPINNER.len()];
         self.frame = self.frame.wrapping_add(1);
 
-        let line = match ev {
+        let term_cols = crossterm::terminal::size()
+            .map(|(w, _)| w as usize)
+            .unwrap_or(80)
+            .max(40);
+        let max_cols = term_cols.saturating_sub(1);
+        let label_limit = if term_cols >= 110 {
+            40
+        } else if term_cols >= 90 {
+            28
+        } else {
+            20
+        };
+        let short_label = truncate_label(&self.label, label_limit);
+        let bar_width = if term_cols >= 100 { 18 } else if term_cols >= 80 { 12 } else { 8 };
+
+        let raw_line = match ev {
             DownloadEvent::Started { offset, total } => {
-                self.format_dl_line(spinner, offset, total, 0.0)
+                self.format_dl_line(spinner, &short_label, bar_width, term_cols, offset, total, 0.0)
             }
             DownloadEvent::Progress {
                 downloaded,
                 total,
                 speed_bps,
-            } => self.format_dl_line(spinner, downloaded, total, speed_bps),
+            } => self.format_dl_line(
+                spinner,
+                &short_label,
+                bar_width,
+                term_cols,
+                downloaded,
+                total,
+                speed_bps,
+            ),
             DownloadEvent::Retrying { attempt, max } => {
                 let msg = match self.lang {
                     Lang::Zh => format!("断点续传 ({attempt}/{max})…"),
@@ -1545,16 +1568,16 @@ impl SingleProgressBar {
                 format!(
                     "  {} {}  {}",
                     paint(self.color, "1;33", spinner),
-                    self.label,
+                    short_label,
                     paint(self.color, "1;33", &msg)
                 )
             }
             DownloadEvent::Verifying { total } => {
-                let bar = render_bar(1.0, 18, self.color);
+                let bar = render_bar(1.0, bar_width, self.color);
                 format!(
                     "  {} {}  {bar}  {} ({})",
                     paint(self.color, "1;36", spinner),
-                    self.label,
+                    short_label,
                     paint(
                         self.color,
                         "1;36",
@@ -1564,15 +1587,20 @@ impl SingleProgressBar {
                 )
             }
         };
+        let line = crate::release_net::truncate_ansi_to_width(&raw_line, max_cols);
         let mut stderr = io::stderr().lock();
         let _ = write!(stderr, "\r\x1b[2K{line}");
         let _ = stderr.flush();
         self.printed_tty_line = true;
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn format_dl_line(
         &self,
         spinner: &str,
+        label: &str,
+        bar_width: usize,
+        term_cols: usize,
         downloaded: u64,
         total: Option<u64>,
         speed_bps: f64,
@@ -1582,23 +1610,23 @@ impl SingleProgressBar {
             Some(total) if total > 0 => {
                 let ratio = (downloaded as f64 / total as f64).clamp(0.0, 1.0);
                 let pct = (ratio * 100.0).round() as u32;
-                let bar = render_bar(ratio, 18, self.color);
-                let eta = if total > downloaded && speed_bps > 1024.0 {
+                let bar = render_bar(ratio, bar_width, self.color);
+                let eta = if term_cols >= 90 && total > downloaded && speed_bps > 1024.0 {
                     let secs = ((total - downloaded) as f64 / speed_bps).ceil() as u64;
                     format!(" · ETA {}", format_eta(secs))
                 } else {
                     String::new()
                 };
                 format!(
-                    "{bar} {:>3}%  {}/{}{eta}",
+                    "{bar} {:>3}% {}/{}{eta}",
                     pct,
                     format_bytes(downloaded),
                     format_bytes(total)
                 )
             }
             _ => {
-                let bar = render_indeterminate_bar(self.frame, 18, self.color);
-                format!("{bar}  {}", format_bytes(downloaded))
+                let bar = render_indeterminate_bar(self.frame, bar_width, self.color);
+                format!("{bar} {}", format_bytes(downloaded))
             }
         };
         let speed = if speed_bps >= 1.0 {
@@ -1606,11 +1634,12 @@ impl SingleProgressBar {
         } else {
             String::new()
         };
-        format!(
-            "  {icon} {}  {prog}{speed}  {}",
-            self.label,
-            paint(self.color, "2", &self.mirror)
-        )
+        let mirror = if term_cols >= 104 && !self.mirror.is_empty() {
+            format!("  {}", paint(self.color, "2", &self.mirror))
+        } else {
+            String::new()
+        };
+        format!("  {icon} {label} {prog}{speed}{mirror}")
     }
 
     fn finish_ok(&mut self, bytes: u64) {
@@ -1652,6 +1681,22 @@ impl SingleProgressBar {
             self.printed_tty_line = false;
         }
     }
+}
+
+fn truncate_label(s: &str, max_chars: usize) -> String {
+    let count = s.chars().count();
+    if count <= max_chars {
+        return s.to_string();
+    }
+    if max_chars <= 3 {
+        return s.chars().take(max_chars).collect();
+    }
+    // Keep prefix + suffix (extension / arch) readable when truncating long archive names.
+    let head = max_chars.saturating_sub(8).max(4);
+    let tail = max_chars.saturating_sub(head + 1);
+    let prefix: String = s.chars().take(head).collect();
+    let suffix: String = s.chars().skip(count.saturating_sub(tail)).collect();
+    format!("{prefix}…{suffix}")
 }
 
 // ---------------------------------------------------------------------------

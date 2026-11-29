@@ -1187,11 +1187,7 @@ impl App {
     }
 
     fn font_dirs(&self) -> Vec<PathBuf> {
-        let home = self
-            .platform
-            .env_var("HOME")
-            .or_else(|| self.platform.env_var("USERPROFILE"))
-            .map(PathBuf::from);
+        let home = self.platform.home_dir();
         default_font_dirs(self.platform.os(), home.as_deref(), &|key| {
             self.platform.env_var(key)
         })
@@ -1752,9 +1748,15 @@ impl App {
                 "agent" => UseTarget::Agent,
                 "all" | "universal" | "both" => UseTarget::All,
                 other => {
-                    return Err(KisekiError::other(format!(
-                        "invalid --target {other:?}; expected terminal, agent, or all"
-                    )));
+                    let msg = match self.ui.lang() {
+                        Lang::Zh => {
+                            format!("无效的 --target 值 {other:?}；可选值：terminal、agent 或 all")
+                        }
+                        Lang::En => {
+                            format!("invalid --target {other:?}; expected terminal, agent, or all")
+                        }
+                    };
+                    return Err(KisekiError::other(msg));
                 }
             },
             None => match loaded.pack.manifest.category {
@@ -1886,12 +1888,12 @@ impl App {
                 ));
             }
         }
-        if args.session {
-            self.ui.warn(self.ui.lang().pick(
+        let session_warn = args.session.then(|| {
+            self.ui.lang().pick(
                 "--session 暂未在当前终端实现，已回退为全局切换",
                 "--session is not yet implemented for the active terminal; applying globally",
-            ));
-        }
+            )
+        });
         let command = format!("use {}", state.active_theme);
         let (report, resolved) = self.apply_with_resolved(
             &loaded,
@@ -1904,8 +1906,8 @@ impl App {
         if self.json {
             self.emit_json(transaction_json(&report));
         } else {
-            if let Some((requested, effective)) = resolved.profile_fallback() {
-                let note = match self.ui.lang() {
+            let fallback_note = resolved.profile_fallback().map(|(requested, effective)| {
+                match self.ui.lang() {
                     Lang::Zh => format!(
                         "主题 `{}` 未声明 `{}` 档位，已自动使用 `{}`",
                         resolved.id,
@@ -1918,9 +1920,8 @@ impl App {
                         requested.as_str(),
                         effective.as_str()
                     ),
-                };
-                self.ui.info(&note);
-            }
+                }
+            });
             let interactive_showcase = !self.dry_run
                 && !report.render_only
                 && !self.ui.quiet()
@@ -1928,9 +1929,9 @@ impl App {
                 && std::io::stdout().is_terminal()
                 && self.platform.env_var("KISEKI_NO_FETCH").as_deref() != Some("1");
             if interactive_showcase {
-                // Clear screen & scrollback so the new theme opens cleanly with
-                // the switch line + Fastfetch pinned to the top (matching v1).
-                print!("\x1b[2J\x1b[3J\x1b[H");
+                // Clear only the visible viewport (`\x1b[2J\x1b[H`) so the user's
+                // scrollback history is preserved (never emit `\x1b[3J`).
+                print!("\x1b[2J\x1b[H");
                 self.ui.use_banner(
                     &resolved,
                     loaded.pack.manifest.subtitle_for(self.ui.lang()),
@@ -1938,6 +1939,12 @@ impl App {
                 let _ = self.exec_fastfetch_interactive();
             } else {
                 self.ui.use_report(&report, &resolved, self.dry_run);
+            }
+            if let Some(warn) = session_warn {
+                self.ui.warn(warn);
+            }
+            if let Some(note) = fallback_note.as_deref() {
+                self.ui.info(note);
             }
             self.print_adapter_hints(&report);
         }
@@ -1973,10 +1980,17 @@ impl App {
                 continue;
             }
             if !known.contains(&trimmed) {
-                return Err(KisekiError::other(format!(
-                    "unknown Coding Agent adapter {trimmed:?}; available: {}",
-                    known.join(", ")
-                )));
+                let msg = match self.ui.lang() {
+                    Lang::Zh => format!(
+                        "未知的 Coding Agent 适配器 {trimmed:?}；可用值：{}",
+                        known.join(", ")
+                    ),
+                    Lang::En => format!(
+                        "unknown Coding Agent adapter {trimmed:?}; available: {}",
+                        known.join(", ")
+                    ),
+                };
+                return Err(KisekiError::other(msg));
             }
             if !parsed.iter().any(|existing: &String| existing == trimmed) {
                 parsed.push(trimmed.to_string());
@@ -2007,7 +2021,7 @@ impl App {
                 let detail = report
                     .config_path
                     .as_deref()
-                    .map(|p| p.display().to_string())
+                    .map(ui::shorten_home)
                     .unwrap_or_else(|| report.notes.first().cloned().unwrap_or_default());
                 let note = agent_capability_note(id, lang).to_string();
                 AgentTargetItem {
@@ -2856,6 +2870,15 @@ impl App {
             },
         )?;
 
+        let explicit_target = if args.agent {
+            Some("agent".to_string())
+        } else if args.terminal {
+            Some("terminal".to_string())
+        } else {
+            None
+        };
+        let needs_initial_agent_targets = self.config.agent_targets.is_none();
+
         match action {
             PickerAction::Select(id) => {
                 let category = ThemeId::new(&id)
@@ -2863,10 +2886,13 @@ impl App {
                     .and_then(|tid| self.library.load_pack_readonly(&tid).ok())
                     .map(|pack| pack.manifest.category)
                     .unwrap_or(ThemeCategory::Terminal);
+                let select = explicit_target.as_deref() != Some("terminal")
+                    && category != ThemeCategory::Terminal
+                    && needs_initial_agent_targets;
                 let args = UseArgs {
                     theme: id,
-                    target: None,
-                    select: category != ThemeCategory::Terminal,
+                    target: explicit_target,
+                    select,
                     surface: None,
                     profile: None,
                     appearance: None,
@@ -2920,10 +2946,13 @@ impl App {
                     .and_then(|tid| self.library.load_pack_readonly(&tid).ok())
                     .map(|pack| pack.manifest.category)
                     .unwrap_or(ThemeCategory::Terminal);
+                let select = explicit_target.as_deref() != Some("terminal")
+                    && category != ThemeCategory::Terminal
+                    && needs_initial_agent_targets;
                 let args = UseArgs {
                     theme: id,
-                    target: None,
-                    select: category != ThemeCategory::Terminal,
+                    target: explicit_target,
+                    select,
                     surface: None,
                     profile: None,
                     appearance: None,
@@ -3162,14 +3191,20 @@ impl App {
             }
             raw => {
                 let parsed: f64 = raw.parse().map_err(|_| {
-                    KisekiError::other(format!(
-                        "invalid opacity {raw:?}; expected 0.0..1.0, off or reset"
-                    ))
+                    let msg = match lang {
+                        Lang::Zh => format!("无效的透明度 {raw:?}；请输入 0.0..1.0、off 或 reset"),
+                        Lang::En => {
+                            format!("invalid opacity {raw:?}; expected 0.0..1.0, off or reset")
+                        }
+                    };
+                    KisekiError::other(msg)
                 })?;
                 if !(0.0..=1.0).contains(&parsed) {
-                    return Err(KisekiError::other(format!(
-                        "opacity {parsed} is outside 0.0..=1.0"
-                    )));
+                    let msg = match lang {
+                        Lang::Zh => format!("透明度 {parsed} 超出 0.0..=1.0 范围"),
+                        Lang::En => format!("opacity {parsed} is outside 0.0..=1.0"),
+                    };
+                    return Err(KisekiError::other(msg));
                 }
                 bg_label = match lang {
                     Lang::Zh => format!("壁纸透明度：{parsed:.2}"),
@@ -3186,15 +3221,18 @@ impl App {
     }
 
     fn font(&mut self, args: FontArgs) -> Result<()> {
+        let lang = self.ui.lang();
         if args.lock && args.unlock {
-            return Err(KisekiError::other(
+            return Err(KisekiError::other(lang.pick(
+                "--lock 与 --unlock 不能同时使用",
                 "--lock and --unlock are mutually exclusive",
-            ));
+            )));
         }
         if args.style.is_none() && !args.lock && !args.unlock {
-            return Err(KisekiError::other(
+            return Err(KisekiError::other(lang.pick(
+                "请指定字体名/字体库 ID、`reset`、`--lock` 或 `--unlock`",
                 "specify a font family/catalog ID, `reset`, `--lock`, or `--unlock`",
-            ));
+            )));
         }
         if args.lock {
             self.config.font_locked = true;
@@ -3227,7 +3265,10 @@ impl App {
                 state.typography.style_override = Some(style.to_string());
                 if let Some(size) = args.size {
                     if !(6.0..=36.0).contains(&size) {
-                        return Err(KisekiError::other("font size must be within 6..36 points"));
+                        return Err(KisekiError::other(lang.pick(
+                            "字体大小必须在 6..36 pt 之间",
+                            "font size must be within 6..36 points",
+                        )));
                     }
                     state.typography.size_override_pt = Some(size);
                 }
@@ -3262,6 +3303,10 @@ impl App {
                 "adapter.wt.ambiguous-channel" => self.ui.warn(self.ui.lang().pick(
                     "无法识别当前 Windows Terminal 渠道。请将 KISEKI_WT_SETTINGS 设为目标 settings.json 的路径。",
                     "Windows Terminal channel could not be identified. Set KISEKI_WT_SETTINGS to the desired settings.json path.",
+                )),
+                "adapter.iterm2.select-profile" => self.ui.info(self.ui.lang().pick(
+                    "已创建 iTerm2 动态配置 `Kiseki Active` — 请在 iTerm2 设置 -> Profiles 中选中（并建议设为默认）以立即生效。",
+                    "Created iTerm2 Dynamic Profile `Kiseki Active` — select it in iTerm2 Settings -> Profiles (and set as Default) to see the theme.",
                 )),
                 "adapter.lazygit.include" => {
                     if let Some(hint) = &diagnostic.hint {
@@ -3780,9 +3825,10 @@ impl App {
             // Match human mode: a blocking finding is a non-zero exit, but the
             // JSON document is emitted exactly once above.
             if report.has_errors() {
-                return Err(KisekiError::other(
+                return Err(KisekiError::other(self.ui.lang().pick(
+                    "doctor 发现阻断性问题，请查看上方诊断报告",
                     "doctor found blocking problems; see the report above",
-                ));
+                )));
             }
             return Ok(());
         }
@@ -3931,12 +3977,27 @@ impl App {
                 prompt.compatible =
                     self.check_prompt_template_cached(binary, &mut cache, &mut dirty);
                 if prompt.compatible == Some(false) && prompt.status == deps::ToolStatus::System {
-                    prompt.remedy = lang
-                        .pick(
-                            "更新 PATH 中的 oh-my-posh（Homebrew 使用 `brew upgrade oh-my-posh`）",
-                            "Update oh-my-posh on PATH (`brew upgrade oh-my-posh` on Homebrew)",
-                        )
-                        .to_owned();
+                    prompt.remedy = match (self.platform.os(), lang) {
+                        (kiseki_types::OsKind::MacOs, Lang::Zh) => {
+                            "更新 PATH 中的 oh-my-posh（`brew upgrade oh-my-posh`）"
+                        }
+                        (kiseki_types::OsKind::MacOs, Lang::En) => {
+                            "Update oh-my-posh on PATH (`brew upgrade oh-my-posh`)"
+                        }
+                        (kiseki_types::OsKind::Windows, Lang::Zh) => {
+                            "更新 PATH 中的 oh-my-posh（`winget upgrade JanDeDobbeleer.OhMyPosh` 或运行 `kiseki deps install`）"
+                        }
+                        (kiseki_types::OsKind::Windows, Lang::En) => {
+                            "Update oh-my-posh on PATH (`winget upgrade JanDeDobbeleer.OhMyPosh` or `kiseki deps install`)"
+                        }
+                        (kiseki_types::OsKind::Linux, Lang::Zh) => {
+                            "更新 PATH 中的 oh-my-posh（或运行 `kiseki deps install`）"
+                        }
+                        (kiseki_types::OsKind::Linux, Lang::En) => {
+                            "Update oh-my-posh on PATH (or run `kiseki deps install`)"
+                        }
+                    }
+                    .to_owned();
                 }
             }
         }
@@ -4090,7 +4151,12 @@ impl App {
                 .list_journals()?
                 .first()
                 .map(|summary| summary.tx_id.clone())
-                .ok_or_else(|| KisekiError::other("no transaction to roll back"))?,
+                .ok_or_else(|| {
+                    KisekiError::other(self.ui.lang().pick(
+                        "没有可回滚的历史事务",
+                        "no transaction to roll back",
+                    ))
+                })?,
         };
         if self.dry_run {
             if self.json {
@@ -4121,9 +4187,10 @@ impl App {
     // ------------------------------------------------------------- recover
     fn recover(&mut self, args: RecoverArgs) -> Result<()> {
         if !args.safe {
-            return Err(KisekiError::other(
+            return Err(KisekiError::other(self.ui.lang().pick(
+                "仅支持 `kiseki recover --safe`；请附加 `--safe` 后重试",
                 "only `kiseki recover --safe` is supported; add --safe to continue",
-            ));
+            )));
         }
         let manager = TransactionManager::new(&self.platform, AdapterRegistry::standard());
         if args.rollback && !self.dry_run {
@@ -4672,7 +4739,10 @@ impl App {
                     self.ui.validation(&path, &validation);
                 }
                 if !validation.is_valid() {
-                    return Err(KisekiError::schema("theme pack has blocking errors"));
+                    return Err(KisekiError::schema(self.ui.lang().pick(
+                        "主题包存在阻断性校验错误",
+                        "theme pack has blocking errors",
+                    )));
                 }
             }
             ThemeCommand::Install {
@@ -4964,7 +5034,11 @@ impl App {
             GalleryCommand::Info { id, refresh } => {
                 let loaded = client.load_index(refresh)?;
                 let theme = loaded.index.find(&id).ok_or_else(|| {
-                    KisekiError::ThemeNotFound(format!("{id} not found in gallery index"))
+                    let msg = match self.ui.lang() {
+                        Lang::Zh => format!("社区市场索引中未找到主题 `{id}`"),
+                        Lang::En => format!("{id} not found in gallery index"),
+                    };
+                    KisekiError::ThemeNotFound(msg)
                 })?;
                 let updates = client
                     .load_updates()
@@ -5668,6 +5742,9 @@ impl App {
             self.platform.remove_file(&self.paths.preview_lock_file())?;
             self.platform
                 .remove_file(&self.paths.config_dir().join("appearance"))?;
+            self.platform
+                .remove_file(&self.paths.config_dir().join("agent-sessions.json"))?;
+            remove_dir_all(&self.paths.config_dir().join("agent-switch-restore"))?;
             if !incomplete {
                 remove_dir_all(&self.paths.generated_dir())?;
                 remove_dir_all(&self.paths.vendor_zsh())?;
@@ -5699,8 +5776,12 @@ impl App {
 
     // ---------------------------------------------------------- shell-init
     fn shell_init(&mut self, shell: &str) -> Result<()> {
-        let shell = kiseki_compiler::ShellKind::parse(shell)
-            .ok_or_else(|| KisekiError::other("shell must be zsh, bash, fish or pwsh"))?;
+        let shell = kiseki_compiler::ShellKind::parse(shell).ok_or_else(|| {
+            KisekiError::other(self.ui.lang().pick(
+                "shell 必须为 zsh、bash、fish 或 pwsh",
+                "shell must be zsh, bash, fish or pwsh",
+            ))
+        })?;
         let script = kiseki_compiler::shell_init_script(
             shell,
             self.paths.config_dir(),
@@ -5759,9 +5840,10 @@ impl App {
             .paths
             .generated(kiseki_compiler::artifact_names::FASTFETCH);
         if !self.platform.exists(&config) {
-            return Err(KisekiError::other(
+            return Err(KisekiError::other(self.ui.lang().pick(
+                "尚未生成 fastfetch 配置；请先运行 `kiseki use <主题>`",
                 "no generated fastfetch config yet; run `kiseki use <theme>` first",
-            ));
+            )));
         }
         let Some(binary) = deps::executable(&self.platform, "fastfetch") else {
             if self.json {
@@ -5827,21 +5909,13 @@ impl App {
         };
         println!();
         let _ = std::io::stdout().flush();
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            let _ = std::process::Command::new(&binary)
-                .args(["--config", &config.to_string_lossy()])
-                .exec();
-            Ok(())
-        }
-        #[cfg(not(unix))]
-        {
-            let _ = std::process::Command::new(&binary)
-                .args(["--config", &config.to_string_lossy()])
-                .status();
-            Ok(())
-        }
+        // Run as a regular child process on every OS (instead of Unix `exec()`)
+        // so post-switch hints, deferred warnings, and apply checks run identically
+        // across macOS, Linux, and Windows.
+        let _ = std::process::Command::new(&binary)
+            .args(["--config", &config.to_string_lossy()])
+            .status();
+        Ok(())
     }
 
     fn detect_all(&self) -> Vec<(String, DetectionReport)> {

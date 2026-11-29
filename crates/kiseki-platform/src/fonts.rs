@@ -261,7 +261,7 @@ struct DiskFontCache {
     entries: BTreeMap<PathBuf, CacheEntry>,
 }
 
-const FONT_CACHE_VERSION: u32 = 3;
+const FONT_CACHE_VERSION: u32 = 4;
 
 /// Caches parsed faces per directory.
 ///
@@ -343,19 +343,29 @@ impl FontScanner {
     /// Scans every directory, reusing cached parses where the mtime matches.
     pub fn scan(&self, dirs: &[PathBuf]) -> FontInventory {
         let mut inventory = FontInventory::default();
+        let mut visited = std::collections::HashSet::new();
         for dir in dirs {
             inventory.scanned_dirs += 1;
-            let faces = self.scan_dir(dir, &mut inventory);
+            let faces = self.scan_dir(dir, &mut inventory, &mut visited);
             inventory.absorb(faces);
         }
         inventory
     }
 
-    fn scan_dir(&self, dir: &Path, inventory: &mut FontInventory) -> Vec<FontFaceInfo> {
+    fn scan_dir(
+        &self,
+        dir: &Path,
+        inventory: &mut FontInventory,
+        visited: &mut std::collections::HashSet<PathBuf>,
+    ) -> Vec<FontFaceInfo> {
         let Ok(metadata) = std::fs::metadata(dir) else {
             return Vec::new();
         };
         if !metadata.is_dir() {
+            return Vec::new();
+        }
+        let visit_key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        if !visited.insert(visit_key) {
             return Vec::new();
         }
         let modified = metadata.modified().ok();
@@ -369,7 +379,7 @@ impl FontScanner {
         if let Some((mut faces, subdirs)) = cached {
             self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             for subdir in subdirs {
-                faces.extend(self.scan_dir(&subdir, inventory));
+                faces.extend(self.scan_dir(&subdir, inventory, visited));
             }
             return faces;
         }
@@ -385,11 +395,19 @@ impl FontScanner {
             let Ok(file_type) = entry.file_type() else {
                 continue;
             };
-            if file_type.is_dir() {
+            let (is_dir, is_file) = if file_type.is_symlink() {
+                match std::fs::metadata(&path) {
+                    Ok(meta) => (meta.is_dir(), meta.is_file()),
+                    Err(_) => continue,
+                }
+            } else {
+                (file_type.is_dir(), file_type.is_file())
+            };
+            if is_dir {
                 subdirs.push(path);
                 continue;
             }
-            if !file_type.is_file() || !is_font_file(&path) {
+            if !is_file || !is_font_file(&path) {
                 continue;
             }
             match parse_face(&path) {
@@ -414,7 +432,7 @@ impl FontScanner {
         );
         let mut all_faces = direct_faces;
         for subdir in subdirs {
-            all_faces.extend(self.scan_dir(&subdir, inventory));
+            all_faces.extend(self.scan_dir(&subdir, inventory, visited));
         }
         all_faces
     }
@@ -1384,5 +1402,55 @@ mod tests {
         assert!(statuses[0].installed);
         assert_eq!(statuses[0].resolved_family, "JetBrainsMono Nerd Font");
         assert_eq!(statuses[0].path.as_deref(), Some(font_path.as_path()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn scanner_follows_symlinked_fonts_and_breaks_directory_cycles() {
+        let store = tempfile::tempdir().unwrap();
+        let real_font_dir = store.path().join("real-pack");
+        std::fs::create_dir_all(&real_font_dir).unwrap();
+        let real_font = real_font_dir.join("LinkedMono-Regular.ttf");
+        // Reuse a minimal valid sfnt font by copying a system/built-in test font
+        // built via the helper in `scanner_reads_family_and_postscript_names`?
+        // Instead craft a valid 2-table sfnt with name table.
+        let family = "LinkedMono";
+        let utf16: Vec<u8> = family.encode_utf16().flat_map(u16::to_be_bytes).collect();
+        let mut name_table = Vec::new();
+        name_table.extend_from_slice(&0u16.to_be_bytes());
+        name_table.extend_from_slice(&1u16.to_be_bytes());
+        name_table.extend_from_slice(&(6u16 + 12).to_be_bytes());
+        name_table.extend_from_slice(&3u16.to_be_bytes());
+        name_table.extend_from_slice(&1u16.to_be_bytes());
+        name_table.extend_from_slice(&0x0409u16.to_be_bytes());
+        name_table.extend_from_slice(&1u16.to_be_bytes());
+        name_table.extend_from_slice(&(utf16.len() as u16).to_be_bytes());
+        name_table.extend_from_slice(&0u16.to_be_bytes());
+        name_table.extend_from_slice(&utf16);
+        let mut sfnt = Vec::new();
+        sfnt.extend_from_slice(&[0x00, 0x01, 0x00, 0x00]);
+        sfnt.extend_from_slice(&1u16.to_be_bytes());
+        sfnt.extend_from_slice(&16u16.to_be_bytes());
+        sfnt.extend_from_slice(&0u16.to_be_bytes());
+        sfnt.extend_from_slice(&0u16.to_be_bytes());
+        sfnt.extend_from_slice(b"name");
+        sfnt.extend_from_slice(&0u32.to_be_bytes());
+        sfnt.extend_from_slice(&28u32.to_be_bytes());
+        sfnt.extend_from_slice(&(name_table.len() as u32).to_be_bytes());
+        sfnt.extend_from_slice(&name_table);
+        std::fs::write(&real_font, &sfnt).unwrap();
+
+        let scan_root = tempfile::tempdir().unwrap();
+        let linked_dir = scan_root.path().join("linked-dir");
+        std::os::unix::fs::symlink(&real_font_dir, &linked_dir).unwrap();
+        // Create a symlink cycle back to scan_root.
+        let cycle = scan_root.path().join("cycle");
+        std::os::unix::fs::symlink(scan_root.path(), &cycle).unwrap();
+
+        let inventory = FontScanner::new().scan(&[scan_root.path().to_path_buf()]);
+        assert!(
+            inventory.has_family("LinkedMono"),
+            "symlinked font directory should be scanned without looping"
+        );
     }
 }

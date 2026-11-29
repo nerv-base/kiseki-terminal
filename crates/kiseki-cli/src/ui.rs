@@ -19,7 +19,7 @@ use kiseki_platform::{
 };
 use kiseki_schema::{AgentTokenSurfaceMode, ContrastReport, ResolvedTheme};
 use kiseki_state::{AgentSlotMode, Config, State, UpdateChannel};
-use kiseki_tui::{render_mini_cli_logo, ThemeSwatch};
+use kiseki_tui::{detect_color_mode, render_mini_cli_logo, rgb_to_ansi256, ThemeSwatch, TuiColorMode};
 use kiseki_tx::{DoctorCheckStatus, DoctorReport, RollbackReport, TargetStatus, TransactionReport};
 use kiseki_types::{
     AgentSurfaceMode, Diagnostic, DiagnosticSeverity, EnvContext, Lang, PromptPolicy,
@@ -30,6 +30,7 @@ use kiseki_types::{
 #[derive(Debug, Clone, Copy)]
 pub struct Ui {
     color: bool,
+    color_mode: TuiColorMode,
     quiet: bool,
     lang: Lang,
 }
@@ -42,13 +43,17 @@ impl Ui {
 
     /// Creates a renderer configured for `lang`.
     pub fn with_lang(quiet: bool, lang: Lang) -> Self {
+        let detected = detect_color_mode();
         let color = !quiet
             && std::io::stdout().is_terminal()
-            && std::env::var_os("NO_COLOR").is_none()
-            && std::env::var("TERM")
-                .map(|term| term != "dumb")
-                .unwrap_or(true);
-        Self { color, quiet, lang }
+            && detected != TuiColorMode::Plain;
+        let color_mode = if color { detected } else { TuiColorMode::Plain };
+        Self {
+            color,
+            color_mode,
+            quiet,
+            lang,
+        }
     }
 
     pub fn quiet(&self) -> bool {
@@ -68,14 +73,20 @@ impl Ui {
     }
 
     fn paint_rgb(&self, rgb: (u8, u8, u8), text: &str, bold: bool) -> String {
-        if self.color {
-            let prefix = if bold { "1;" } else { "" };
-            format!(
-                "\x1b[{prefix}38;2;{};{};{}m{text}\x1b[0m",
-                rgb.0, rgb.1, rgb.2
-            )
-        } else {
-            text.to_string()
+        match self.color_mode {
+            TuiColorMode::TrueColor => {
+                let prefix = if bold { "1;" } else { "" };
+                format!(
+                    "\x1b[{prefix}38;2;{};{};{}m{text}\x1b[0m",
+                    rgb.0, rgb.1, rgb.2
+                )
+            }
+            TuiColorMode::Ansi256 => {
+                let prefix = if bold { "1;" } else { "" };
+                let idx = rgb_to_ansi256(rgb.0, rgb.1, rgb.2);
+                format!("\x1b[{prefix}38;5;{idx}m{text}\x1b[0m")
+            }
+            TuiColorMode::Plain => text.to_string(),
         }
     }
 
@@ -685,7 +696,7 @@ impl Ui {
                 self.dim(kind_label)
             );
             for note in &detection.notes {
-                println!("      {}", self.dim(note));
+                println!("      {}", self.dim(&localize_adapter_note(note, lang)));
             }
         }
 
@@ -917,11 +928,11 @@ impl Ui {
         println!(
             "  {}",
             self.dim(&format!(
-                "{}  {}  {}  {:<14}  {}",
+                "{}  {}  {}  {}  {}",
                 pad_display_width(lang.pick("工具", "Tool"), 26),
                 pad_display_width(lang.pick("状态", "Status"), 10),
                 pad_display_width(lang.pick("来源", "Source"), 8),
-                lang.pick("版本", "Version"),
+                pad_display_width(lang.pick("版本", "Version"), 14),
                 lang.pick("修复命令", "Remedy"),
             ))
         );
@@ -968,7 +979,12 @@ impl Ui {
                 DoctorCheckStatus::Error => (self.red("✗"), lang.pick("错误", "error")),
             };
             println!("  {marker} {:<28} {}", check.name, self.dim(label));
-            println!("      {}", check.message);
+            let msg = if check.name.ends_with(".note") {
+                localize_adapter_note(&check.message, lang)
+            } else {
+                check.message.clone()
+            };
+            println!("      {msg}");
             if let Some(hint) = &check.hint {
                 println!(
                     "      {} {}",
@@ -1837,18 +1853,8 @@ impl Ui {
             if passive {
                 continue;
             }
-            let pretty = match (detail.as_str(), lang) {
-                ("sent SIGUSR2 to ghostty", Lang::Zh) => "已发送 SIGUSR2 实时热重载",
-                ("sent SIGUSR2 to ghostty", Lang::En) => "sent SIGUSR2 for live reload",
-                ("no running ghostty process found", Lang::Zh) => {
-                    "未检测到运行中的 Ghostty 进程（下次启动生效）"
-                }
-                ("no running ghostty process found", Lang::En) => {
-                    "no running Ghostty process (takes effect on next launch)"
-                }
-                (other, _) => other,
-            };
-            println!("  {} {:<16} {}", self.cyan("↻"), adapter, self.dim(pretty));
+            let pretty = localize_reload_detail(detail, lang);
+            println!("  {} {:<16} {}", self.cyan("↻"), adapter, self.dim(&pretty));
         }
     }
 
@@ -2098,9 +2104,9 @@ impl Ui {
                 ThemeCategory::Terminal => String::new(),
             };
             println!(
-                "  {status_mark} {strip}{cat_badge}{:<20} {:<20} ★{:<5} ↓{:<6} {}",
-                self.accent(&theme.id),
-                theme.name,
+                "  {status_mark} {strip}{cat_badge}{} {} ★{:<5} ↓{:<6} {}",
+                pad_display_width(&self.accent(&theme.id), 20),
+                pad_display_width(&theme.name, 20),
                 theme.metrics.stars,
                 theme.metrics.downloads,
                 self.dim(&format!("v{}{cap_str}", theme.version))
@@ -2480,8 +2486,160 @@ pub fn severity_label(severity: DiagnosticSeverity) -> &'static str {
     }
 }
 
+fn localize_reload_detail(detail: &str, lang: Lang) -> String {
+    if lang == Lang::En {
+        return match detail {
+            "sent SIGUSR2 to ghostty" => "sent SIGUSR2 for live reload".to_string(),
+            "no running ghostty process found" => {
+                "no running Ghostty process (takes effect on next launch)".to_string()
+            }
+            other => other.to_string(),
+        };
+    }
+    match detail {
+        "sent SIGUSR2 to ghostty" => "已发送 SIGUSR2 实时热重载".to_string(),
+        "no running ghostty process found" => {
+            "未检测到运行中的 Ghostty 进程（下次启动生效）".to_string()
+        }
+        "sent SIGUSR1 to kitty" => "已发送 SIGUSR1 实时热重载".to_string(),
+        "no running kitty process found" => {
+            "未检测到运行中的 Kitty 进程（下次启动生效）".to_string()
+        }
+        "Kitty is not installed" => "未安装 Kitty".to_string(),
+        "Ghostty is not installed" => "未安装 Ghostty".to_string(),
+        "pkill is unavailable, so no reload signal was sent" => {
+            "缺少 pkill，未发送热重载信号（重启终端生效）".to_string()
+        }
+        "reload skipped for this session" => "当前会话已跳过热重载".to_string(),
+        "reload skipped for this session (SSH or unsupported host)" => {
+            "当前会话已跳过热重载（SSH 或不支持的宿主）".to_string()
+        }
+        "Windows Terminal watches settings.json and reloads automatically" => {
+            "Windows Terminal 监听 settings.json 并自动热重载".to_string()
+        }
+        "WezTerm watches wezterm.lua / loaded files and reloads automatically" => {
+            "WezTerm 自动监听配置并实时热重载".to_string()
+        }
+        "WezTerm reload skipped" => "已跳过 WezTerm 热重载".to_string(),
+        "Alacritty live_config_reload applies imported theme automatically" => {
+            "Alacritty 已自动热重载新主题".to_string()
+        }
+        "Alacritty reload skipped" => "已跳过 Alacritty 热重载".to_string(),
+        "iTerm2 reload skipped" => "已跳过 iTerm2 热重载".to_string(),
+        "Terminal reads the profile when it reloads its preferences" => {
+            "Apple Terminal 重新载入偏好或新开窗口时生效".to_string()
+        }
+        "run `:colorscheme kiseki` in Neovim to pick up the updated palette" => {
+            "在 Neovim 中运行 `:colorscheme kiseki` 生效".to_string()
+        }
+        "run `:colorscheme kiseki` in Vim" => "在 Vim 中运行 `:colorscheme kiseki` 生效".to_string(),
+        "Helix theme updated; run `:config-reload` inside Helix" => {
+            "Helix 主题已更新，在 Helix 内运行 `:config-reload` 生效".to_string()
+        }
+        "sent SIGUSR1 to hx" => "已发送 SIGUSR1 重载 Helix".to_string(),
+        "no running Helix (hx) instance found" => "未检测到运行中的 Helix 实例".to_string(),
+        "reloaded tmux via `tmux source-file`" => "已通过 `tmux source-file` 重载 tmux".to_string(),
+        "no active tmux server found" => "未检测到运行中的 tmux 服务".to_string(),
+        "tmux reload skipped" => "已跳过 tmux 热重载".to_string(),
+        "Zellij theme file updated" => "Zellij 主题文件已更新".to_string(),
+        "OpenCode theme JSON updated; pick `kiseki` in OpenCode settings if not active" => {
+            "OpenCode 主题已更新（若未生效请在设置中选择 `kiseki`）".to_string()
+        }
+        "Claude Code hot-reloads ~/.claude/themes/kiseki.json; run `/theme` to select `Kiseki` if not active" => {
+            "Claude Code 自动热重载 `~/.claude/themes/kiseki.json`（若未生效请运行 `/theme` 选择 `Kiseki`）".to_string()
+        }
+        "Codex CLI .tmTheme updated; run `/theme` and select `kiseki` if not active" => {
+            "Codex CLI 主题已更新（若未生效请运行 `/theme` 选择 `kiseki`）".to_string()
+        }
+        "Pi Coding Agent hot-reloads ~/.pi/agent/themes/kiseki.json" => {
+            "Pi Coding Agent 自动热重载 `~/.pi/agent/themes/kiseki.json`".to_string()
+        }
+        "Gemini CLI settings.json updated (`ui.customThemes.Kiseki`); restart Gemini CLI or run `/theme`" => {
+            "Gemini CLI 配置已更新（`ui.customThemes.Kiseki`），请重启或运行 `/theme`".to_string()
+        }
+        "Charm Crush theme file updated (~/.config/crush/themes/kiseki.json)" => {
+            "Charm Crush 主题已更新（~/.config/crush/themes/kiseki.json）".to_string()
+        }
+        "Antigravity CLI (agy) inherits terminal palette automatically when `colorScheme` is `terminal`" => {
+            "Antigravity CLI（agy）在 `colorScheme: terminal` 下自动继承终端配色".to_string()
+        }
+        "bat binary not found; run `bat cache --build` after installing bat" => {
+            "未找到 bat，安装后请运行 `bat cache --build`".to_string()
+        }
+        "git-delta reads generated/delta.gitconfig on next git diff" => {
+            "git-delta 将在下次 `git diff` 时自动读取新配色".to_string()
+        }
+        "lazygit reads generated/lazygit.yml on next launch" => {
+            "lazygit 将在下次启动时自动读取新配色".to_string()
+        }
+        "btop theme updated" => "btop 主题已更新".to_string(),
+        other if other.starts_with("iTerm2 Dynamic Profile ") => {
+            "iTerm2 动态配置 `Kiseki Active` 已更新并自动热重载".to_string()
+        }
+        other if other.starts_with("rebuilt bat theme cache") => {
+            "已重建 bat 主题缓存（`bat cache --build`）".to_string()
+        }
+        other => other.to_string(),
+    }
+}
+
+fn localize_adapter_note(note: &str, lang: Lang) -> String {
+    if lang == Lang::En {
+        return note.to_string();
+    }
+    match note {
+        "SSH session: host config writes are suppressed" => {
+            "SSH 会话：已自动跳过宿主配置写入".to_string()
+        }
+        "Zsh adapter targets Unix/WSL" => "Zsh 适配器仅适用于 Unix / WSL".to_string(),
+        "Bash adapter targets Unix/WSL" => "Bash 适配器仅适用于 Unix / WSL".to_string(),
+        "Fish adapter targets Unix/WSL" => "Fish 适配器仅适用于 Unix / WSL".to_string(),
+        "Apple Terminal adapter targets macOS" => "Apple Terminal 适配器仅适用于 macOS".to_string(),
+        "iTerm2 adapter targets macOS" => "iTerm2 适配器仅适用于 macOS".to_string(),
+        "Windows Terminal adapter targets Windows" => {
+            "Windows Terminal 适配器仅适用于 Windows".to_string()
+        }
+        "no .zshrc found; generated env.zsh is available for manual sourcing" => {
+            "未找到 .zshrc，已生成 env.zsh 可手动 source（或运行 `kiseki init` 创建）".to_string()
+        }
+        "no .bashrc found; generated env.bash is available for manual sourcing" => {
+            "未找到 .bashrc，已生成 env.bash 可手动 source".to_string()
+        }
+        "cannot identify the Windows Terminal channel; set KISEKI_WT_SETTINGS to the intended settings.json" => {
+            "无法确定 Windows Terminal 渠道，请将 KISEKI_WT_SETTINGS 设为目标 settings.json 路径".to_string()
+        }
+        other if other.starts_with("no Ghostty config file found") => {
+            "未找到 Ghostty 配置文件（运行 `kiseki init` 将自动创建并挂载）".to_string()
+        }
+        other if other.starts_with("opt-in Tier 2") => {
+            format!("可选 Tier 2 适配器（可通过 `--only` 或 `enabledAdapters` 启用）")
+        }
+        other => other.to_string(),
+    }
+}
+
+/// Computes the visible terminal cell width of `text`, ignoring ANSI CSI escape
+/// sequences (e.g. `\x1b[1;32m`).
+pub(crate) fn visible_display_width(text: &str) -> usize {
+    let mut width = 0usize;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            let _ = chars.next();
+            for c in chars.by_ref() {
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+            continue;
+        }
+        width += char_display_width(ch);
+    }
+    width
+}
+
 fn pad_display_width(text: &str, target: usize) -> String {
-    let width: usize = text.chars().map(char_display_width).sum();
+    let width = visible_display_width(text);
     if width >= target {
         text.to_string()
     } else {
@@ -2489,22 +2647,40 @@ fn pad_display_width(text: &str, target: usize) -> String {
     }
 }
 
-fn shorten_home(path: &std::path::Path) -> String {
-    let raw = path.display().to_string();
+pub(crate) fn shorten_home(path: &std::path::Path) -> String {
+    let raw_full = path.display().to_string();
+    let raw = if let Some(unc) = raw_full.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else if let Some(stripped) = raw_full.strip_prefix(r"\\?\") {
+        stripped.to_string()
+    } else {
+        raw_full
+    };
     let home = if cfg!(windows) {
         std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME"))
     } else {
         std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE"))
     };
     if let Ok(home) = home {
-        if !home.is_empty() && raw.starts_with(&home) {
-            return format!("~{}", &raw[home.len()..]);
+        let home = home.strip_prefix(r"\\?\").unwrap_or(&home);
+        if !home.is_empty() {
+            if cfg!(windows) {
+                let raw_norm = raw.replace('/', "\\");
+                let home_norm = home.replace('/', "\\");
+                if raw_norm.len() >= home_norm.len()
+                    && raw_norm[..home_norm.len()].eq_ignore_ascii_case(&home_norm)
+                {
+                    return format!("~{}", &raw_norm[home_norm.len()..]);
+                }
+            } else if raw.starts_with(home) {
+                return format!("~{}", &raw[home.len()..]);
+            }
         }
     }
     raw
 }
 
-fn char_display_width(ch: char) -> usize {
+pub(crate) fn char_display_width(ch: char) -> usize {
     let code = ch as u32;
     let wide = matches!(
         code,
@@ -2521,5 +2697,33 @@ fn char_display_width(ch: char) -> usize {
         2
     } else {
         1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn visible_width_and_padding_ignore_ansi_escapes_and_count_cjk() {
+        let colored = "\x1b[1;32m已探测\x1b[0m";
+        assert_eq!(visible_display_width(colored), 6);
+        let padded = pad_display_width(colored, 12);
+        assert_eq!(visible_display_width(&padded), 12);
+        assert!(padded.ends_with("      "));
+    }
+
+    #[test]
+    fn localize_reload_and_notes_cover_non_ghostty_adapters() {
+        assert_eq!(
+            localize_reload_detail("sent SIGUSR1 to kitty", Lang::Zh),
+            "已发送 SIGUSR1 实时热重载"
+        );
+        assert!(localize_reload_detail(
+            "Windows Terminal watches settings.json and reloads automatically",
+            Lang::Zh
+        )
+        .contains("Windows Terminal"));
+        assert!(localize_adapter_note("Zsh adapter targets Unix/WSL", Lang::Zh).contains("仅适用于"));
     }
 }

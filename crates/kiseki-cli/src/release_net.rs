@@ -1310,13 +1310,61 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
 // Terminal progress bar & formatting helpers
 // ---------------------------------------------------------------------------
 
+/// True when Unicode block elements (`█`/`░`/`▓`) may render double-width (e.g.
+/// legacy Chinese Windows conhost CP936) or when running in `NO_COLOR`/`TERM=dumb`.
+pub fn prefer_ascii_bar() -> bool {
+    if std::env::var_os("NO_COLOR").is_some()
+        || std::env::var("TERM").is_ok_and(|t| t == "dumb")
+    {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        // Modern Windows Terminal renders UTF-8 block chars cleanly at 1 cell.
+        if std::env::var_os("WT_SESSION").is_none() {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GetConsoleOutputCP() -> u32;
+            }
+            // SAFETY: Win32 `GetConsoleOutputCP` takes no arguments and returns the active code page.
+            let cp = unsafe { GetConsoleOutputCP() };
+            if cp != 65001 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn bar_fg_escape(rgb: (u8, u8, u8)) -> String {
+    match kiseki_tui::detect_color_mode() {
+        kiseki_tui::TuiColorMode::TrueColor => {
+            format!("\x1b[38;2;{};{};{}m", rgb.0, rgb.1, rgb.2)
+        }
+        kiseki_tui::TuiColorMode::Ansi256 => {
+            format!("\x1b[38;5;{}m", kiseki_tui::rgb_to_ansi256(rgb.0, rgb.1, rgb.2))
+        }
+        kiseki_tui::TuiColorMode::Plain => String::new(),
+    }
+}
+
 pub fn render_bar(ratio: f64, width: usize, color: bool) -> String {
     let filled = ((ratio.clamp(0.0, 1.0) * width as f64).round() as usize).min(width);
     let empty = width.saturating_sub(filled);
-    let filled_str = "█".repeat(filled);
-    let empty_str = "░".repeat(empty);
+    let (fill_ch, empty_ch) = if prefer_ascii_bar() {
+        ("#", "-")
+    } else {
+        ("█", "░")
+    };
+    let filled_str = fill_ch.repeat(filled);
+    let empty_str = empty_ch.repeat(empty);
     if color {
-        format!("\x1b[38;2;255;130;184m{filled_str}\x1b[0m\x1b[2m{empty_str}\x1b[0m")
+        let fg = bar_fg_escape((255, 130, 184));
+        if fg.is_empty() {
+            format!("{filled_str}{empty_str}")
+        } else {
+            format!("{fg}{filled_str}\x1b[0m\x1b[2m{empty_str}\x1b[0m")
+        }
     } else {
         format!("{filled_str}{empty_str}")
     }
@@ -1324,19 +1372,70 @@ pub fn render_bar(ratio: f64, width: usize, color: bool) -> String {
 
 pub fn render_indeterminate_bar(frame: usize, width: usize, color: bool) -> String {
     let pos = frame % width.max(1);
+    let (hi_ch, lo_ch) = if prefer_ascii_bar() {
+        ('=', '-')
+    } else {
+        ('▓', '░')
+    };
     let mut s = String::new();
     for i in 0..width {
         if i == pos || i == (pos + 1) % width {
-            s.push('▓');
+            s.push(hi_ch);
         } else {
-            s.push('░');
+            s.push(lo_ch);
         }
     }
     if color {
-        format!("\x1b[38;2;102;240;255m{s}\x1b[0m")
+        let fg = bar_fg_escape((102, 240, 255));
+        if fg.is_empty() {
+            s
+        } else {
+            format!("{fg}{s}\x1b[0m")
+        }
     } else {
         s
     }
+}
+
+/// Truncates a line containing ANSI CSI sequences so its visible display width
+/// never exceeds `max_cols` (preventing line-wrap corruption in single-row /
+/// cursor-up progress bars).
+pub fn truncate_ansi_to_width(text: &str, max_cols: usize) -> String {
+    if max_cols == 0 {
+        return String::new();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut visible = 0usize;
+    let mut saw_ansi = false;
+    let mut truncated = false;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' && chars.peek() == Some(&'[') {
+            saw_ansi = true;
+            out.push(ch);
+            if let Some(bracket) = chars.next() {
+                out.push(bracket);
+            }
+            for c in chars.by_ref() {
+                out.push(c);
+                if ('@'..='~').contains(&c) {
+                    break;
+                }
+            }
+            continue;
+        }
+        let w = crate::ui::char_display_width(ch);
+        if visible + w > max_cols {
+            truncated = true;
+            break;
+        }
+        visible += w;
+        out.push(ch);
+    }
+    if truncated && saw_ansi {
+        out.push_str("\x1b[0m");
+    }
+    out
 }
 
 pub fn paint(color: bool, code: &str, text: &str) -> String {

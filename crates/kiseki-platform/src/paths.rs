@@ -19,6 +19,18 @@ pub struct KisekiPaths {
     data: PathBuf,
 }
 
+/// Resolves the user's home directory using OS-appropriate environment variable
+/// precedence (`USERPROFILE` before `HOME` on Windows; `HOME` before
+/// `USERPROFILE` on Unix).
+pub fn home_dir(os: OsKind, env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    let non_empty = |key: &str| env(key).filter(|value| !value.trim().is_empty());
+    match os {
+        OsKind::Windows => non_empty("USERPROFILE").or_else(|| non_empty("HOME")),
+        OsKind::MacOs | OsKind::Linux => non_empty("HOME").or_else(|| non_empty("USERPROFILE")),
+    }
+    .map(PathBuf::from)
+}
+
 impl KisekiPaths {
     /// Builds the layout from explicit roots.
     pub fn new(
@@ -43,19 +55,13 @@ impl KisekiPaths {
             return Self::new(home.clone(), home.join("cache"), home.join("data"));
         }
 
-        let home_dir = env("HOME")
-            .or_else(|| env("USERPROFILE"))
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
+        let home_dir = home_dir(os, env).unwrap_or_else(|| PathBuf::from("."));
 
         match os {
             OsKind::Windows => {
-                let config = env("USERPROFILE")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| home_dir.clone())
-                    .join(".config")
-                    .join("kiseki");
+                let config = home_dir.join(".config").join("kiseki");
                 let local = env("LOCALAPPDATA")
+                    .filter(|value| !value.trim().is_empty())
                     .map(PathBuf::from)
                     .unwrap_or_else(|| home_dir.join("AppData").join("Local"))
                     .join("kiseki");

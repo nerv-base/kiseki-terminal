@@ -44,10 +44,7 @@ impl WezTermAdapter {
         {
             return Some(PathBuf::from(explicit));
         }
-        let home = platform
-            .env_var("HOME")
-            .or_else(|| platform.env_var("USERPROFILE"))
-            .map(PathBuf::from)?;
+        let home = platform.home_dir()?;
         let config_home = platform
             .env_var("XDG_CONFIG_HOME")
             .map(PathBuf::from)

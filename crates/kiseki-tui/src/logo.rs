@@ -7,6 +7,159 @@
 use kiseki_types::Color;
 use ratatui::style::{Color as RColor, Modifier, Style};
 use ratatui::text::{Line, Span};
+use ratatui::widgets::BorderType;
+
+/// Terminal color / glyph rendering capability for TUI & CLI banners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TuiColorMode {
+    /// Full 24-bit TrueColor RGB + full-frame theme background fill.
+    TrueColor,
+    /// 256-color fallback (e.g. macOS `Apple_Terminal`, which lacks 24-bit RGB).
+    Ansi256,
+    /// `NO_COLOR` or `TERM=dumb`: zero ANSI color escapes, pure ASCII chrome.
+    Plain,
+}
+
+impl TuiColorMode {
+    pub fn border_type(self) -> BorderType {
+        match self {
+            Self::Plain => BorderType::Plain,
+            Self::TrueColor | Self::Ansi256 => BorderType::Rounded,
+        }
+    }
+
+    pub fn spinner(self, tick: usize) -> &'static str {
+        const BRAILLE: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+        const ASCII: &[&str] = &["-", "\\", "|", "/"];
+        match self {
+            Self::Plain => ASCII[tick % ASCII.len()],
+            Self::TrueColor | Self::Ansi256 => BRAILLE[tick % BRAILLE.len()],
+        }
+    }
+
+    pub fn map_rgb(self, c: (u8, u8, u8)) -> RColor {
+        match self {
+            Self::TrueColor => RColor::Rgb(c.0, c.1, c.2),
+            Self::Ansi256 => RColor::Indexed(rgb_to_ansi256(c.0, c.1, c.2)),
+            Self::Plain => RColor::Reset,
+        }
+    }
+
+    pub fn frame_style(self, swatch: &ThemeSwatch) -> Style {
+        match self {
+            Self::Plain => Style::default(),
+            Self::TrueColor | Self::Ansi256 => Style::default()
+                .bg(self.map_rgb(swatch.bg))
+                .fg(self.map_rgb(swatch.fg)),
+        }
+    }
+
+    pub fn highlight_style(self, swatch: &ThemeSwatch) -> Style {
+        match self {
+            Self::Plain => Style::default().add_modifier(Modifier::REVERSED),
+            Self::TrueColor | Self::Ansi256 => Style::default().bg(self.map_rgb(swatch.surface)),
+        }
+    }
+}
+
+/// Converts an sRGB triplet to the nearest xterm-256 color index (16..=255).
+pub fn rgb_to_ansi256(r: u8, g: u8, b: u8) -> u8 {
+    // 6x6x6 color cube (indices 16..=231)
+    const STEPS: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    let nearest_step = |v: u8| -> (u8, u8) {
+        let mut best_idx = 0u8;
+        let mut best_dist = u16::MAX;
+        for (i, &s) in STEPS.iter().enumerate() {
+            let d = v.abs_diff(s) as u16;
+            if d < best_dist {
+                best_dist = d;
+                best_idx = i as u8;
+            }
+        }
+        (best_idx, STEPS[best_idx as usize])
+    };
+    let (ri, rv) = nearest_step(r);
+    let (gi, gv) = nearest_step(g);
+    let (bi, bv) = nearest_step(b);
+    let cube_idx = 16 + 36 * ri + 6 * gi + bi;
+    let cube_err = sq_dist((r, g, b), (rv, gv, bv));
+
+    // 24-step grayscale ramp (indices 232..=255: 8, 18, ..., 238)
+    let avg = ((r as u16 + g as u16 + b as u16) / 3) as u8;
+    let gray_step = avg.saturating_sub(8) / 10;
+    let gray_step = gray_step.min(23);
+    let gv_gray = 8 + 10 * gray_step;
+    let gray_idx = 232 + gray_step;
+    let gray_err = sq_dist((r, g, b), (gv_gray, gv_gray, gv_gray));
+
+    if gray_err < cube_err {
+        gray_idx
+    } else {
+        cube_idx
+    }
+}
+
+fn sq_dist(a: (u8, u8, u8), b: (u8, u8, u8)) -> u32 {
+    let dr = a.0 as i32 - b.0 as i32;
+    let dg = a.1 as i32 - b.1 as i32;
+    let db = a.2 as i32 - b.2 as i32;
+    (dr * dr + dg * dg + db * db) as u32
+}
+
+/// Detects the active terminal color capability from standard environment hints.
+pub fn detect_color_mode() -> TuiColorMode {
+    detect_color_mode_from(
+        std::env::var_os("NO_COLOR").is_some(),
+        std::env::var("TERM").ok().as_deref(),
+        std::env::var("TERM_PROGRAM").ok().as_deref(),
+        std::env::var("COLORTERM").ok().as_deref(),
+    )
+}
+
+pub(crate) fn detect_color_mode_from(
+    no_color: bool,
+    term: Option<&str>,
+    term_program: Option<&str>,
+    colorterm: Option<&str>,
+) -> TuiColorMode {
+    if no_color || term.is_some_and(|t| t == "dumb") {
+        return TuiColorMode::Plain;
+    }
+    let has_truecolor = colorterm.is_some_and(|ct| {
+        let lower = ct.to_ascii_lowercase();
+        lower.contains("truecolor") || lower.contains("24bit")
+    });
+    if !has_truecolor
+        && term_program.is_some_and(|tp| tp.eq_ignore_ascii_case("apple_terminal"))
+    {
+        return TuiColorMode::Ansi256;
+    }
+    TuiColorMode::TrueColor
+}
+
+/// Mode-adapted Ratatui colors derived from a [`ThemeSwatch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SwatchColors {
+    pub mode: TuiColorMode,
+    pub bg: RColor,
+    pub surface: RColor,
+    pub border: RColor,
+    pub fg: RColor,
+    pub muted: RColor,
+    pub accent: RColor,
+    pub secondary: RColor,
+    pub tertiary: RColor,
+    pub star: RColor,
+    pub green: RColor,
+    pub yellow: RColor,
+    pub red: RColor,
+}
+
+impl SwatchColors {
+    pub fn map(&self, c: (u8, u8, u8)) -> RColor {
+        self.mode.map_rgb(c)
+    }
+}
 
 /// Compact color palette used to tint the TUI chrome and Kiseki 8-bit logo live.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -124,6 +277,24 @@ impl ThemeSwatch {
     pub fn r_red(self) -> RColor {
         rgb(self.dot_red)
     }
+
+    pub fn for_mode(self, mode: TuiColorMode) -> SwatchColors {
+        SwatchColors {
+            mode,
+            bg: mode.map_rgb(self.bg),
+            surface: mode.map_rgb(self.surface),
+            border: mode.map_rgb(self.border),
+            fg: mode.map_rgb(self.fg),
+            muted: mode.map_rgb(self.muted),
+            accent: mode.map_rgb(self.accent),
+            secondary: mode.map_rgb(self.secondary),
+            tertiary: mode.map_rgb(self.tertiary),
+            star: mode.map_rgb(self.star),
+            green: mode.map_rgb(self.dot_green),
+            yellow: mode.map_rgb(self.dot_yellow),
+            red: mode.map_rgb(self.dot_red),
+        }
+    }
 }
 
 fn rgb(c: (u8, u8, u8)) -> RColor {
@@ -201,10 +372,13 @@ fn pixel_color(ch: char, s: &ThemeSwatch) -> Option<(u8, u8, u8)> {
     }
 }
 
-/// Renders the 22×11 TrueColor half-block Kiseki logo for Ratatui.
-pub fn logo_ratatui_lines(swatch: &ThemeSwatch, ascii_only: bool) -> Vec<Line<'static>> {
-    if ascii_only {
-        return ascii_logo_ratatui_lines(swatch);
+/// Renders the Kiseki logo for Ratatui, honoring [`TuiColorMode`].
+pub fn logo_ratatui_lines_for_mode(
+    swatch: &ThemeSwatch,
+    mode: TuiColorMode,
+) -> Vec<Line<'static>> {
+    if mode != TuiColorMode::TrueColor {
+        return ascii_logo_ratatui_lines_for_mode(swatch, mode);
     }
     let mut lines = Vec::with_capacity(FULL_LOGO_GRID.len() / 2);
     for pair in FULL_LOGO_GRID.chunks_exact(2) {
@@ -228,21 +402,54 @@ pub fn logo_ratatui_lines(swatch: &ThemeSwatch, ascii_only: bool) -> Vec<Line<'s
     lines
 }
 
+/// Renders the 22×11 TrueColor half-block Kiseki logo for Ratatui.
+pub fn logo_ratatui_lines(swatch: &ThemeSwatch, ascii_only: bool) -> Vec<Line<'static>> {
+    if ascii_only {
+        ascii_logo_ratatui_lines_for_mode(swatch, detect_color_mode())
+    } else {
+        logo_ratatui_lines_for_mode(swatch, TuiColorMode::TrueColor)
+    }
+}
+
 /// Pure-ASCII 22×9 fallback logo (100% 1-col ASCII, zero alignment drift).
 pub fn ascii_logo_ratatui_lines(swatch: &ThemeSwatch) -> Vec<Line<'static>> {
-    let border = Style::default().fg(swatch.r_border());
-    let prompt = Style::default()
-        .fg(swatch.r_secondary())
-        .add_modifier(Modifier::BOLD);
-    let cursor = Style::default()
-        .fg(swatch.r_accent())
-        .add_modifier(Modifier::BOLD);
-    let star = Style::default()
-        .fg(swatch.r_star())
-        .add_modifier(Modifier::BOLD);
-    let r = Style::default().fg(swatch.r_red());
-    let y = Style::default().fg(swatch.r_yellow());
-    let g = Style::default().fg(swatch.r_green());
+    ascii_logo_ratatui_lines_for_mode(swatch, TuiColorMode::TrueColor)
+}
+
+/// Pure-ASCII 22×9 fallback logo adapted to [`TuiColorMode`] (`Plain` emits zero ANSI color).
+pub fn ascii_logo_ratatui_lines_for_mode(
+    swatch: &ThemeSwatch,
+    mode: TuiColorMode,
+) -> Vec<Line<'static>> {
+    let (border, prompt, cursor, star, r, y, g) = if mode == TuiColorMode::Plain {
+        let plain = Style::default();
+        (
+            plain,
+            plain.add_modifier(Modifier::BOLD),
+            plain.add_modifier(Modifier::BOLD),
+            plain.add_modifier(Modifier::BOLD),
+            plain,
+            plain,
+            plain,
+        )
+    } else {
+        let pal = swatch.for_mode(mode);
+        (
+            Style::default().fg(pal.border),
+            Style::default()
+                .fg(pal.secondary)
+                .add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(pal.accent)
+                .add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(pal.star)
+                .add_modifier(Modifier::BOLD),
+            Style::default().fg(pal.red),
+            Style::default().fg(pal.yellow),
+            Style::default().fg(pal.green),
+        )
+    };
 
     vec![
         Line::from(Span::styled("+--------------------+", border)),
@@ -302,7 +509,12 @@ pub fn ascii_logo_ratatui_lines(swatch: &ThemeSwatch) -> Vec<Line<'static>> {
 
 /// Renders the compact 12×5 Kiseki window logo as ANSI strings for CLI banners.
 pub fn render_mini_cli_logo(swatch: &ThemeSwatch, color: bool) -> Vec<String> {
-    if !color {
+    let mode = if color {
+        detect_color_mode()
+    } else {
+        TuiColorMode::Plain
+    };
+    if mode == TuiColorMode::Plain {
         return vec![
             "+----------+".to_string(),
             "| o o o    |".to_string(),
@@ -317,22 +529,40 @@ pub fn render_mini_cli_logo(swatch: &ThemeSwatch, color: bool) -> Vec<String> {
         for (tc, bc) in pair[0].chars().zip(pair[1].chars()) {
             let top = pixel_color(tc, swatch);
             let bot = pixel_color(bc, swatch);
-            match (top, bot) {
-                (None, None) => line.push(' '),
-                (Some((r, g, b)), None) => {
+            match (mode, top, bot) {
+                (_, None, None) => line.push(' '),
+                (TuiColorMode::TrueColor, Some((r, g, b)), None) => {
                     line.push_str(&format!("\x1b[38;2;{r};{g};{b}m▀\x1b[0m"));
                 }
-                (None, Some((r, g, b))) => {
+                (TuiColorMode::TrueColor, None, Some((r, g, b))) => {
                     line.push_str(&format!("\x1b[38;2;{r};{g};{b}m▄\x1b[0m"));
                 }
-                (Some(t), Some(b)) if t == b => {
+                (TuiColorMode::TrueColor, Some(t), Some(b)) if t == b => {
                     line.push_str(&format!("\x1b[38;2;{};{};{}m█\x1b[0m", t.0, t.1, t.2));
                 }
-                (Some((tr, tg, tb)), Some((br, bg, bb))) => {
+                (TuiColorMode::TrueColor, Some((tr, tg, tb)), Some((br, bg, bb))) => {
                     line.push_str(&format!(
                         "\x1b[38;2;{tr};{tg};{tb};48;2;{br};{bg};{bb}m▀\x1b[0m"
                     ));
                 }
+                (TuiColorMode::Ansi256, Some((r, g, b)), None) => {
+                    let fg = rgb_to_ansi256(r, g, b);
+                    line.push_str(&format!("\x1b[38;5;{fg}m▀\x1b[0m"));
+                }
+                (TuiColorMode::Ansi256, None, Some((r, g, b))) => {
+                    let fg = rgb_to_ansi256(r, g, b);
+                    line.push_str(&format!("\x1b[38;5;{fg}m▄\x1b[0m"));
+                }
+                (TuiColorMode::Ansi256, Some(t), Some(b)) if t == b => {
+                    let fg = rgb_to_ansi256(t.0, t.1, t.2);
+                    line.push_str(&format!("\x1b[38;5;{fg}m█\x1b[0m"));
+                }
+                (TuiColorMode::Ansi256, Some((tr, tg, tb)), Some((br, bg, bb))) => {
+                    let fg = rgb_to_ansi256(tr, tg, tb);
+                    let bg = rgb_to_ansi256(br, bg, bb);
+                    line.push_str(&format!("\x1b[38;5;{fg};48;5;{bg}m▀\x1b[0m"));
+                }
+                (TuiColorMode::Plain, _, _) => unreachable!(),
             }
         }
         out.push(line);
@@ -342,13 +572,7 @@ pub fn render_mini_cli_logo(swatch: &ThemeSwatch, color: bool) -> Vec<String> {
 
 /// True when the terminal likely lacks TrueColor or `NO_COLOR` is active.
 pub fn prefer_ascii_logo() -> bool {
-    if std::env::var_os("NO_COLOR").is_some() {
-        return true;
-    }
-    if std::env::var("TERM").is_ok_and(|term| term == "dumb") {
-        return true;
-    }
-    false
+    detect_color_mode() != TuiColorMode::TrueColor
 }
 
 #[cfg(test)]
@@ -376,5 +600,35 @@ mod tests {
         assert_eq!(logo_ratatui_lines(&swatch, true).len(), 9);
         assert_eq!(render_mini_cli_logo(&swatch, true).len(), 5);
         assert_eq!(render_mini_cli_logo(&swatch, false).len(), 5);
+    }
+
+    #[test]
+    fn detects_apple_terminal_and_no_color_modes() {
+        assert_eq!(
+            detect_color_mode_from(true, Some("xterm-256color"), Some("ghostty"), Some("truecolor")),
+            TuiColorMode::Plain
+        );
+        assert_eq!(
+            detect_color_mode_from(false, Some("dumb"), None, None),
+            TuiColorMode::Plain
+        );
+        assert_eq!(
+            detect_color_mode_from(false, Some("xterm-256color"), Some("Apple_Terminal"), None),
+            TuiColorMode::Ansi256
+        );
+        assert_eq!(
+            detect_color_mode_from(false, Some("xterm-256color"), Some("ghostty"), Some("truecolor")),
+            TuiColorMode::TrueColor
+        );
+
+        let swatch = ThemeSwatch::default();
+        for line in ascii_logo_ratatui_lines_for_mode(&swatch, TuiColorMode::Plain) {
+            for span in line.spans {
+                assert!(
+                    span.style.fg.is_none() && span.style.bg.is_none(),
+                    "Plain/NO_COLOR mode must not emit fg/bg colors"
+                );
+            }
+        }
     }
 }

@@ -19,10 +19,7 @@ use crate::{
 };
 
 fn home_dir(platform: &dyn Platform) -> Option<PathBuf> {
-    platform
-        .env_var("HOME")
-        .or_else(|| platform.env_var("USERPROFILE"))
-        .map(PathBuf::from)
+    platform.home_dir()
 }
 
 fn xdg_config_home(platform: &dyn Platform) -> Option<PathBuf> {

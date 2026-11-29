@@ -11,10 +11,12 @@ use kiseki_types::{KisekiError, Lang, PromptPolicy, RenderingProfile, Result};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::logo::{logo_ratatui_lines, prefer_ascii_logo, ThemeSwatch};
+use crate::logo::{
+    detect_color_mode, logo_ratatui_lines_for_mode, SwatchColors, ThemeSwatch, TuiColorMode,
+};
 use crate::picker::TerminalGuard;
 use crate::{InitWizardChoices, InitWizardInput, PickerItem};
 
@@ -157,10 +159,10 @@ fn next_prompt_policy(current: PromptPolicy) -> PromptPolicy {
 pub(crate) fn run(input: InitWizardInput) -> Result<Option<InitWizardChoices>> {
     let mut session = InitWizardSession::new(input);
     let mut guard = TerminalGuard::enter()?;
-    let ascii_only = prefer_ascii_logo();
+    let color_mode = detect_color_mode();
 
     loop {
-        guard.draw(|frame| draw_wizard(frame, &session, ascii_only))?;
+        guard.draw(|frame| draw_wizard(frame, &session, color_mode))?;
 
         let Event::Key(key) = event::read().map_err(|e| KisekiError::other(e.to_string()))? else {
             continue;
@@ -178,10 +180,14 @@ pub(crate) fn run(input: InitWizardInput) -> Result<Option<InitWizardChoices>> {
             KeyCode::Enter => Some(WizardEvent::Confirm),
             KeyCode::Esc | KeyCode::Char('q') => Some(WizardEvent::Cancel),
             KeyCode::Char('c') => Some(WizardEvent::ToggleCustomize),
-            KeyCode::Char('p') | KeyCode::Tab => Some(WizardEvent::CyclePromptPolicy),
-            KeyCode::Char('m') => Some(WizardEvent::CycleProfile),
-            KeyCode::Char('a') => Some(WizardEvent::ToggleAliases),
-            KeyCode::Char('r') => Some(WizardEvent::ToggleRenderOnly),
+            KeyCode::Char('p') | KeyCode::Tab
+                if session.customize_open || session.input.user_prompt_config =>
+            {
+                Some(WizardEvent::CyclePromptPolicy)
+            }
+            KeyCode::Char('m') if session.customize_open => Some(WizardEvent::CycleProfile),
+            KeyCode::Char('a') if session.customize_open => Some(WizardEvent::ToggleAliases),
+            KeyCode::Char('r') if session.customize_open => Some(WizardEvent::ToggleRenderOnly),
             _ => None,
         };
 
@@ -195,35 +201,37 @@ pub(crate) fn run(input: InitWizardInput) -> Result<Option<InitWizardChoices>> {
     }
 }
 
-fn draw_wizard(frame: &mut Frame<'_>, session: &InitWizardSession, ascii_only: bool) {
+fn draw_wizard(frame: &mut Frame<'_>, session: &InitWizardSession, color_mode: TuiColorMode) {
     let area = frame.area();
     let lang = session.input.lang;
     let swatch = session
         .current_theme()
         .map(|item| item.swatch)
         .unwrap_or_default();
+    let pal = swatch.for_mode(color_mode);
 
     let outer = Block::default()
+        .style(color_mode.frame_style(&swatch))
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(swatch.r_border()))
+        .border_type(color_mode.border_type())
+        .border_style(Style::default().fg(pal.border))
         .title(Line::from(vec![
             Span::raw(" "),
             Span::styled(
                 "KISEKI TERMINAL v2",
                 Style::default()
-                    .fg(swatch.r_accent())
+                    .fg(pal.accent)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 lang.pick(" · 一键初始化 ", " · Quick Setup "),
-                Style::default().fg(swatch.r_fg()),
+                Style::default().fg(pal.fg),
             ),
         ]))
         .title_bottom(
             Line::from(Span::styled(
                 " kisekiterm.dev ",
-                Style::default().fg(swatch.r_muted()),
+                Style::default().fg(pal.muted),
             ))
             .alignment(Alignment::Right),
         );
@@ -236,7 +244,8 @@ fn draw_wizard(frame: &mut Frame<'_>, session: &InitWizardSession, ascii_only: b
             "按 Enter 立即应用默认配置，按 Esc 取消",
             "Press Enter to apply defaults, or Esc to cancel",
         ))
-        .style(Style::default().fg(swatch.r_fg()));
+        .style(Style::default().fg(pal.fg))
+        .wrap(Wrap { trim: true });
         frame.render_widget(msg, inner);
         return;
     }
@@ -249,41 +258,41 @@ fn draw_wizard(frame: &mut Frame<'_>, session: &InitWizardSession, ascii_only: b
     let main_area = vertical[0];
     let footer_area = vertical[1];
 
-    if main_area.width >= 72 {
+    if main_area.width >= 82 {
         let cols = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([Constraint::Length(28), Constraint::Min(38)])
+            .constraints([Constraint::Length(28), Constraint::Min(48)])
             .split(main_area);
-        draw_logo_sidebar(frame, cols[0], session, &swatch, ascii_only);
-        draw_setup_column(frame, cols[1], session, &swatch);
+        draw_logo_sidebar(frame, cols[0], session, &swatch, &pal);
+        draw_setup_column(frame, cols[1], session, &swatch, &pal);
     } else {
-        draw_setup_column(frame, main_area, session, &swatch);
+        draw_setup_column(frame, main_area, session, &swatch, &pal);
     }
 
     let hint = if session.customize_open {
         lang.pick(
-            "↑/↓ 选主题 · Enter 立即应用 · m 档位 · p Prompt · a 别名 · r 只读 · c 收起",
+            "↑/↓ 主题 · Enter 应用 · m 档位 · p Prompt · a 别名 · r 只读 · c 收起",
             "↑/↓ theme · Enter apply · m tier · p prompt · a alias · r readonly · c hide",
         )
     } else if session.input.user_prompt_config {
         lang.pick(
-            "↑/↓ 选主题 · p 切换 Prompt 策略 · Enter 立即开始 · c 自定义选项 · Esc 取消",
-            "↑/↓ theme · p prompt policy · Enter start · c customize · Esc cancel",
+            "↑/↓ 选主题 · p 切 Prompt · Enter 开始 · c 自定义 · Esc 取消",
+            "↑/↓ theme · p prompt · Enter start · c customize · Esc cancel",
         )
     } else {
         lang.pick(
-            "↑/↓ 选主题 · Enter 立即开始使用 · c 展开自定义选项 · Esc 取消",
+            "↑/↓ 选主题 · Enter 立即应用 · c 自定义选项 · Esc 取消",
             "↑/↓ pick theme · Enter apply · c customize · Esc cancel",
         )
     };
     let footer = Paragraph::new(Line::from(vec![
         Span::raw(" "),
-        Span::styled(hint, Style::default().fg(swatch.r_muted())),
+        Span::styled(hint, Style::default().fg(pal.muted)),
     ]))
     .block(
         Block::default()
             .borders(Borders::TOP)
-            .border_style(Style::default().fg(swatch.r_surface())),
+            .border_style(Style::default().fg(pal.surface)),
     );
     frame.render_widget(footer, footer_area);
 }
@@ -293,14 +302,14 @@ fn draw_logo_sidebar(
     area: Rect,
     session: &InitWizardSession,
     swatch: &ThemeSwatch,
-    ascii_only: bool,
+    pal: &SwatchColors,
 ) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(12), Constraint::Min(3)])
         .split(area);
 
-    let mut logo_lines = logo_ratatui_lines(swatch, ascii_only);
+    let mut logo_lines = logo_ratatui_lines_for_mode(swatch, pal.mode);
     for line in &mut logo_lines {
         *line = line.clone().alignment(Alignment::Center);
     }
@@ -312,31 +321,33 @@ fn draw_logo_sidebar(
             Line::from(Span::styled(
                 theme.name.clone(),
                 Style::default()
-                    .fg(swatch.r_fg())
+                    .fg(pal.fg)
                     .add_modifier(Modifier::BOLD),
             ))
             .alignment(Alignment::Center),
         );
-        info.push(
-            Line::from(vec![
-                Span::styled("██", Style::default().fg(swatch.r_accent())),
-                Span::raw(" "),
-                Span::styled("██", Style::default().fg(swatch.r_secondary())),
-                Span::raw(" "),
-                Span::styled("██", Style::default().fg(swatch.r_tertiary())),
-                Span::raw(" "),
-                Span::styled("██", Style::default().fg(swatch.r_star())),
-                Span::raw(" "),
-                Span::styled("██", Style::default().fg(swatch.r_green())),
-            ])
-            .alignment(Alignment::Center),
-        );
+        if pal.mode != TuiColorMode::Plain {
+            info.push(
+                Line::from(vec![
+                    Span::styled("██", Style::default().fg(pal.accent)),
+                    Span::raw(" "),
+                    Span::styled("██", Style::default().fg(pal.secondary)),
+                    Span::raw(" "),
+                    Span::styled("██", Style::default().fg(pal.tertiary)),
+                    Span::raw(" "),
+                    Span::styled("██", Style::default().fg(pal.star)),
+                    Span::raw(" "),
+                    Span::styled("██", Style::default().fg(pal.green)),
+                ])
+                .alignment(Alignment::Center),
+            );
+        }
         if let Some(sub) = &theme.subtitle {
             info.push(Line::raw(""));
             info.push(
                 Line::from(Span::styled(
                     sub.clone(),
-                    Style::default().fg(swatch.r_muted()),
+                    Style::default().fg(pal.muted),
                 ))
                 .alignment(Alignment::Center),
             );
@@ -350,10 +361,16 @@ fn draw_setup_column(
     area: Rect,
     session: &InitWizardSession,
     swatch: &ThemeSwatch,
+    pal: &SwatchColors,
 ) {
-    let env_height = if session.input.v1_detected { 4 } else { 3 };
+    let narrow = area.width < 66;
+    let env_height = match (session.input.v1_detected, narrow) {
+        (true, true) => 5,
+        (true, false) | (false, true) => 4,
+        (false, false) => 3,
+    };
     let prompt_height = if session.input.user_prompt_config && !session.customize_open {
-        3
+        if narrow { 4 } else { 3 }
     } else {
         0
     };
@@ -380,20 +397,26 @@ fn draw_setup_column(
             let pointer = if selected { "▸ " } else { "  " };
             let name_style = if selected {
                 Style::default()
-                    .fg(swatch.r_accent())
+                    .fg(pal.accent)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(swatch.r_fg())
+                Style::default().fg(pal.fg)
             };
-            ListItem::new(Line::from(vec![
-                Span::styled(pointer, Style::default().fg(swatch.r_accent())),
+            let mut spans = vec![
+                Span::styled(pointer, Style::default().fg(pal.accent)),
                 Span::styled(format!("{:<16}", item.id), name_style),
-                Span::styled("█", Style::default().fg(item.swatch.r_accent())),
-                Span::styled("█", Style::default().fg(item.swatch.r_secondary())),
-                Span::styled("█", Style::default().fg(item.swatch.r_star())),
-                Span::raw("  "),
-                Span::styled(item.name.clone(), Style::default().fg(swatch.r_fg())),
-            ]))
+            ];
+            if pal.mode != TuiColorMode::Plain {
+                let item_pal = item.swatch.for_mode(pal.mode);
+                spans.push(Span::styled("█", Style::default().fg(item_pal.accent)));
+                spans.push(Span::styled("█", Style::default().fg(item_pal.secondary)));
+                spans.push(Span::styled("█", Style::default().fg(item_pal.star)));
+                spans.push(Span::raw("  "));
+            } else {
+                spans.push(Span::raw(" "));
+            }
+            spans.push(Span::styled(item.name.clone(), Style::default().fg(pal.fg)));
+            ListItem::new(Line::from(spans))
         })
         .collect();
 
@@ -402,19 +425,19 @@ fn draw_setup_column(
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(swatch.r_accent()))
+                .border_type(pal.mode.border_type())
+                .border_style(Style::default().fg(pal.accent))
                 .title(Span::styled(
                     lang.pick(
                         " 选择首发主题（按 Enter 直接生效） ",
                         " Pick Starter Theme (Enter to apply) ",
                     ),
                     Style::default()
-                        .fg(swatch.r_fg())
+                        .fg(pal.fg)
                         .add_modifier(Modifier::BOLD),
                 )),
         )
-        .highlight_style(Style::default().bg(swatch.r_surface()));
+        .highlight_style(pal.mode.highlight_style(swatch));
     let mut state = ListState::default();
     if !session.input.themes.is_empty() {
         state.select(Some(session.cursor));
@@ -431,7 +454,8 @@ fn draw_setup_column(
         .input
         .detected_shell
         .as_deref()
-        .and_then(|s| s.rsplit('/').next())
+        .and_then(|s| s.rsplit(['/', '\\']).next())
+        .filter(|s| !s.is_empty())
         .unwrap_or(lang.pick("当前 Shell", "current shell"));
     let mode = if session.render_only {
         "render-only"
@@ -439,7 +463,7 @@ fn draw_setup_column(
         lang.pick("非侵入自动挂载", "non-invasive mount")
     };
     let mut summary_lines = vec![Line::from(vec![
-        Span::styled("✓ ", Style::default().fg(swatch.r_green())),
+        Span::styled("✓ ", Style::default().fg(pal.green)),
         Span::styled(
             match lang {
                 Lang::Zh => format!(
@@ -451,18 +475,18 @@ fn draw_setup_column(
                     profile_label(session.profile, lang)
                 ),
             },
-            Style::default().fg(swatch.r_fg()),
+            Style::default().fg(pal.fg),
         ),
     ])];
     if session.input.v1_detected {
         summary_lines.push(Line::from(vec![
-            Span::styled("✦ ", Style::default().fg(swatch.r_star())),
+            Span::styled("✦ ", Style::default().fg(pal.star)),
             Span::styled(
                 lang.pick(
                     "检测到 v1 旧版配置 — 确认后将自动备份、清理旧钩子并迁移偏好",
                     "Legacy v1 config found — auto backup, cleanup & migrate on confirm",
                 ),
-                Style::default().fg(swatch.r_yellow()),
+                Style::default().fg(pal.yellow),
             ),
         ]));
     }
@@ -470,11 +494,11 @@ fn draw_setup_column(
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(swatch.r_surface()))
+                .border_type(pal.mode.border_type())
+                .border_style(Style::default().fg(pal.surface))
                 .title(Span::styled(
                     lang.pick(" 智能默认 ", " Smart Defaults "),
-                    Style::default().fg(swatch.r_muted()),
+                    Style::default().fg(pal.muted),
                 )),
         )
         .wrap(Wrap { trim: true });
@@ -482,18 +506,19 @@ fn draw_setup_column(
 
     // 3. Conditional Prompt choice when user already has OMP/Starship (ADR-006)
     if sections[2].height > 0 {
-        let prompt_bar = Paragraph::new(prompt_policy_line(session.prompt_policy, swatch, lang))
+        let prompt_bar = Paragraph::new(prompt_policy_line(session.prompt_policy, pal, lang))
+            .wrap(Wrap { trim: true })
             .block(
                 Block::default()
                     .borders(Borders::ALL)
-                    .border_type(BorderType::Rounded)
-                    .border_style(Style::default().fg(swatch.r_yellow()))
+                    .border_type(pal.mode.border_type())
+                    .border_style(Style::default().fg(pal.yellow))
                     .title(Span::styled(
                         lang.pick(
                             " 检测到已有 Prompt 配置（按 p 切换） ",
                             " Existing Prompt Detected (press p to cycle) ",
                         ),
-                        Style::default().fg(swatch.r_yellow()),
+                        Style::default().fg(pal.yellow),
                     )),
             );
         frame.render_widget(prompt_bar, sections[2]);
@@ -503,32 +528,32 @@ fn draw_setup_column(
     if sections[3].height > 0 {
         let lines = vec![
             Line::from(vec![
-                Span::styled(" [m] ", Style::default().fg(swatch.r_accent())),
+                Span::styled(" [m] ", Style::default().fg(pal.accent)),
                 Span::styled(
                     lang.pick("渲染档位: ", "Render tier: "),
-                    Style::default().fg(swatch.r_muted()),
+                    Style::default().fg(pal.muted),
                 ),
                 Span::styled(
                     profile_label(session.profile, lang),
-                    Style::default().fg(swatch.r_fg()),
+                    Style::default().fg(pal.fg),
                 ),
             ]),
             Line::from(vec![
-                Span::styled(" [p] ", Style::default().fg(swatch.r_accent())),
+                Span::styled(" [p] ", Style::default().fg(pal.accent)),
                 Span::styled(
                     lang.pick("Prompt : ", "Prompt     : "),
-                    Style::default().fg(swatch.r_muted()),
+                    Style::default().fg(pal.muted),
                 ),
                 Span::styled(
                     prompt_label(session.prompt_policy, lang),
-                    Style::default().fg(swatch.r_fg()),
+                    Style::default().fg(pal.fg),
                 ),
             ]),
             Line::from(vec![
-                Span::styled(" [a] ", Style::default().fg(swatch.r_accent())),
+                Span::styled(" [a] ", Style::default().fg(pal.accent)),
                 Span::styled(
                     lang.pick("短别名  : ", "Aliases    : "),
-                    Style::default().fg(swatch.r_muted()),
+                    Style::default().fg(pal.muted),
                 ),
                 Span::styled(
                     if session.aliases {
@@ -536,14 +561,14 @@ fn draw_setup_column(
                     } else {
                         lang.pick("关闭（推荐，仅用 kiseki）", "Off (recommended, use kiseki)")
                     },
-                    Style::default().fg(swatch.r_fg()),
+                    Style::default().fg(pal.fg),
                 ),
             ]),
             Line::from(vec![
-                Span::styled(" [r] ", Style::default().fg(swatch.r_accent())),
+                Span::styled(" [r] ", Style::default().fg(pal.accent)),
                 Span::styled(
                     lang.pick("写入模式: ", "Write mode : "),
-                    Style::default().fg(swatch.r_muted()),
+                    Style::default().fg(pal.muted),
                 ),
                 Span::styled(
                     if session.render_only {
@@ -551,38 +576,35 @@ fn draw_setup_column(
                     } else {
                         lang.pick("正常托管（自动兼容软链接）", "Managed (symlink-safe)")
                     },
-                    Style::default().fg(swatch.r_fg()),
+                    Style::default().fg(pal.fg),
                 ),
             ]),
         ];
         let drawer = Paragraph::new(lines).block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(swatch.r_secondary()))
+                .border_type(pal.mode.border_type())
+                .border_style(Style::default().fg(pal.secondary))
                 .title(Span::styled(
                     lang.pick(" 自定义选项（按 c 收起） ", " Customize (c to hide) "),
-                    Style::default().fg(swatch.r_secondary()),
+                    Style::default().fg(pal.secondary),
                 )),
         );
         frame.render_widget(drawer, sections[3]);
     }
 }
 
-fn prompt_policy_line(policy: PromptPolicy, swatch: &ThemeSwatch, lang: Lang) -> Line<'static> {
+fn prompt_policy_line(policy: PromptPolicy, pal: &SwatchColors, lang: Lang) -> Line<'static> {
     let opt = |target: PromptPolicy, label: &'static str| {
         if policy == target {
             Span::styled(
                 format!("● {label}  "),
                 Style::default()
-                    .fg(swatch.r_accent())
+                    .fg(pal.accent)
                     .add_modifier(Modifier::BOLD),
             )
         } else {
-            Span::styled(
-                format!("○ {label}  "),
-                Style::default().fg(swatch.r_muted()),
-            )
+            Span::styled(format!("○ {label}  "), Style::default().fg(pal.muted))
         }
     };
     Line::from(vec![

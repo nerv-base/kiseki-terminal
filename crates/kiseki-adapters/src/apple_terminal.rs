@@ -104,7 +104,7 @@ impl Adapter for AppleTerminalAdapter {
         _: &dyn Platform,
     ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::Skipped {
-            detail: "Terminal reads the profile when it reloads its preferences / Terminal 重新载入偏好时读取配色".into(),
+            detail: "Terminal reads the profile when it reloads its preferences".into(),
         })
     }
 

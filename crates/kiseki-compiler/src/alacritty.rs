@@ -176,7 +176,7 @@ pub fn patch_alacritty_toml(
         .map(|rel| general_idx + 1 + rel)
         .unwrap_or(lines.len());
 
-    // Look for a single-line `import = [...]` inside `[general]`.
+    // Look for `import = [...]` (single-line or multi-line) inside `[general]`.
     let import_idx = ((general_idx + 1)..section_end).find(|&i| {
         let t = lines[i].trim();
         t.starts_with("import") && t[6..].trim_start().starts_with('=')
@@ -185,8 +185,9 @@ pub fn patch_alacritty_toml(
     let mut out_lines: Vec<String> = lines.iter().map(|s| (*s).to_string()).collect();
     if let Some(idx) = import_idx {
         let line = &out_lines[idx];
-        // Support single-line `import = [...]` cleanly.
-        if let (Some(open), Some(close)) = (line.find('['), line.rfind(']')) {
+        // Strip trailing inline comment outside strings before looking for `[` / `]`.
+        let code_part = strip_toml_line_comment(line);
+        if let (Some(open), Some(close)) = (code_part.find('['), code_part.rfind(']')) {
             if open < close {
                 let inner = line[(open + 1)..close].trim();
                 let new_inner = if inner.is_empty() {
@@ -199,6 +200,33 @@ pub fn patch_alacritty_toml(
             } else {
                 return Err(manual_hint(generated_path));
             }
+        } else if code_part.contains('[') {
+            // Multi-line `import = [\n  ...\n]` array inside `[general]`.
+            let close_idx = ((idx + 1)..section_end)
+                .find(|&i| strip_toml_line_comment(&out_lines[i]).contains(']'))
+                .ok_or_else(|| manual_hint(generated_path))?;
+            // Ensure the last existing element before `close_idx` has a trailing comma.
+            let mut indent = "  ".to_string();
+            for prev_idx in ((idx + 1)..close_idx).rev() {
+                let code = strip_toml_line_comment(&out_lines[prev_idx]);
+                let trimmed = code.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let leading_ws_len = out_lines[prev_idx].len() - out_lines[prev_idx].trim_start().len();
+                if leading_ws_len > 0 {
+                    indent = out_lines[prev_idx][..leading_ws_len].to_string();
+                }
+                if !trimmed.ends_with(',') {
+                    let code_end = code.trim_end().len();
+                    let mut updated = out_lines[prev_idx][..code_end].to_string();
+                    updated.push(',');
+                    updated.push_str(&out_lines[prev_idx][code_end..]);
+                    out_lines[prev_idx] = updated;
+                }
+                break;
+            }
+            out_lines.insert(close_idx, format!("{indent}{quoted_path},"));
         } else {
             return Err(manual_hint(generated_path));
         }
@@ -217,7 +245,28 @@ pub fn patch_alacritty_toml(
     }
 }
 
-/// Removes Kiseki's import from `alacritty.toml` (both marker-block and inline forms).
+/// Returns the slice of a TOML line before any unquoted `#` comment.
+fn strip_toml_line_comment(line: &str) -> &str {
+    let mut in_double = false;
+    let mut in_single = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
+        match ch {
+            '\\' if in_double => escaped = true,
+            '"' if !in_single => in_double = !in_double,
+            '\'' if !in_double => in_single = !in_single,
+            '#' if !in_double && !in_single => return &line[..idx],
+            _ => {}
+        }
+    }
+    line
+}
+
+/// Removes Kiseki's import from `alacritty.toml` (marker-block, single-line, and multi-line forms).
 pub fn unhook_alacritty_toml(
     original: &str,
     begin: &str,
@@ -235,7 +284,8 @@ pub fn unhook_alacritty_toml(
     let mut out_lines = Vec::new();
     for line in original.lines() {
         if line.contains(&quoted_path) {
-            if let (Some(open), Some(close)) = (line.find('['), line.rfind(']')) {
+            let code = strip_toml_line_comment(line);
+            if let (Some(open), Some(close)) = (code.find('['), code.rfind(']')) {
                 if open < close {
                     let items: Vec<&str> = line[(open + 1)..close]
                         .split(',')
@@ -252,6 +302,12 @@ pub fn unhook_alacritty_toml(
                         items.join(", "),
                         &line[(close + 1)..]
                     ));
+                    continue;
+                }
+            } else {
+                // Standalone entry line inside a multi-line `import = [\n  "...",\n]` array.
+                let trimmed = code.trim().trim_end_matches(',').trim();
+                if trimmed == quoted_path {
                     continue;
                 }
             }
@@ -343,5 +399,16 @@ mod tests {
         let restored = unhook_alacritty_toml(&patched2, MARKER_BEGIN, MARKER_END, gen);
         assert!(restored.contains("custom.toml"));
         assert!(!restored.contains("generated/alacritty.toml"));
+
+        // Existing `[general]` with multi-line `import = [\n  ...\n]` (no trailing comma).
+        let multiline = "[general]\nimport = [\n  \"~/.config/alacritty/custom.toml\"\n]\n";
+        let patched3 = patch_alacritty_toml(multiline, MARKER_BEGIN, MARKER_END, gen).unwrap();
+        assert!(patched3.contains("custom.toml"));
+        assert!(patched3.contains("generated/alacritty.toml"));
+        assert!(toml::from_str::<toml::Value>(&patched3).is_ok());
+        let restored3 = unhook_alacritty_toml(&patched3, MARKER_BEGIN, MARKER_END, gen);
+        assert!(restored3.contains("custom.toml"));
+        assert!(!restored3.contains("generated/alacritty.toml"));
+        assert!(toml::from_str::<toml::Value>(&restored3).is_ok());
     }
 }

@@ -416,7 +416,19 @@ pub fn resolve_wt_settings(platform: &dyn Platform) -> std::result::Result<Optio
         return Ok(Some(PathBuf::from(dir).join("settings.json")));
     }
     let local = platform.env_var("LOCALAPPDATA").filter(|dir| !dir.is_empty()).map(PathBuf::from);
-    let active = platform.env_var("WT_SESSION").is_some();
+    // An integrated IDE terminal launched from Windows Terminal (e.g. `code .`
+    // from WT) inherits `WT_SESSION` even though its console is owned by the IDE,
+    // not Windows Terminal. Don't mistake an inherited `WT_SESSION` for an
+    // unknown portable WT channel.
+    let in_embedded_ide = platform.env_var("VSCODE_INJECTION").is_some()
+        || platform
+            .env_var("TERM_PROGRAM")
+            .is_some_and(|v| v.eq_ignore_ascii_case("vscode"))
+        || platform
+            .env_var("TERMINAL_EMULATOR")
+            .is_some_and(|v| v.contains("JetBrains"))
+        || platform.env_var("ZED_TERM").is_some();
+    let active = platform.env_var("WT_SESSION").is_some() && !in_embedded_ide;
     let Some(local) = local else {
         return if active { Err(AMBIGUOUS_CHANNEL) } else { Ok(None) };
     };
@@ -426,17 +438,27 @@ pub fn resolve_wt_settings(platform: &dyn Platform) -> std::result::Result<Optio
     if let Some(family) = platform.windows_terminal_package_family() {
         return Ok(Some(package_settings(&family)));
     }
-    if active {
-        // A portable/Canary session can coexist with just one known Store installation.
-        return Err(AMBIGUOUS_CHANNEL);
-    }
     let stable = package_settings("Microsoft.WindowsTerminal_8wekyb3d8bbwe");
+    let preview = package_settings("Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe");
+    let canary = package_settings("Microsoft.WindowsTerminalCanary_8wekyb3d8bbwe");
+    let unpackaged = local.join("Microsoft/Windows Terminal/settings.json");
     let candidates = [
         stable.clone(),
-        package_settings("Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe"),
-        local.join("Microsoft/Windows Terminal/settings.json"),
+        preview,
+        canary,
+        unpackaged.clone(),
     ];
     let existing: Vec<_> = candidates.into_iter().filter(|path| platform.exists(path)).collect();
+    if active {
+        // An unpackaged/Scoop/GitHub-zip WT session has no Appx package family,
+        // so its settings live under `%LOCALAPPDATA%\Microsoft\Windows Terminal`.
+        // If that unpackaged file is the sole settings.json on disk, pick it;
+        // otherwise avoid modifying a Store channel from a portable session.
+        return match existing.as_slice() {
+            [only] if *only == unpackaged => Ok(Some(only.clone())),
+            _ => Err(AMBIGUOUS_CHANNEL),
+        };
+    }
     match existing.as_slice() {
         [] => Ok(Some(stable)),
         [only] => Ok(Some(only.clone())),
@@ -1455,6 +1477,32 @@ mod tests {
         assert_eq!(wt_settings_path(&platform).as_deref(), Some(stable.as_path()));
         platform.set_env("KISEKI_WT_SETTINGS", preview.to_str().unwrap());
         assert_eq!(wt_settings_path(&platform).as_deref(), Some(preview.as_path()));
+    }
+
+    #[test]
+    fn windows_terminal_supports_unpackaged_scoop_and_vscode_from_wt() {
+        // 1. Unpackaged/Scoop WT: WT_SESSION set, no Store family, sole unpackaged settings.json.
+        let dir1 = tempfile::tempdir().unwrap();
+        let p1 = kiseki_platform::MockPlatform::new(dir1.path());
+        p1.set_os(OsKind::Windows)
+            .set_env("LOCALAPPDATA", dir1.path().to_str().unwrap())
+            .set_env("WT_SESSION", "scoop-session");
+        let unpackaged = dir1.path().join("Microsoft/Windows Terminal/settings.json");
+        p1.write_preserving_symlinks(&unpackaged, b"{}").unwrap();
+        assert_eq!(wt_settings_path(&p1).as_deref(), Some(unpackaged.as_path()));
+
+        // 2. VS Code launched from WT inherits WT_SESSION while only Store Stable exists.
+        let dir2 = tempfile::tempdir().unwrap();
+        let p2 = kiseki_platform::MockPlatform::new(dir2.path());
+        p2.set_os(OsKind::Windows)
+            .set_env("LOCALAPPDATA", dir2.path().to_str().unwrap())
+            .set_env("WT_SESSION", "inherited-session")
+            .set_env("VSCODE_INJECTION", "1");
+        let stable = dir2
+            .path()
+            .join("Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json");
+        p2.write_preserving_symlinks(&stable, b"{}").unwrap();
+        assert_eq!(wt_settings_path(&p2).as_deref(), Some(stable.as_path()));
     }
 
     #[test]

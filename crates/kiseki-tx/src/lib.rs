@@ -817,7 +817,7 @@ impl<'a> TransactionManager<'a> {
                     Err(error) => return Ok(HostApply::RenderOnly(error.to_string())),
                 };
                 if kind.is_symlink() && (current.is_none() || content.is_none()) {
-                    return Ok(HostApply::RenderOnly(format!("Keeping symbolic link / 保留符号链接 {}", target.display())));
+                    return Ok(HostApply::RenderOnly(format!("Keeping symbolic link {}", target.display())));
                 }
                 let Some(entry) = backup else {
                     if let Some(bytes) = current.as_deref().filter(|b| profile.owns(b)) {
@@ -825,17 +825,17 @@ impl<'a> TransactionManager<'a> {
                             return Ok(HostApply::RenderOnly(error.to_string()));
                         }
                     }
-                    return Ok(HostApply::Skipped(format!("No managed profile / 无托管配置 {}", target.display())));
+                    return Ok(HostApply::Skipped(format!("No managed profile {}", target.display())));
                 };
                 if current.as_deref().map(sha256_hex) != entry.sha256_before || (!entry.existed && kind != PathKind::Missing) {
-                    return Ok(HostApply::Skipped(format!("Profile changed / 配置已更改 {}", target.display())));
+                    return Ok(HostApply::Skipped(format!("Profile changed {}", target.display())));
                 }
                 if !kind.is_writable() {
-                    return Ok(HostApply::RenderOnly(format!("Read-only profile / 配置只读 {}", target.display())));
+                    return Ok(HostApply::RenderOnly(format!("Read-only profile {}", target.display())));
                 }
                 let desired = content.as_ref().map(|s| s.as_bytes());
                 if desired.is_some_and(|bytes| !profile.owns(bytes)) {
-                    return Err(KisekiError::State("Invalid generated iTerm2 profile / 生成的 iTerm2 配置无效".into()));
+                    return Err(KisekiError::State("Invalid generated iTerm2 profile".into()));
                 }
                 if current.as_deref() == desired {
                     iterm2::record(self.platform, target, desired, None)?;

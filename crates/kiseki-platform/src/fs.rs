@@ -143,13 +143,35 @@ pub fn resolve_symlink(path: &Path) -> PathBuf {
 ///
 /// Nix store paths are read-only by construction; the system prefixes are
 /// included so a hostile theme cannot trick the engine into writing into
-/// `/System` or `/usr`.
+/// `/System`, `/usr`, or Windows system directories.
 pub fn is_protected_prefix(path: &Path) -> bool {
-    const PREFIXES: &[&str] = &["/nix/store", "/System", "/usr", "/bin", "/sbin", "/etc", "/Library"];
-    let text = path.to_string_lossy();
-    PREFIXES
+    const UNIX_PREFIXES: &[&str] = &["/nix/store", "/System", "/usr", "/bin", "/sbin", "/etc", "/Library"];
+    const WIN_SUFFIXES: &[&str] = &[
+        "windows",
+        "program files",
+        "program files (x86)",
+        "programdata/microsoft",
+    ];
+    let raw = path.to_string_lossy();
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    if UNIX_PREFIXES
         .iter()
-        .any(|prefix| text == *prefix || text.starts_with(&format!("{prefix}/")))
+        .any(|prefix| stripped == *prefix || stripped.starts_with(&format!("{prefix}/")))
+    {
+        return true;
+    }
+    let normalized = stripped.replace('\\', "/").to_ascii_lowercase();
+    let bytes = normalized.as_bytes();
+    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
+        let rest = &normalized[3..];
+        if WIN_SUFFIXES
+            .iter()
+            .any(|suffix| rest == *suffix || rest.starts_with(&format!("{suffix}/")))
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn target_is_writable(path: &Path) -> bool {
@@ -230,19 +252,32 @@ pub fn atomic_write_with_sync(path: &Path, contents: &[u8], sync: SyncMode) -> R
             .map_err(|error| KisekiError::io(temp.path(), error))?;
     }
 
-    match temp.persist(path) {
-        Ok(_) => {}
-        Err(error) => {
-            // Windows refuses to rename over an existing file; removing the
-            // destination first is still crash-safe when the temp file is
-            // fully written (and fsynced when required).
-            let io_error = error.error;
-            if path.exists() {
-                fs::remove_file(path).map_err(|remove_error| KisekiError::io(path, remove_error))?;
-                error.file.persist(path).map_err(|persist| {
-                    KisekiError::io(path, std::io::Error::other(persist.error.to_string()))
-                })?;
-            } else {
+    // `tempfile::NamedTempFile::persist` uses `rename(2)` on Unix and
+    // `MoveFileExW(..., MOVEFILE_REPLACE_EXISTING)` on Windows. On Windows,
+    // concurrent readers (Windows Terminal watching `settings.json`, AV
+    // scanners) can cause transient sharing/access errors; retry with short
+    // exponential backoff before failing instead of unlinking the live target
+    // first (which would open an ENOENT window where Windows Terminal resets
+    // settings.json to defaults).
+    let mut pending = temp;
+    let mut attempt = 0u32;
+    loop {
+        match pending.persist(path) {
+            Ok(_) => break,
+            Err(error) => {
+                let io_error = error.error;
+                let retryable = cfg!(windows)
+                    && matches!(
+                        io_error.kind(),
+                        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::AlreadyExists
+                    );
+                if retryable && attempt < 5 {
+                    let backoff_ms = 10u64 << attempt;
+                    attempt += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(backoff_ms));
+                    pending = error.file;
+                    continue;
+                }
                 return Err(KisekiError::io(path, io_error));
             }
         }
@@ -516,5 +551,13 @@ mod tests {
         }
         sync_dir(dir.path()).unwrap();
         sync_dir(&dir.path().join("missing-dir")).unwrap();
+    }
+
+    #[test]
+    fn windows_system_paths_are_protected_prefixes() {
+        assert!(is_protected_prefix(Path::new(r"C:\Windows\System32\cmd.exe")));
+        assert!(is_protected_prefix(Path::new(r"\\?\C:\Program Files\App\cfg")));
+        assert!(is_protected_prefix(Path::new(r"D:\Program Files (x86)\Tool")));
+        assert!(!is_protected_prefix(Path::new(r"C:\Users\alice\.config\kiseki")));
     }
 }

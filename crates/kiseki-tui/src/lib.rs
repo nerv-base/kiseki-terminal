@@ -17,7 +17,9 @@ use kiseki_types::{Appearance, Lang, PromptPolicy, RenderingProfile, Result, The
 pub use agent_targets::{
     AgentTargetItem, AgentTargetsEvent, AgentTargetsOutcome, AgentTargetsSession,
 };
-pub use logo::{render_mini_cli_logo, ThemeSwatch};
+pub use logo::{
+    detect_color_mode, render_mini_cli_logo, rgb_to_ansi256, ThemeSwatch, TuiColorMode,
+};
 pub use wizard::{InitWizardSession, WizardEvent, WizardOutcome};
 
 /// Enables Windows console virtual terminal processing so ANSI/TrueColor
@@ -611,17 +613,35 @@ impl PickerSession {
         self.action.clone()
     }
 
+    pub fn clear_query(&mut self) {
+        self.query.clear();
+        self.sync_cursors_after_filter();
+    }
+
+    pub fn reset_category_filter(&mut self) {
+        self.category_filter = PickerCategoryFilter::All;
+        self.sync_cursors_after_filter();
+    }
+
     pub fn select(&mut self) -> PickerAction {
         match self.tab {
             PickerTab::Local => {
-                if let Some(item) = self.current() {
-                    self.action = PickerAction::Select(item.id.clone());
+                if self.visible_indices().contains(&self.cursor) {
+                    if let Some(item) = self.current() {
+                        self.action = PickerAction::Select(item.id.clone());
+                        return self.action.clone();
+                    }
                 }
+                self.action = PickerAction::None;
             }
             PickerTab::Gallery => {
-                if let Some(item) = self.current_gallery() {
-                    self.action = PickerAction::InstallGallery(item.id.clone());
+                if self.visible_gallery_indices().contains(&self.gallery_cursor) {
+                    if let Some(item) = self.current_gallery() {
+                        self.action = PickerAction::InstallGallery(item.id.clone());
+                        return self.action.clone();
+                    }
                 }
+                self.action = PickerAction::None;
             }
         }
         self.action.clone()
@@ -678,10 +698,12 @@ impl PickerSession {
             }
             PickerInput::Backspace => {
                 self.query.pop();
+                self.sync_cursors_after_filter();
                 self.action = PickerAction::None;
             }
             PickerInput::Char(ch) => {
                 self.query.push(ch);
+                self.sync_cursors_after_filter();
                 self.action = PickerAction::None;
             }
         }
@@ -742,7 +764,7 @@ pub fn run_picker_with_gallery<F>(
     loader: F,
 ) -> Result<PickerAction>
 where
-    F: FnOnce() -> Result<Vec<GalleryPickerItem>> + Send + 'static,
+    F: Fn() -> Result<Vec<GalleryPickerItem>> + Send + Sync + 'static,
 {
     run_picker_with_gallery_and_filter(items, active, PickerCategoryFilter::All, lang, loader)
 }
@@ -756,7 +778,7 @@ pub fn run_picker_with_gallery_and_filter<F>(
     loader: F,
 ) -> Result<PickerAction>
 where
-    F: FnOnce() -> Result<Vec<GalleryPickerItem>> + Send + 'static,
+    F: Fn() -> Result<Vec<GalleryPickerItem>> + Send + Sync + 'static,
 {
     let mut session = PickerSession::new(items, active)
         .with_category_filter(category_filter)
@@ -765,7 +787,7 @@ where
     if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
         return Ok(PickerAction::Cancel);
     }
-    picker::run(&mut session, Some(Box::new(loader))).map(|_| session.action().clone())
+    picker::run(&mut session, Some(std::sync::Arc::new(loader))).map(|_| session.action().clone())
 }
 
 /// Everything `init` detected before presenting the wizard.
@@ -980,13 +1002,29 @@ mod tests {
             session.handle(PickerInput::Char(ch));
         }
         assert_eq!(session.visible_indices(), vec![1]);
-        assert_eq!(session.current().unwrap().id, "nerv-eva");
+        assert_eq!(session.current().unwrap().id, "kyoto-sakura");
         session.handle(PickerInput::Down);
         assert_eq!(session.current().unwrap().id, "kyoto-sakura");
         for _ in 0..2 {
             session.handle(PickerInput::Backspace);
         }
         assert_eq!(session.query(), "saku");
+    }
+
+    #[test]
+    fn enter_on_empty_filtered_list_does_not_select_hidden_theme() {
+        let mut session = PickerSession::new(items(), None);
+        for ch in "zzzz-no-match".chars() {
+            session.handle(PickerInput::Char(ch));
+        }
+        assert!(session.visible_indices().is_empty());
+        assert_eq!(session.handle(PickerInput::Enter), PickerAction::None);
+        session.clear_query();
+        assert_eq!(session.visible_indices().len(), 3);
+        assert_eq!(
+            session.handle(PickerInput::Enter),
+            PickerAction::Select("nerv-eva".into())
+        );
     }
 
     #[test]

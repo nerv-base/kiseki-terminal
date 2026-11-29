@@ -123,11 +123,7 @@ fn save_sessions(
 // ---------------------------------------------------------------------------
 
 fn home_dir(platform: &dyn Platform) -> Option<PathBuf> {
-    platform
-        .env_var("HOME")
-        .or_else(|| platform.env_var("USERPROFILE"))
-        .filter(|v| !v.trim().is_empty())
-        .map(PathBuf::from)
+    platform.home_dir()
 }
 
 fn xdg_config_home(platform: &dyn Platform) -> Option<PathBuf> {
@@ -196,7 +192,13 @@ fn wezterm_active(platform: &dyn Platform) -> bool {
 }
 
 fn alacritty_active(platform: &dyn Platform) -> bool {
-    if platform.env_var("ALACRITTY_WINDOW_ID").is_some() {
+    if platform.env_var("ALACRITTY_WINDOW_ID").is_some()
+        || platform.env_var("ALACRITTY_SOCKET").is_some()
+        || platform.env_var("ALACRITTY_LOG").is_some()
+        || platform.env_var("TERM").is_some_and(|term| {
+            term.eq_ignore_ascii_case("alacritty") || term.starts_with("alacritty-")
+        })
+    {
         return true;
     }
     if let Some(explicit) = platform

@@ -12,6 +12,7 @@ fn host_package_family(image: &Path, family: &str) -> Option<&'static str> {
     [
         "Microsoft.WindowsTerminal_8wekyb3d8bbwe",
         "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe",
+        "Microsoft.WindowsTerminalCanary_8wekyb3d8bbwe",
     ]
     .into_iter()
     .find(|known| known.eq_ignore_ascii_case(family))
@@ -104,12 +105,14 @@ mod tests {
 
     const STABLE: &str = "Microsoft.WindowsTerminal_8wekyb3d8bbwe";
     const PREVIEW: &str = "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe";
+    const CANARY: &str = "Microsoft.WindowsTerminalCanary_8wekyb3d8bbwe";
 
     #[test]
     fn recognizes_both_packaged_windows_terminal_hosts() {
         let image = Path::new("package/WindowsTerminal.exe");
         assert_eq!(host_package_family(image, STABLE), Some(STABLE));
         assert_eq!(host_package_family(image, PREVIEW), Some(PREVIEW));
+        assert_eq!(host_package_family(image, CANARY), Some(CANARY));
     }
 
     #[test]
@@ -127,7 +130,7 @@ mod tests {
         for family in [
             "",
             "Microsoft.WindowsTerminal_abcdefghijklm",
-            "Microsoft.WindowsTerminalCanary_8wekyb3d8bbwe",
+            "Microsoft.WindowsTerminalUnknown_8wekyb3d8bbwe",
             "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe.extra",
         ] {
             assert_eq!(host_package_family(image, family), None, "{family}");

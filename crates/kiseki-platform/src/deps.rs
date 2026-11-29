@@ -12,8 +12,8 @@ pub const OMP_VERSION: &str = "33.4.1";
 pub const FASTFETCH_VERSION: &str = "2.71.0";
 pub const JETBRAINS_MONO_NF_TAG: &str = "v3.5.1";
 
-pub const INSTALLER_REMEDY: &str = "重跑安装脚本（见 https://kisekiterm.dev）";
-pub const INSTALLER_REMEDY_EN: &str = "Rerun the installer (see https://kisekiterm.dev)";
+pub const INSTALLER_REMEDY: &str = "运行 `kiseki deps install`";
+pub const INSTALLER_REMEDY_EN: &str = "Run `kiseki deps install`";
 
 pub const SYNTAX_HIGHLIGHTING_PATHS: &[&str] = &[
     "/opt/homebrew/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh",
@@ -334,6 +334,19 @@ pub fn probe_all_cached(
     probe_all_cached_for_lang(platform, summary_only, Lang::Zh, lookup_version, store_version)
 }
 
+/// True when `tool` applies to the host OS (e.g. Zsh plugins are Unix-only).
+pub fn tool_applicable(tool: &ToolSpec, os: OsKind) -> bool {
+    if os == OsKind::Windows
+        && matches!(
+            tool.id,
+            "zsh-syntax-highlighting" | "zsh-autosuggestions"
+        )
+    {
+        return false;
+    }
+    true
+}
+
 /// Localized variant of [`probe_all_cached`].
 pub fn probe_all_cached_for_lang(
     platform: &dyn Platform,
@@ -342,8 +355,10 @@ pub fn probe_all_cached_for_lang(
     mut lookup_version: impl FnMut(&ToolSpec, &Path) -> Option<Option<String>>,
     mut store_version: impl FnMut(&ToolSpec, &Path, Option<&str>),
 ) -> Vec<ToolProbe> {
+    let os = platform.os();
     TOOLS
         .iter()
+        .filter(|tool| tool_applicable(tool, os))
         .map(|tool| {
             probe_with(
                 platform,
@@ -475,7 +490,7 @@ fn probe_with(
     let (status, path) = found.map_or((ToolStatus::Missing, None), |(status, path)| {
         (status, Some(path))
     });
-    let base_remedy = lang.pick(tool.remedy, tool.remedy_en);
+    let os = platform.os();
     let remedy = if compatible == Some(false) && status == ToolStatus::System {
         lang.pick(
             "安装兼容的 fastfetch 2.x（PATH 中的版本优先）",
@@ -483,13 +498,42 @@ fn probe_with(
         )
         .to_string()
     } else if tool.installer_asset {
+        let base_remedy = lang.pick(tool.remedy, tool.remedy_en);
         let pkg = tool.brew_package.unwrap_or(tool.id);
-        match lang {
-            Lang::Zh => format!("{base_remedy}，或运行 `brew install {pkg}`"),
-            Lang::En => format!("{base_remedy}, or run `brew install {pkg}`"),
+        match (os, lang) {
+            (OsKind::MacOs, Lang::Zh) => format!("{base_remedy}，或 `brew install {pkg}`"),
+            (OsKind::MacOs, Lang::En) => format!("{base_remedy}, or `brew install {pkg}`"),
+            (OsKind::Windows, Lang::Zh) => format!("{base_remedy}（或通过 winget 安装）"),
+            (OsKind::Windows, Lang::En) => format!("{base_remedy} (or install via winget)"),
+            (OsKind::Linux, Lang::Zh) => format!("{base_remedy}，或用包管理器安装 {pkg}"),
+            (OsKind::Linux, Lang::En) => {
+                format!("{base_remedy}, or install `{pkg}` via your package manager")
+            }
+        }
+    } else if matches!(tool.id, "eza" | "bat" | "fzf" | "zoxide") {
+        let winget_id = match tool.id {
+            "eza" => "eza-community.eza",
+            "bat" => "sharkdp.bat",
+            "fzf" => "junegunn.fzf",
+            "zoxide" => "ajeetdsouza.zoxide",
+            other => other,
+        };
+        match (os, lang) {
+            (OsKind::MacOs, Lang::Zh) => format!("安装 {}（`brew install {}`）", tool.id, tool.id),
+            (OsKind::MacOs, Lang::En) => format!("Install {} (`brew install {}`)", tool.id, tool.id),
+            (OsKind::Windows, Lang::Zh) => {
+                format!("安装 {}（`winget install {winget_id}`）", tool.id)
+            }
+            (OsKind::Windows, Lang::En) => {
+                format!("Install {} (`winget install {winget_id}`)", tool.id)
+            }
+            (OsKind::Linux, Lang::Zh) => format!("用系统包管理器安装 `{}`", tool.id),
+            (OsKind::Linux, Lang::En) => {
+                format!("Install `{}` via your system package manager", tool.id)
+            }
         }
     } else {
-        base_remedy.to_string()
+        lang.pick(tool.remedy, tool.remedy_en).to_string()
     };
     ToolProbe {
         tool_id: tool.id,
@@ -663,5 +707,27 @@ mod tests {
         let _ = probe(&linux_rec, &spec);
         let linux_probed = linux_rec.probed.lock().unwrap();
         assert!(linux_probed.iter().any(|p| p.starts_with("/home/linuxbrew")));
+    }
+
+    #[test]
+    fn windows_skips_zsh_plugins_and_avoids_brew_remedies() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = MockPlatform::new(dir.path());
+        platform.set_os(OsKind::Windows);
+        let probes = probe_all_for_lang(&platform, Lang::En);
+        assert!(
+            !probes
+                .iter()
+                .any(|p| p.tool_id == "zsh-syntax-highlighting" || p.tool_id == "zsh-autosuggestions"),
+            "Windows should not probe Unix-only Zsh plugins"
+        );
+        for probe in &probes {
+            assert!(
+                !probe.remedy.contains("brew install"),
+                "Windows remedy for {} must not suggest brew: {}",
+                probe.tool_id,
+                probe.remedy
+            );
+        }
     }
 }

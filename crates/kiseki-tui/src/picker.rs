@@ -3,7 +3,7 @@
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
-use std::sync::Once;
+use std::sync::{Arc, Once};
 use std::time::Duration;
 
 use crossterm::cursor::Show;
@@ -17,19 +17,22 @@ use ratatui::backend::CrosstermBackend;
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph, Wrap};
+use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 
-use crate::logo::{logo_ratatui_lines, prefer_ascii_logo, ThemeSwatch};
+use crate::logo::{
+    detect_color_mode, logo_ratatui_lines_for_mode, SwatchColors, ThemeSwatch, TuiColorMode,
+};
 use crate::{
-    GalleryLoadState, GalleryPickerItem, PickerAction, PickerInput, PickerSession, PickerTab,
+    GalleryLoadState, GalleryPickerItem, PickerAction, PickerCategoryFilter, PickerInput,
+    PickerSession, PickerTab,
 };
 
-pub(crate) type GalleryLoader = Box<dyn FnOnce() -> Result<Vec<GalleryPickerItem>> + Send + 'static>;
+pub(crate) type GalleryLoader =
+    Arc<dyn Fn() -> Result<Vec<GalleryPickerItem>> + Send + Sync + 'static>;
 
 static TUI_ACTIVE: AtomicBool = AtomicBool::new(false);
 static PANIC_HOOK_INSTALLED: Once = Once::new();
-const SPINNER: &[&str] = &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 fn restore_terminal_best_effort() {
     let _ = disable_raw_mode();
@@ -99,11 +102,23 @@ impl Drop for TerminalGuard {
     }
 }
 
-pub(crate) fn run(session: &mut PickerSession, mut loader: Option<GalleryLoader>) -> Result<()> {
+fn spawn_gallery_load(
+    session: &mut PickerSession,
+    loader: &Option<GalleryLoader>,
+) -> Option<Receiver<Result<Vec<GalleryPickerItem>>>> {
+    let load_fn = loader.as_ref()?.clone();
+    session.set_gallery_state(GalleryLoadState::Loading);
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(load_fn());
+    });
+    Some(rx)
+}
+
+pub(crate) fn run(session: &mut PickerSession, loader: Option<GalleryLoader>) -> Result<()> {
     let mut guard = TerminalGuard::enter()?;
-    let ascii_only = prefer_ascii_logo();
+    let color_mode = detect_color_mode();
     let mut search_mode = false;
-    let mut previewed: Option<String> = None;
     let mut gallery_rx: Option<Receiver<Result<Vec<GalleryPickerItem>>>> = None;
     let mut tick: usize = 0;
 
@@ -128,16 +143,7 @@ pub(crate) fn run(session: &mut PickerSession, mut loader: Option<GalleryLoader>
             }
         }
 
-        guard.draw(|frame| {
-            draw_picker(
-                frame,
-                session,
-                search_mode,
-                previewed.as_deref(),
-                ascii_only,
-                tick,
-            )
-        })?;
+        guard.draw(|frame| draw_picker(frame, session, search_mode, color_mode, tick))?;
 
         let poll_ms = if gallery_rx.is_some() { 80 } else { 250 };
         if !event::poll(Duration::from_millis(poll_ms))
@@ -161,28 +167,12 @@ pub(crate) fn run(session: &mut PickerSession, mut loader: Option<GalleryLoader>
         let input = if search_mode {
             match key.code {
                 KeyCode::Esc => {
-                    if session.query().is_empty() {
-                        search_mode = false;
-                        None
-                    } else {
-                        while !session.query().is_empty() {
-                            session.handle(PickerInput::Backspace);
-                        }
-                        search_mode = false;
-                        None
-                    }
+                    session.clear_query();
+                    search_mode = false;
+                    None
                 }
                 KeyCode::Enter => {
                     search_mode = false;
-                    let cursor_visible = match session.tab() {
-                        PickerTab::Local => session.visible_indices().contains(&session.cursor()),
-                        PickerTab::Gallery => session
-                            .visible_gallery_indices()
-                            .contains(&session.gallery_cursor()),
-                    };
-                    if !cursor_visible {
-                        session.handle(PickerInput::Home);
-                    }
                     None
                 }
                 KeyCode::Tab | KeyCode::BackTab => {
@@ -192,7 +182,17 @@ pub(crate) fn run(session: &mut PickerSession, mut loader: Option<GalleryLoader>
                 KeyCode::Up => Some(PickerInput::Up),
                 KeyCode::Down => Some(PickerInput::Down),
                 KeyCode::Backspace => Some(PickerInput::Backspace),
-                KeyCode::Char(ch) => Some(PickerInput::Char(ch)),
+                KeyCode::Char('u' | 'w') if key.modifiers.contains(KeyModifiers::CONTROL) => {
+                    session.clear_query();
+                    None
+                }
+                KeyCode::Char(ch)
+                    if !key
+                        .modifiers
+                        .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
+                {
+                    Some(PickerInput::Char(ch))
+                }
                 _ => None,
             }
         } else {
@@ -202,14 +202,39 @@ pub(crate) fn run(session: &mut PickerSession, mut loader: Option<GalleryLoader>
                 KeyCode::Home | KeyCode::Char('g') => Some(PickerInput::Home),
                 KeyCode::End | KeyCode::Char('G') => Some(PickerInput::End),
                 KeyCode::Enter => Some(PickerInput::Enter),
-                KeyCode::Char(' ') => Some(PickerInput::Space),
                 KeyCode::Tab | KeyCode::BackTab => Some(PickerInput::SwitchTab),
                 KeyCode::Char('s') if session.tab() == PickerTab::Gallery => {
                     Some(PickerInput::CycleSort)
                 }
+                KeyCode::Char('r')
+                    if session.tab() == PickerTab::Gallery
+                        && matches!(session.gallery_state(), GalleryLoadState::Failed(_)) =>
+                {
+                    if gallery_rx.is_none() {
+                        gallery_rx = spawn_gallery_load(session, &loader);
+                    }
+                    None
+                }
                 KeyCode::Char('f') | KeyCode::Right => Some(PickerInput::CycleCategory),
                 KeyCode::Left => Some(PickerInput::PrevCategory),
-                KeyCode::Esc | KeyCode::Char('q') => Some(PickerInput::Cancel),
+                KeyCode::Esc => {
+                    if !session.query().is_empty() {
+                        session.clear_query();
+                        None
+                    } else {
+                        let empty = match session.tab() {
+                            PickerTab::Local => session.visible_indices().is_empty(),
+                            PickerTab::Gallery => session.visible_gallery_indices().is_empty(),
+                        };
+                        if empty && session.category_filter() != PickerCategoryFilter::All {
+                            session.reset_category_filter();
+                            None
+                        } else {
+                            Some(PickerInput::Cancel)
+                        }
+                    }
+                }
+                KeyCode::Char('q') => Some(PickerInput::Cancel),
                 KeyCode::Char('/') => {
                     search_mode = true;
                     None
@@ -224,22 +249,15 @@ pub(crate) fn run(session: &mut PickerSession, mut loader: Option<GalleryLoader>
             // Lazily spawn the gallery index load the first time the user enters Gallery.
             if session.tab() == PickerTab::Gallery
                 && matches!(session.gallery_state(), GalleryLoadState::Idle)
+                && gallery_rx.is_none()
             {
-                if let Some(load_fn) = loader.take() {
-                    session.set_gallery_state(GalleryLoadState::Loading);
-                    let (tx, rx) = mpsc::channel();
-                    std::thread::spawn(move || {
-                        let _ = tx.send(load_fn());
-                    });
-                    gallery_rx = Some(rx);
-                }
+                gallery_rx = spawn_gallery_load(session, &loader);
             }
             match action {
                 PickerAction::Select(_)
                 | PickerAction::InstallGallery(_)
                 | PickerAction::Cancel => return Ok(()),
-                PickerAction::Preview(id) => previewed = Some(id),
-                PickerAction::None => {}
+                PickerAction::Preview(_) | PickerAction::None => {}
             }
         }
     }
@@ -249,38 +267,38 @@ fn draw_picker(
     frame: &mut Frame<'_>,
     session: &PickerSession,
     search_mode: bool,
-    previewed: Option<&str>,
-    ascii_only: bool,
+    color_mode: TuiColorMode,
     tick: usize,
 ) {
     let area = frame.area();
     let lang = session.lang();
     let swatch = session.active_swatch();
+    let pal = swatch.for_mode(color_mode);
 
     let mut title_spans = vec![
         Span::raw(" "),
         Span::styled(
             "KISEKI",
             Style::default()
-                .fg(swatch.r_accent())
+                .fg(pal.accent)
                 .add_modifier(Modifier::BOLD),
         ),
-        Span::styled(" · ", Style::default().fg(swatch.r_muted())),
+        Span::styled(" · ", Style::default().fg(pal.muted)),
     ];
     if session.gallery_enabled() {
         let local_style = if session.tab() == PickerTab::Local {
             Style::default()
-                .fg(swatch.r_accent())
+                .fg(pal.accent)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(swatch.r_muted())
+            Style::default().fg(pal.muted)
         };
         let gallery_style = if session.tab() == PickerTab::Gallery {
             Style::default()
-                .fg(swatch.r_accent())
+                .fg(pal.accent)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(swatch.r_muted())
+            Style::default().fg(pal.muted)
         };
         title_spans.push(Span::styled(
             match lang {
@@ -289,7 +307,7 @@ fn draw_picker(
             },
             local_style,
         ));
-        title_spans.push(Span::styled("  │  ", Style::default().fg(swatch.r_muted())));
+        title_spans.push(Span::styled("  │  ", Style::default().fg(pal.muted)));
         let gallery_label = match (session.gallery_state(), lang) {
             (GalleryLoadState::Ready(list), Lang::Zh) => format!("✦ 社区市场 ({})", list.len()),
             (GalleryLoadState::Ready(list), Lang::En) => format!("✦ Gallery ({})", list.len()),
@@ -303,19 +321,20 @@ fn draw_picker(
     } else {
         title_spans.push(Span::styled(
             lang.pick("主题选择器 ", "Theme Picker "),
-            Style::default().fg(swatch.r_fg()),
+            Style::default().fg(pal.fg),
         ));
     }
 
     let outer = Block::default()
+        .style(color_mode.frame_style(&swatch))
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(swatch.r_border()))
+        .border_type(color_mode.border_type())
+        .border_style(Style::default().fg(pal.border))
         .title(Line::from(title_spans))
         .title_bottom(
             Line::from(vec![Span::styled(
                 " kisekiterm.dev ",
-                Style::default().fg(swatch.r_muted()),
+                Style::default().fg(pal.muted),
             )])
             .alignment(Alignment::Right),
         );
@@ -328,7 +347,7 @@ fn draw_picker(
             "窗口过小，请拉宽终端后重试（Esc 退出）",
             "Window too small — widen terminal (Esc to quit)",
         ))
-        .style(Style::default().fg(swatch.r_fg()));
+        .style(Style::default().fg(pal.fg));
         frame.render_widget(fallback, inner);
         return;
     }
@@ -341,32 +360,32 @@ fn draw_picker(
     let main_area = chunks[0];
     let footer_area = chunks[1];
 
-    if main_area.width >= 68 {
+    if main_area.width >= 82 {
         let cols = Layout::default()
             .direction(Direction::Horizontal)
-            .constraints([Constraint::Length(28), Constraint::Min(32)])
+            .constraints([Constraint::Length(28), Constraint::Min(48)])
             .split(main_area);
-        draw_brand_panel(frame, cols[0], session, &swatch, ascii_only);
+        draw_brand_panel(frame, cols[0], session, &swatch, &pal);
         match session.tab() {
             PickerTab::Local => {
-                draw_local_list_panel(frame, cols[1], session, search_mode, previewed, &swatch)
+                draw_local_list_panel(frame, cols[1], session, search_mode, &swatch, &pal)
             }
             PickerTab::Gallery => {
-                draw_gallery_list_panel(frame, cols[1], session, search_mode, &swatch, tick)
+                draw_gallery_list_panel(frame, cols[1], session, search_mode, &swatch, &pal, tick)
             }
         }
     } else {
         match session.tab() {
             PickerTab::Local => {
-                draw_local_list_panel(frame, main_area, session, search_mode, previewed, &swatch)
+                draw_local_list_panel(frame, main_area, session, search_mode, &swatch, &pal)
             }
             PickerTab::Gallery => {
-                draw_gallery_list_panel(frame, main_area, session, search_mode, &swatch, tick)
+                draw_gallery_list_panel(frame, main_area, session, search_mode, &swatch, &pal, tick)
             }
         }
     }
 
-    draw_footer(frame, footer_area, session, search_mode, &swatch);
+    draw_footer(frame, footer_area, session, search_mode, &pal);
 }
 
 fn draw_brand_panel(
@@ -374,14 +393,14 @@ fn draw_brand_panel(
     area: Rect,
     session: &PickerSession,
     swatch: &ThemeSwatch,
-    ascii_only: bool,
+    pal: &SwatchColors,
 ) {
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([Constraint::Length(12), Constraint::Min(3)])
         .split(area);
 
-    let mut logo_lines = logo_ratatui_lines(swatch, ascii_only);
+    let mut logo_lines = logo_ratatui_lines_for_mode(swatch, pal.mode);
     for line in &mut logo_lines {
         *line = line.clone().alignment(Alignment::Center);
     }
@@ -391,11 +410,11 @@ fn draw_brand_panel(
     match session.tab() {
         PickerTab::Local => {
             if let Some(item) = session.current() {
-                push_swatch_header(&mut meta_lines, &item.name, item.appearance, swatch);
+                push_swatch_header(&mut meta_lines, &item.name, item.appearance, pal);
                 meta_lines.push(
                     Line::from(Span::styled(
                         format!("[{}]", item.category.short_badge()),
-                        Style::default().fg(swatch.r_secondary()),
+                        Style::default().fg(pal.secondary),
                     ))
                     .alignment(Alignment::Center),
                 );
@@ -407,7 +426,7 @@ fn draw_brand_panel(
                                 session.lang().pick("精调", "Tuned"),
                                 item.tuned_for.join(", ")
                             ),
-                            Style::default().fg(swatch.r_tertiary()),
+                            Style::default().fg(pal.tertiary),
                         ))
                         .alignment(Alignment::Center),
                     );
@@ -421,33 +440,34 @@ fn draw_brand_panel(
                     meta_lines.push(
                         Line::from(Span::styled(
                             surface_txt,
-                            Style::default().fg(swatch.r_muted()),
+                            Style::default().fg(pal.muted),
                         ))
                         .alignment(Alignment::Center),
                     );
-                    let rgb = |(r, g, b)| ratatui::style::Color::Rgb(r, g, b);
-                    meta_lines.push(
-                        Line::from(vec![
-                            Span::styled("MD ", Style::default().fg(swatch.r_muted())),
-                            Span::styled("██", Style::default().fg(rgb(ap.heading))),
-                            Span::styled("██", Style::default().fg(rgb(ap.code))),
-                            Span::styled(" ± ", Style::default().fg(swatch.r_muted())),
-                            Span::styled("██", Style::default().fg(rgb(ap.diff_add))),
-                            Span::styled("██", Style::default().fg(rgb(ap.diff_del))),
-                            Span::styled(" AI ", Style::default().fg(swatch.r_muted())),
-                            Span::styled("██", Style::default().fg(rgb(ap.assistant))),
-                            Span::styled("██", Style::default().fg(rgb(ap.thinking))),
-                            Span::styled("██", Style::default().fg(rgb(ap.permission))),
-                        ])
-                        .alignment(Alignment::Center),
-                    );
+                    if pal.mode != TuiColorMode::Plain {
+                        meta_lines.push(
+                            Line::from(vec![
+                                Span::styled("MD ", Style::default().fg(pal.muted)),
+                                Span::styled("██", Style::default().fg(pal.map(ap.heading))),
+                                Span::styled("██", Style::default().fg(pal.map(ap.code))),
+                                Span::styled(" ± ", Style::default().fg(pal.muted)),
+                                Span::styled("██", Style::default().fg(pal.map(ap.diff_add))),
+                                Span::styled("██", Style::default().fg(pal.map(ap.diff_del))),
+                                Span::styled(" AI ", Style::default().fg(pal.muted)),
+                                Span::styled("██", Style::default().fg(pal.map(ap.assistant))),
+                                Span::styled("██", Style::default().fg(pal.map(ap.thinking))),
+                                Span::styled("██", Style::default().fg(pal.map(ap.permission))),
+                            ])
+                            .alignment(Alignment::Center),
+                        );
+                    }
                 }
                 if let Some(sub) = &item.subtitle {
                     meta_lines.push(Line::raw(""));
                     meta_lines.push(
                         Line::from(Span::styled(
                             sub.clone(),
-                            Style::default().fg(swatch.r_muted()),
+                            Style::default().fg(pal.muted),
                         ))
                         .alignment(Alignment::Center),
                     );
@@ -456,11 +476,11 @@ fn draw_brand_panel(
         }
         PickerTab::Gallery => {
             if let Some(item) = session.current_gallery() {
-                push_swatch_header(&mut meta_lines, &item.name, item.appearance, swatch);
+                push_swatch_header(&mut meta_lines, &item.name, item.appearance, pal);
                 meta_lines.push(
                     Line::from(Span::styled(
                         format!("★ {}  ↓ {}  v{}", item.stars, item.downloads, item.version),
-                        Style::default().fg(swatch.r_star()),
+                        Style::default().fg(pal.star),
                     ))
                     .alignment(Alignment::Center),
                 );
@@ -478,7 +498,7 @@ fn draw_brand_panel(
                     meta_lines.push(
                         Line::from(Span::styled(
                             caps.join(" · "),
-                            Style::default().fg(swatch.r_secondary()),
+                            Style::default().fg(pal.secondary),
                         ))
                         .alignment(Alignment::Center),
                     );
@@ -488,7 +508,7 @@ fn draw_brand_panel(
                     meta_lines.push(
                         Line::from(Span::styled(
                             item.subtitle.clone(),
-                            Style::default().fg(swatch.r_muted()),
+                            Style::default().fg(pal.muted),
                         ))
                         .alignment(Alignment::Center),
                     );
@@ -497,7 +517,7 @@ fn draw_brand_panel(
                     meta_lines.push(
                         Line::from(Span::styled(
                             format!("by {}", item.author),
-                            Style::default().fg(swatch.r_muted()),
+                            Style::default().fg(pal.muted),
                         ))
                         .alignment(Alignment::Center),
                     );
@@ -514,7 +534,7 @@ fn push_swatch_header(
     lines: &mut Vec<Line<'static>>,
     name: &str,
     appearance: Appearance,
-    swatch: &ThemeSwatch,
+    pal: &SwatchColors,
 ) {
     let appearance_tag = match appearance {
         Appearance::Dark => "DARK",
@@ -525,31 +545,33 @@ fn push_swatch_header(
             Span::styled(
                 name.to_string(),
                 Style::default()
-                    .fg(swatch.r_fg())
+                    .fg(pal.fg)
                     .add_modifier(Modifier::BOLD),
             ),
             Span::raw(" "),
             Span::styled(
                 format!("[{appearance_tag}]"),
-                Style::default().fg(swatch.r_muted()),
+                Style::default().fg(pal.muted),
             ),
         ])
         .alignment(Alignment::Center),
     );
-    lines.push(
-        Line::from(vec![
-            Span::styled("██", Style::default().fg(swatch.r_accent())),
-            Span::raw(" "),
-            Span::styled("██", Style::default().fg(swatch.r_secondary())),
-            Span::raw(" "),
-            Span::styled("██", Style::default().fg(swatch.r_tertiary())),
-            Span::raw(" "),
-            Span::styled("██", Style::default().fg(swatch.r_star())),
-            Span::raw(" "),
-            Span::styled("██", Style::default().fg(swatch.r_green())),
-        ])
-        .alignment(Alignment::Center),
-    );
+    if pal.mode != TuiColorMode::Plain {
+        lines.push(
+            Line::from(vec![
+                Span::styled("██", Style::default().fg(pal.accent)),
+                Span::raw(" "),
+                Span::styled("██", Style::default().fg(pal.secondary)),
+                Span::raw(" "),
+                Span::styled("██", Style::default().fg(pal.tertiary)),
+                Span::raw(" "),
+                Span::styled("██", Style::default().fg(pal.star)),
+                Span::raw(" "),
+                Span::styled("██", Style::default().fg(pal.green)),
+            ])
+            .alignment(Alignment::Center),
+        );
+    }
 }
 
 fn draw_search_bar(
@@ -557,25 +579,21 @@ fn draw_search_bar(
     area: Rect,
     query: &str,
     search_mode: bool,
-    swatch: &ThemeSwatch,
+    pal: &SwatchColors,
     lang: Lang,
 ) {
-    let search_border = if search_mode {
-        swatch.r_accent()
-    } else {
-        swatch.r_muted()
-    };
+    let search_border = if search_mode { pal.accent } else { pal.muted };
     let search_text = if search_mode {
         format!("/ {query}_")
     } else {
         format!("/ {query}")
     };
     let search = Paragraph::new(search_text)
-        .style(Style::default().fg(swatch.r_fg()))
+        .style(Style::default().fg(pal.fg))
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
+                .border_type(pal.mode.border_type())
                 .border_style(Style::default().fg(search_border))
                 .title(lang.pick(" 搜索主题 ", " Search Themes ")),
         );
@@ -587,8 +605,8 @@ fn draw_local_list_panel(
     area: Rect,
     session: &PickerSession,
     search_mode: bool,
-    previewed: Option<&str>,
     swatch: &ThemeSwatch,
+    pal: &SwatchColors,
 ) {
     let lang = session.lang();
     let constraints = if search_mode || !session.query().is_empty() {
@@ -602,9 +620,10 @@ fn draw_local_list_panel(
         .split(area);
 
     if rows[0].height > 0 {
-        draw_search_bar(frame, rows[0], session.query(), search_mode, swatch, lang);
+        draw_search_bar(frame, rows[0], session.query(), search_mode, pal, lang);
     }
 
+    let id_col = if area.width >= 60 { 18 } else { 15 };
     let visible = session.visible_indices();
     let mut selected_row = None;
     let list_items: Vec<ListItem<'static>> = visible
@@ -619,16 +638,16 @@ fn draw_local_list_panel(
             let pointer = if is_cur { "▸ " } else { "  " };
             let active_dot = if item.active { "● " } else { "○ " };
             let dot_style = if item.active {
-                Style::default().fg(swatch.r_green())
+                Style::default().fg(pal.green)
             } else {
-                Style::default().fg(swatch.r_muted())
+                Style::default().fg(pal.muted)
             };
             let title_style = if is_cur {
                 Style::default()
-                    .fg(swatch.r_accent())
+                    .fg(pal.accent)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(swatch.r_fg())
+                Style::default().fg(pal.fg)
             };
             let badge = item
                 .badge
@@ -637,26 +656,25 @@ fn draw_local_list_panel(
                 .unwrap_or_default();
 
             let mut line1 = vec![
-                Span::styled(pointer, Style::default().fg(swatch.r_accent())),
+                Span::styled(pointer, Style::default().fg(pal.accent)),
                 Span::styled(active_dot, dot_style),
-                Span::styled(format!("{:<18}", item.id), title_style),
-                Span::styled("█", Style::default().fg(item.swatch.r_accent())),
-                Span::styled("█", Style::default().fg(item.swatch.r_secondary())),
-                Span::styled("█", Style::default().fg(item.swatch.r_star())),
-                Span::raw("  "),
-                Span::styled(
-                    format!("[{}] ", item.category.short_badge()),
-                    Style::default().fg(swatch.r_tertiary()),
-                ),
-                Span::styled(item.name.clone(), Style::default().fg(swatch.r_fg())),
-                Span::styled(badge, Style::default().fg(swatch.r_muted())),
+                Span::styled(format!("{:<width$}", item.id, width = id_col), title_style),
             ];
-            if previewed == Some(item.id.as_str()) && !item.active {
-                line1.push(Span::styled(
-                    lang.pick("  (预览)", "  (preview)"),
-                    Style::default().fg(swatch.r_secondary()),
-                ));
+            if pal.mode != TuiColorMode::Plain {
+                let item_pal = item.swatch.for_mode(pal.mode);
+                line1.push(Span::styled("█", Style::default().fg(item_pal.accent)));
+                line1.push(Span::styled("█", Style::default().fg(item_pal.secondary)));
+                line1.push(Span::styled("█", Style::default().fg(item_pal.star)));
+                line1.push(Span::raw("  "));
+            } else {
+                line1.push(Span::raw(" "));
             }
+            line1.push(Span::styled(
+                format!("[{}] ", item.category.short_badge()),
+                Style::default().fg(pal.tertiary),
+            ));
+            line1.push(Span::styled(item.name.clone(), Style::default().fg(pal.fg)));
+            line1.push(Span::styled(badge, Style::default().fg(pal.muted)));
             ListItem::new(Line::from(line1))
         })
         .collect();
@@ -678,16 +696,17 @@ fn draw_local_list_panel(
     };
     let list_block = Block::default()
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(swatch.r_border()))
-        .title(Span::styled(count_title, Style::default().fg(swatch.r_fg())));
+        .border_type(pal.mode.border_type())
+        .border_style(Style::default().fg(pal.border))
+        .title(Span::styled(count_title, Style::default().fg(pal.fg)));
 
     if list_items.is_empty() {
         let empty = Paragraph::new(lang.pick(
-            "未找到匹配的主题，按 Esc 清除搜索词",
+            "未找到匹配的主题，按 Esc 清除筛选条件",
             "No matching themes. Press Esc to clear filter.",
         ))
-        .style(Style::default().fg(swatch.r_muted()))
+        .style(Style::default().fg(pal.muted))
+        .wrap(Wrap { trim: true })
         .block(list_block);
         frame.render_widget(empty, rows[1]);
         return;
@@ -695,7 +714,7 @@ fn draw_local_list_panel(
 
     let list = List::new(list_items)
         .block(list_block)
-        .highlight_style(Style::default().bg(swatch.r_surface()));
+        .highlight_style(pal.mode.highlight_style(swatch));
     let mut state = ListState::default();
     state.select(selected_row);
     frame.render_stateful_widget(list, rows[1], &mut state);
@@ -707,6 +726,7 @@ fn draw_gallery_list_panel(
     session: &PickerSession,
     search_mode: bool,
     swatch: &ThemeSwatch,
+    pal: &SwatchColors,
     tick: usize,
 ) {
     let lang = session.lang();
@@ -721,21 +741,21 @@ fn draw_gallery_list_panel(
         .split(area);
 
     if rows[0].height > 0 {
-        draw_search_bar(frame, rows[0], session.query(), search_mode, swatch, lang);
+        draw_search_bar(frame, rows[0], session.query(), search_mode, pal, lang);
     }
 
     let sort_label = session.gallery_sort().label_for(lang);
     let list_block = |title: String| {
         Block::default()
             .borders(Borders::ALL)
-            .border_type(BorderType::Rounded)
-            .border_style(Style::default().fg(swatch.r_border()))
-            .title(Span::styled(title, Style::default().fg(swatch.r_fg())))
+            .border_type(pal.mode.border_type())
+            .border_style(Style::default().fg(pal.border))
+            .title(Span::styled(title, Style::default().fg(pal.fg)))
     };
 
     match session.gallery_state() {
         GalleryLoadState::Idle | GalleryLoadState::Loading => {
-            let spinner = SPINNER[tick % SPINNER.len()];
+            let spinner = pal.mode.spinner(tick);
             let text = match lang {
                 Lang::Zh => format!(
                     "\n  {spinner} 正在从 Kiseki Gallery 加载社区主题索引...\n\n  按 Tab 可随时切回本地主题。"
@@ -749,21 +769,22 @@ fn draw_gallery_list_panel(
                 Lang::En => format!(" ✦ Gallery · Sort: {sort_label} "),
             };
             let msg = Paragraph::new(text)
-                .style(Style::default().fg(swatch.r_muted()))
+                .style(Style::default().fg(pal.muted))
+                .wrap(Wrap { trim: true })
                 .block(list_block(title));
             frame.render_widget(msg, rows[1]);
         }
         GalleryLoadState::Failed(err) => {
             let text = match lang {
                 Lang::Zh => format!(
-                    "\n  暂无法加载社区市场索引：\n  {err}\n\n  可检查网络/代理或运行 `kiseki gallery refresh`，按 Tab 返回本地主题。"
+                    "\n  暂无法加载社区市场索引：\n  {err}\n\n  按 r 重试，或检查网络/代理、运行 `kiseki gallery refresh`，按 Tab 返回本地主题。"
                 ),
                 Lang::En => format!(
-                    "\n  Unable to load Gallery index:\n  {err}\n\n  Check network/proxy or run `kiseki gallery refresh`. Press Tab for Local."
+                    "\n  Unable to load Gallery index:\n  {err}\n\n  Press r to retry, check network/proxy or run `kiseki gallery refresh`. Press Tab for Local."
                 ),
             };
             let msg = Paragraph::new(text)
-                .style(Style::default().fg(swatch.r_muted()))
+                .style(Style::default().fg(pal.muted))
                 .wrap(Wrap { trim: true })
                 .block(list_block(
                     lang.pick(" ✦ 社区市场 (离线) ", " ✦ Gallery (offline) ")
@@ -798,16 +819,18 @@ fn draw_gallery_list_panel(
                     )
                 } else {
                     lang.pick(
-                        "\n  未找到匹配的社区主题，按 Esc 清除搜索词。",
-                        "\n  No matching Gallery themes. Press Esc to clear search.",
+                        "\n  未找到匹配的社区主题，按 Esc 清除筛选条件。",
+                        "\n  No matching Gallery themes. Press Esc to clear filter.",
                     )
                 })
-                .style(Style::default().fg(swatch.r_muted()))
+                .style(Style::default().fg(pal.muted))
+                .wrap(Wrap { trim: true })
                 .block(block);
                 frame.render_widget(empty, rows[1]);
                 return;
             }
 
+            let id_col = if area.width >= 60 { 18 } else { 15 };
             let mut selected_row = None;
             let list_items: Vec<ListItem<'static>> = visible
                 .iter()
@@ -821,43 +844,48 @@ fn draw_gallery_list_panel(
                     let pointer = if is_cur { "▸ " } else { "  " };
                     let mark = if item.installed { "✓ " } else { "+ " };
                     let mark_style = if item.installed {
-                        Style::default().fg(swatch.r_green())
+                        Style::default().fg(pal.green)
                     } else {
-                        Style::default().fg(swatch.r_secondary())
+                        Style::default().fg(pal.secondary)
                     };
                     let id_style = if is_cur {
                         Style::default()
-                            .fg(swatch.r_accent())
+                            .fg(pal.accent)
                             .add_modifier(Modifier::BOLD)
                     } else {
-                        Style::default().fg(swatch.r_fg())
+                        Style::default().fg(pal.fg)
                     };
 
-                    let line = vec![
-                        Span::styled(pointer, Style::default().fg(swatch.r_accent())),
+                    let mut line = vec![
+                        Span::styled(pointer, Style::default().fg(pal.accent)),
                         Span::styled(mark, mark_style),
-                        Span::styled(format!("{:<18}", item.id), id_style),
-                        Span::styled("█", Style::default().fg(item.swatch.r_accent())),
-                        Span::styled("█", Style::default().fg(item.swatch.r_secondary())),
-                        Span::styled("█", Style::default().fg(item.swatch.r_star())),
-                        Span::raw("  "),
-                        Span::styled(
-                            format!("[{}] ", item.category.short_badge()),
-                            Style::default().fg(swatch.r_tertiary()),
-                        ),
-                        Span::styled(item.name.clone(), Style::default().fg(swatch.r_fg())),
-                        Span::styled(
-                            format!("  ★{} ↓{}", item.stars, item.downloads),
-                            Style::default().fg(swatch.r_muted()),
-                        ),
+                        Span::styled(format!("{:<width$}", item.id, width = id_col), id_style),
                     ];
+                    if pal.mode != TuiColorMode::Plain {
+                        let item_pal = item.swatch.for_mode(pal.mode);
+                        line.push(Span::styled("█", Style::default().fg(item_pal.accent)));
+                        line.push(Span::styled("█", Style::default().fg(item_pal.secondary)));
+                        line.push(Span::styled("█", Style::default().fg(item_pal.star)));
+                        line.push(Span::raw("  "));
+                    } else {
+                        line.push(Span::raw(" "));
+                    }
+                    line.push(Span::styled(
+                        format!("[{}] ", item.category.short_badge()),
+                        Style::default().fg(pal.tertiary),
+                    ));
+                    line.push(Span::styled(item.name.clone(), Style::default().fg(pal.fg)));
+                    line.push(Span::styled(
+                        format!("  ★{} ↓{}", item.stars, item.downloads),
+                        Style::default().fg(pal.muted),
+                    ));
                     ListItem::new(Line::from(line))
                 })
                 .collect();
 
             let list = List::new(list_items)
                 .block(block)
-                .highlight_style(Style::default().bg(swatch.r_surface()));
+                .highlight_style(pal.mode.highlight_style(swatch));
             let mut state = ListState::default();
             state.select(selected_row);
             frame.render_stateful_widget(list, rows[1], &mut state);
@@ -870,38 +898,45 @@ fn draw_footer(
     area: Rect,
     session: &PickerSession,
     search_mode: bool,
-    swatch: &ThemeSwatch,
+    pal: &SwatchColors,
 ) {
     let lang = session.lang();
     let hint = if search_mode {
         lang.pick(
-            "输入关键词筛选 · ↑/↓ 移动 · Enter 确认筛选 · Tab 切页 · Esc 退出搜索",
-            "Type to filter · ↑/↓ move · Enter confirm · Tab switch · Esc clear",
+            "输入筛选 · ↑/↓ 移动 · Enter 确认 · Ctrl+U 清空 · Esc 清除",
+            "Type to filter · ↑/↓ move · Enter done · Ctrl+U clear · Esc reset",
         )
     } else if session.tab() == PickerTab::Gallery {
-        lang.pick(
-            "↑/↓ 浏览 · Enter 安装并启用 · f 分类 · s 排序 · / 搜索 · Tab 回本地 · q 退出",
-            "↑/↓ browse · Enter install & use · f category · s sort · / search · Tab local · q quit",
-        )
+        if matches!(session.gallery_state(), GalleryLoadState::Failed(_)) {
+            lang.pick(
+                "r 重试加载 · Tab 回本地 · q/Esc 退出",
+                "r retry · Tab local · q/Esc quit",
+            )
+        } else {
+            lang.pick(
+                "↑/↓ 浏览 · Enter 安装启用 · f 分类 · s 排序 · / 搜索 · Tab 本地 · q 退出",
+                "↑/↓ browse · Enter install · f cat · s sort · / search · Tab local · q quit",
+            )
+        }
     } else if session.gallery_enabled() {
         lang.pick(
-            "↑/↓ 选择 · Enter 切换 · f 分类 · Tab 社区市场 · / 搜索 · Space 预览 · q 取消",
-            "↑/↓ select · Enter apply · f category · Tab gallery · / search · Space preview · q quit",
+            "↑/↓ 选择 · Enter 应用 · f 分类 · / 搜索 · Tab 社区市场 · q/Esc 退出",
+            "↑/↓ select · Enter apply · f cat · / search · Tab gallery · q/Esc quit",
         )
     } else {
         lang.pick(
-            "↑/↓ 选择 · Enter 切换主题 · f 分类 · / 搜索 · Space 预览 · q/Esc 取消",
-            "↑/↓ select · Enter apply · f category · / search · Space preview · q/Esc cancel",
+            "↑/↓ 选择 · Enter 应用主题 · f 分类 · / 搜索 · q/Esc 退出",
+            "↑/↓ select · Enter apply · f cat · / search · q/Esc cancel",
         )
     };
     let line = Line::from(vec![
         Span::styled(" ", Style::default()),
-        Span::styled(hint, Style::default().fg(swatch.r_muted())),
+        Span::styled(hint, Style::default().fg(pal.muted)),
     ]);
     let bar = Paragraph::new(line).block(
         Block::default()
             .borders(Borders::TOP)
-            .border_style(Style::default().fg(swatch.r_surface())),
+            .border_style(Style::default().fg(pal.surface)),
     );
     frame.render_widget(bar, area);
 }

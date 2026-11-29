@@ -225,6 +225,17 @@ impl Adapter for ITerm2Adapter {
         }
 
         if !profile_content.is_empty() {
+            if detection.path_kind == PathKind::Missing {
+                plan.diagnostic(
+                    Diagnostic::info(
+                        "adapter.iterm2.select-profile",
+                        format!("created iTerm2 Dynamic Profile `{DYNAMIC_PROFILE_NAME}`"),
+                    )
+                    .with_hint(format!(
+                        "In iTerm2, select `{DYNAMIC_PROFILE_NAME}` under Settings -> Profiles (and set it as Default)"
+                    )),
+                );
+            }
             plan.push(FileOperation::SyncITerm2Profile {
                 target: target.clone(),
                 profile: DynamicProfile::Active,

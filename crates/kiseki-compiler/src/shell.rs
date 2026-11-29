@@ -297,7 +297,9 @@ pub(crate) fn env_zsh_with_agent_switch(
     // (never inside VS Code, non-TTY subshells, KISEKI_NO_FETCH=1, or precmd).
     out.push_str("\n# Auto-greeting once per new interactive terminal session.\n");
     out.push_str("if [[ -t 1 ]] && [[ -z \"${KISEKI_NO_FETCH:-}\" ]] && [[ -z \"${KISEKI_GREETED:-}\" ]] \\\n");
-    out.push_str("  && [[ -z \"${VSCODE_INJECTION:-}\" ]] && [[ \"${TERM_PROGRAM:-}\" != \"vscode\" ]]; then\n");
+    out.push_str("  && [[ -z \"${VSCODE_INJECTION:-}\" ]] && [[ \"${TERM_PROGRAM:-}\" != \"vscode\" ]] \\\n");
+    out.push_str("  && [[ \"${TERMINAL_EMULATOR:-}\" != *JetBrains* ]] && [[ -z \"${ZED_TERM:-}\" ]] \\\n");
+    out.push_str("  && [[ -z \"${NVIM:-}\" ]] && [[ -z \"${INSIDE_EMACS:-}\" ]]; then\n");
     out.push_str("  export KISEKI_GREETED=1\n");
     out.push_str("  if [[ -r \"$KISEKI_CONFIG_DIR/generated/fastfetch.jsonc\" ]]; then\n");
     out.push_str("    if (( $+commands[fastfetch] )); then\n");
@@ -743,7 +745,9 @@ pub(crate) fn env_ps1_with_options(
 
     out.push_str("\n# Auto-greeting once per new interactive terminal session.\n");
     out.push_str("if ($kisekiIsTty -and -not $env:KISEKI_NO_FETCH -and -not $env:KISEKI_GREETED `\n");
-    out.push_str("    -and -not $env:VSCODE_INJECTION -and $env:TERM_PROGRAM -ne 'vscode') {\n");
+    out.push_str("    -and -not $env:VSCODE_INJECTION -and $env:TERM_PROGRAM -ne 'vscode' `\n");
+    out.push_str("    -and ($env:TERMINAL_EMULATOR -notlike '*JetBrains*') -and -not $env:ZED_TERM `\n");
+    out.push_str("    -and -not $env:NVIM -and -not $env:INSIDE_EMACS) {\n");
     out.push_str("    $env:KISEKI_GREETED = '1'\n");
     out.push_str(&format!(
         "    $kisekiFfConfig = {}\n",
@@ -975,7 +979,9 @@ pub(crate) fn env_bash_with_agent_switch(
 
     out.push_str("\n# Auto-greeting once per new interactive terminal session.\n");
     out.push_str("if [[ -t 1 ]] && [[ -z \"${KISEKI_NO_FETCH:-}\" ]] && [[ -z \"${KISEKI_GREETED:-}\" ]] \\\n");
-    out.push_str("  && [[ -z \"${VSCODE_INJECTION:-}\" ]] && [[ \"${TERM_PROGRAM:-}\" != \"vscode\" ]]; then\n");
+    out.push_str("  && [[ -z \"${VSCODE_INJECTION:-}\" ]] && [[ \"${TERM_PROGRAM:-}\" != \"vscode\" ]] \\\n");
+    out.push_str("  && [[ \"${TERMINAL_EMULATOR:-}\" != *JetBrains* ]] && [[ -z \"${ZED_TERM:-}\" ]] \\\n");
+    out.push_str("  && [[ -z \"${NVIM:-}\" ]] && [[ -z \"${INSIDE_EMACS:-}\" ]]; then\n");
     out.push_str("  export KISEKI_GREETED=1\n");
     out.push_str("  if [[ -r \"$KISEKI_CONFIG_DIR/generated/fastfetch.jsonc\" ]]; then\n");
     out.push_str("    if command -v fastfetch >/dev/null 2>&1; then\n");
@@ -1143,7 +1149,7 @@ pub(crate) fn env_fish_with_agent_switch(
     append_fish_agent_wrappers(&mut out, agent_switch_targets);
 
     out.push_str("\n# Auto-greeting once per new interactive terminal session.\n");
-    out.push_str("if status is-interactive; and isatty stdout; and not set -q KISEKI_NO_FETCH; and not set -q KISEKI_GREETED; and not set -q VSCODE_INJECTION; and test \"$TERM_PROGRAM\" != \"vscode\"\n");
+    out.push_str("if status is-interactive; and isatty stdout; and not set -q KISEKI_NO_FETCH; and not set -q KISEKI_GREETED; and not set -q VSCODE_INJECTION; and test \"$TERM_PROGRAM\" != \"vscode\"; and not string match -q '*JetBrains*' -- \"$TERMINAL_EMULATOR\"; and not set -q ZED_TERM; and not set -q NVIM; and not set -q INSIDE_EMACS\n");
     out.push_str("  set -gx KISEKI_GREETED 1\n");
     out.push_str("  if test -r \"$KISEKI_CONFIG_DIR/generated/fastfetch.jsonc\"\n");
     out.push_str("    if type -q fastfetch\n");

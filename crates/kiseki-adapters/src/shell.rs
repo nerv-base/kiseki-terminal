@@ -27,10 +27,10 @@ impl ZshAdapter {
         if let Some(explicit) = platform.env_var("KISEKI_ZSHRC") {
             return Some(std::path::PathBuf::from(explicit));
         }
-        let home = platform
-            .env_var("HOME")
-            .or_else(|| platform.env_var("USERPROFILE"))
-            .map(std::path::PathBuf::from)?;
+        if platform.os() == OsKind::Windows {
+            return None;
+        }
+        let home = platform.home_dir()?;
         let zdotdir = platform
             .env_var("ZDOTDIR")
             .map(std::path::PathBuf::from)
@@ -57,6 +57,9 @@ impl Adapter for ZshAdapter {
     }
 
     fn detect(&self, env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
+        if platform.os() == OsKind::Windows && platform.env_var("KISEKI_ZSHRC").is_none() {
+            return Ok(DetectionReport::not_installed("Zsh adapter targets Unix/WSL"));
+        }
         let config_path = Self::config_path(platform);
         let path_kind = config_path
             .as_deref()
@@ -511,13 +514,19 @@ impl BashAdapter {
         if platform.os() == OsKind::Windows {
             return None;
         }
-        let home = platform.env_var("HOME").map(std::path::PathBuf::from)?;
+        let home = platform.home_dir()?;
         let bashrc = home.join(".bashrc");
         let bash_profile = home.join(".bash_profile");
-        if platform.exists(&bashrc) {
-            Some(bashrc)
-        } else if platform.os() == OsKind::MacOs && platform.exists(&bash_profile) {
-            Some(bash_profile)
+        if platform.os() == OsKind::MacOs {
+            // macOS terminal emulators launch login shells, which read
+            // `.bash_profile` instead of `.bashrc`.
+            if platform.exists(&bash_profile) {
+                Some(bash_profile)
+            } else if platform.exists(&bashrc) {
+                Some(bashrc)
+            } else {
+                Some(bash_profile)
+            }
         } else {
             Some(bashrc)
         }

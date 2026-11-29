@@ -63,10 +63,7 @@ impl PromptAdapter {
                 return Some(explicit_path);
             }
         }
-        let home = platform
-            .env_var("HOME")
-            .or_else(|| platform.env_var("USERPROFILE"))
-            .map(PathBuf::from)?;
+        let home = platform.home_dir()?;
         let candidate = home
             .join(".config")
             .join("oh-my-posh")
@@ -84,10 +81,7 @@ impl PromptAdapter {
                 return Some(explicit_path);
             }
         }
-        let home = platform
-            .env_var("HOME")
-            .or_else(|| platform.env_var("USERPROFILE"))
-            .map(PathBuf::from)?;
+        let home = platform.home_dir()?;
         Some(home.join(".config").join("starship.toml"))
     }
 }

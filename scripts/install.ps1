@@ -37,12 +37,21 @@ param(
     [int]$Concurrency = 0
 )
 
+# Run the installer body in an isolated child scope so `irm ... | iex` never
+# pollutes the caller's `$ErrorActionPreference`, variables, or function table.
+& {
 $ErrorActionPreference = "Stop"
+$prevKisekiLang = $env:KISEKI_LANG
+$prevKisekiInstallDir = $env:KISEKI_INSTALL_DIR
+$persistedCustomInstallDir = $false
+
+try {
 try {
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 } catch {}
 
-$okMark = [char]0x2713
+$useAsciiUi = (-not $env:WT_SESSION) -and ($(try { [Console]::OutputEncoding.CodePage -ne 65001 } catch { $true }))
+$okMark = if ($useAsciiUi) { "[OK]" } else { [char]0x2713 }
 $cnOrigin = "https://kiseki-dl.nerv-base.com"
 $globalOrigin = "https://dl.kisekiterm.dev"
 $mirrorOrigins = New-Object System.Collections.Generic.List[string]
@@ -280,14 +289,26 @@ function Invoke-StreamDownload {
                 $lastRenderMs = $sw.ElapsedMilliseconds
                 $secs = [Math]::Max(0.001, $sw.Elapsed.TotalSeconds)
                 $mbps = ($received / 1048576.0) / $secs
+                $winWidth = try { [Console]::WindowWidth } catch { 80 }
+                if ($winWidth -lt 40) { $winWidth = 80 }
+                $barCols = if ($winWidth -ge 80) { 20 } else { 12 }
+                $fillCh = if ($useAsciiUi) { '#' } else { [string][char]0x2588 }
+                $emptyCh = if ($useAsciiUi) { '-' } else { [string][char]0x2591 }
                 if ($total -gt 0) {
                     $ratio = [Math]::Min(1.0, [double]$received / [double]$total)
-                    $filled = [int][Math]::Round($ratio * 20)
-                    $bar = (([string][char]0x2588) * $filled) + (([string][char]0x2591) * (20 - $filled))
+                    $filled = [int][Math]::Round($ratio * $barCols)
+                    $bar = ($fillCh * $filled) + ($emptyCh * ($barCols - $filled))
                     $pct = [int][Math]::Round($ratio * 100)
-                    $line = ("`r  [{0}] {1,3}%  {2,8} / {3,-8}  {4:N1} MB/s   " -f $bar, $pct, (Format-Size $received), (Format-Size $total), $mbps)
+                    $line = ("`r  [{0}] {1,3}%  {2,8} / {3,-8}  {4:N1} MB/s" -f $bar, $pct, (Format-Size $received), (Format-Size $total), $mbps)
                 } else {
                     $line = "`r" + (Msg "downloading_stream" @((Format-Size $received), $mbps))
+                }
+                $maxLen = $winWidth - 1
+                if ($line.Length -gt ($maxLen + 1)) {
+                    $line = $line.Substring(0, $maxLen + 1)
+                } else {
+                    $pad = ($maxLen + 1) - $line.Length
+                    if ($pad -gt 0) { $line = $line + (" " * [Math]::Min($pad, 6)) }
                 }
                 [Console]::Write($line)
             }
@@ -296,8 +317,20 @@ function Invoke-StreamDownload {
         if ($interactive) {
             $secs = [Math]::Max(0.001, $sw.Elapsed.TotalSeconds)
             $mbps = ($received / 1048576.0) / $secs
-            $bar = ([string][char]0x2588) * 20
-            [Console]::WriteLine(("`r  [{0}] 100%  {1}  {2:N1} MB/s         " -f $bar, (Format-Size $received), $mbps))
+            $winWidth = try { [Console]::WindowWidth } catch { 80 }
+            if ($winWidth -lt 40) { $winWidth = 80 }
+            $barCols = if ($winWidth -ge 80) { 20 } else { 12 }
+            $fillCh = if ($useAsciiUi) { '#' } else { [string][char]0x2588 }
+            $bar = $fillCh * $barCols
+            $doneLine = ("`r  [{0}] 100%  {1}  {2:N1} MB/s" -f $bar, (Format-Size $received), $mbps)
+            $maxLen = $winWidth - 1
+            if ($doneLine.Length -gt ($maxLen + 1)) {
+                $doneLine = $doneLine.Substring(0, $maxLen + 1)
+            } else {
+                $pad = ($maxLen + 1) - $doneLine.Length
+                if ($pad -gt 0) { $doneLine = $doneLine + (" " * [Math]::Min($pad, 14)) }
+            }
+            [Console]::WriteLine($doneLine)
         }
     } finally {
         if ($outStream) { $outStream.Dispose() }
@@ -497,6 +530,7 @@ try {
     $env:KISEKI_INSTALL_DIR = $InstallDir
     if ($InstallDir -ne (Join-Path $env:LOCALAPPDATA 'Programs\kiseki')) {
         [Environment]::SetEnvironmentVariable('KISEKI_INSTALL_DIR', $InstallDir, 'User')
+        $persistedCustomInstallDir = $true
     }
     $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
     $segments = @($userPath -split ';' | Where-Object { $_ -ne '' })
@@ -530,4 +564,20 @@ try {
     $global:LASTEXITCODE = 0
 } finally {
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+} finally {
+    # Restore caller environment variables that were only set for child `kiseki.exe` calls.
+    if ($null -eq $prevKisekiLang) {
+        Remove-Item Env:KISEKI_LANG -ErrorAction SilentlyContinue
+    } else {
+        $env:KISEKI_LANG = $prevKisekiLang
+    }
+    if (-not $persistedCustomInstallDir) {
+        if ($null -eq $prevKisekiInstallDir) {
+            Remove-Item Env:KISEKI_INSTALL_DIR -ErrorAction SilentlyContinue
+        } else {
+            $env:KISEKI_INSTALL_DIR = $prevKisekiInstallDir
+        }
+    }
+}
 }

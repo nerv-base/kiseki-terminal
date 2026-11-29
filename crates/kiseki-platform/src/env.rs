@@ -20,13 +20,13 @@ pub fn capture_env() -> EnvSnapshot {
 }
 
 /// Detects the system display language from standard locale environment
-/// variables (`LC_ALL`, `LC_MESSAGES`, `LANG`) and (on Windows) the native UI
-/// language API. Returns `None` when the locale is unset, `C`/`POSIX`, or an
+/// variables (`LC_ALL`, `LC_MESSAGES`, `LANG`, `LANGUAGE`) and native OS UI
+/// language APIs. Returns `None` when the locale is unset, `C`/`POSIX`, or an
 /// unsupported language.
 pub fn detect_system_lang_from_env(env: &EnvSnapshot) -> Option<Lang> {
-    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
         if let Some(raw) = env.get(key) {
-            if let Some(lang) = Lang::from_locale_str(raw) {
+            if let Some(lang) = parse_locale_or_list(key, raw) {
                 return Some(lang);
             }
         }
@@ -35,16 +35,30 @@ pub fn detect_system_lang_from_env(env: &EnvSnapshot) -> Option<Lang> {
 }
 
 /// Detects the system display language from the real process environment
-/// (zero-fork; also inspects the Win32 UI language on Windows).
+/// (zero-fork; also inspects native macOS `AppleLocale`/`AppleLanguages` and
+/// Win32 UI language).
 pub fn detect_system_lang_explicit() -> Option<Lang> {
-    for key in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+    for key in ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"] {
         if let Ok(raw) = std::env::var(key) {
-            if let Some(lang) = Lang::from_locale_str(&raw) {
+            if let Some(lang) = parse_locale_or_list(key, &raw) {
                 return Some(lang);
             }
         }
     }
     detect_os_ui_lang()
+}
+
+fn parse_locale_or_list(key: &str, raw: &str) -> Option<Lang> {
+    if key == "LANGUAGE" {
+        for part in raw.split(':') {
+            if let Some(lang) = Lang::from_locale_str(part) {
+                return Some(lang);
+            }
+        }
+        None
+    } else {
+        Lang::from_locale_str(raw)
+    }
 }
 
 /// Detects the system display language, falling back to [`Lang::En`] when no
@@ -69,7 +83,154 @@ fn detect_os_ui_lang() -> Option<Lang> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_cf_string_to_rust(cf_str: *const std::ffi::c_void) -> Option<String> {
+    use std::ffi::c_void;
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFGetTypeID(cf: *const c_void) -> usize;
+        fn CFStringGetTypeID() -> usize;
+        fn CFStringGetCString(
+            the_string: *const c_void,
+            buffer: *mut std::ffi::c_char,
+            buffer_size: isize,
+            encoding: u32,
+        ) -> u8;
+    }
+    if cf_str.is_null() {
+        return None;
+    }
+    // SAFETY: type-checked before calling `CFStringGetCString` into a fixed stack buffer.
+    unsafe {
+        if CFGetTypeID(cf_str) != CFStringGetTypeID() {
+            return None;
+        }
+        let mut buf = [0u8; 256];
+        let ok = CFStringGetCString(
+            cf_str,
+            buf.as_mut_ptr().cast(),
+            buf.len() as isize,
+            K_CF_STRING_ENCODING_UTF8,
+        );
+        if ok == 0 {
+            return None;
+        }
+        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        std::str::from_utf8(&buf[..len]).ok().map(str::to_string)
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn macos_cf_pref_string(key: &str) -> Option<String> {
+    use std::ffi::c_void;
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFPreferencesAnyApplication: *const c_void;
+        fn CFStringCreateWithBytes(
+            alloc: *const c_void,
+            bytes: *const u8,
+            num_bytes: isize,
+            encoding: u32,
+            is_external_representation: u8,
+        ) -> *const c_void;
+        fn CFPreferencesCopyAppValue(
+            key: *const c_void,
+            application_id: *const c_void,
+        ) -> *const c_void;
+        fn CFRelease(cf: *const c_void);
+    }
+    // SAFETY: `key_cf` and `val` follow CoreFoundation Create/Copy ownership rules.
+    unsafe {
+        let key_cf = CFStringCreateWithBytes(
+            std::ptr::null(),
+            key.as_ptr(),
+            key.len() as isize,
+            K_CF_STRING_ENCODING_UTF8,
+            0,
+        );
+        if key_cf.is_null() {
+            return None;
+        }
+        let val = CFPreferencesCopyAppValue(key_cf, kCFPreferencesAnyApplication);
+        CFRelease(key_cf);
+        if val.is_null() {
+            return None;
+        }
+        let out = macos_cf_string_to_rust(val);
+        CFRelease(val);
+        out
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn macos_cf_pref_first_array_string(key: &str) -> Option<String> {
+    use std::ffi::c_void;
+    const K_CF_STRING_ENCODING_UTF8: u32 = 0x0800_0100;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        static kCFPreferencesAnyApplication: *const c_void;
+        fn CFStringCreateWithBytes(
+            alloc: *const c_void,
+            bytes: *const u8,
+            num_bytes: isize,
+            encoding: u32,
+            is_external_representation: u8,
+        ) -> *const c_void;
+        fn CFPreferencesCopyAppValue(
+            key: *const c_void,
+            application_id: *const c_void,
+        ) -> *const c_void;
+        fn CFGetTypeID(cf: *const c_void) -> usize;
+        fn CFArrayGetTypeID() -> usize;
+        fn CFArrayGetCount(arr: *const c_void) -> isize;
+        fn CFArrayGetValueAtIndex(arr: *const c_void, idx: isize) -> *const c_void;
+        fn CFRelease(cf: *const c_void);
+    }
+    // SAFETY: CoreFoundation type-checked array access; `val` is released after borrowing elem 0.
+    unsafe {
+        let key_cf = CFStringCreateWithBytes(
+            std::ptr::null(),
+            key.as_ptr(),
+            key.len() as isize,
+            K_CF_STRING_ENCODING_UTF8,
+            0,
+        );
+        if key_cf.is_null() {
+            return None;
+        }
+        let val = CFPreferencesCopyAppValue(key_cf, kCFPreferencesAnyApplication);
+        CFRelease(key_cf);
+        if val.is_null() {
+            return None;
+        }
+        let out = if CFGetTypeID(val) == CFArrayGetTypeID() && CFArrayGetCount(val) > 0 {
+            macos_cf_string_to_rust(CFArrayGetValueAtIndex(val, 0))
+        } else {
+            None
+        };
+        CFRelease(val);
+        out
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn detect_os_ui_lang() -> Option<Lang> {
+    if let Some(first) = macos_cf_pref_first_array_string("AppleLanguages") {
+        if let Some(lang) = Lang::from_locale_str(&first) {
+            return Some(lang);
+        }
+    }
+    if let Some(locale) = macos_cf_pref_string("AppleLocale") {
+        if let Some(lang) = Lang::from_locale_str(&locale) {
+            return Some(lang);
+        }
+    }
+    None
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn detect_os_ui_lang() -> Option<Lang> {
     None
 }
@@ -104,7 +265,13 @@ pub fn detect_terminal(env: &EnvSnapshot) -> Option<String> {
     if env.get("WEZTERM_PANE").is_some() || env.get("TERM_PROGRAM").is_some_and(|v| v.eq_ignore_ascii_case("wezterm")) {
         return Some("wezterm".to_string());
     }
-    if env.get("ALACRITTY_WINDOW_ID").is_some() {
+    if env.get("ALACRITTY_WINDOW_ID").is_some()
+        || env.get("ALACRITTY_SOCKET").is_some()
+        || env.get("ALACRITTY_LOG").is_some()
+        || env.get("TERM").is_some_and(|term| {
+            term.eq_ignore_ascii_case("alacritty") || term.starts_with("alacritty-")
+        })
+    {
         return Some("alacritty".to_string());
     }
     if env.get("ITERM_SESSION_ID").is_some() || env.get("TERM_PROGRAM").is_some_and(|v| v.eq_ignore_ascii_case("iterm.app")) {
@@ -145,32 +312,27 @@ pub fn detect_wsl(env: &EnvSnapshot) -> bool {
     env.contains_key("WSL_DISTRO_NAME") || env.contains_key("WSL_INTEROP")
 }
 
-/// Reads the system appearance from an explicit override or the OS.
-///
-/// macOS `AppleInterfaceStyle` and Windows `AppsUseLightTheme` are normally
-/// read via platform APIs. Milestone 1 honours an explicit override and falls
-/// back to dark, avoiding a fork on the hot path.
+/// Reads the system appearance from an explicit override, override file, or
+/// the OS native probe (macOS `AppleInterfaceStyle`, Windows `AppsUseLightTheme`).
 pub fn detect_appearance(platform: &dyn Platform, env: &EnvSnapshot) -> Appearance {
     if let Some(explicit) = env.get("KISEKI_APPEARANCE") {
         if let Ok(appearance) = explicit.parse() {
             return appearance;
         }
     }
-    // macOS: the global preferences plist is a binary blob, so use the
-    // user-facing override file Kiseki writes during `init`.
     let override_file = platform.paths().config_dir().join("appearance");
     if let Ok(Some(value)) = platform.read_to_string(&override_file) {
         if let Ok(appearance) = value.trim().parse() {
             return appearance;
         }
     }
-    Appearance::Dark
+    platform.os_appearance().unwrap_or(Appearance::Dark)
 }
 
 /// Detects whether the machine is on battery.
 ///
-/// Linux exposes this as a plain file, so no subprocess is needed. macOS and
-/// Windows use an explicit environment hint until the native probe lands.
+/// Linux reads `/sys/class/power_supply` through [`Platform`]; macOS and
+/// Windows use zero-fork native probes via [`Platform::os_power_source`].
 pub fn detect_power_source(platform: &dyn Platform, env: &EnvSnapshot) -> PowerSource {
     if let Some(explicit) = env.get("KISEKI_POWER_SOURCE") {
         return match explicit.to_ascii_lowercase().as_str() {
@@ -202,7 +364,7 @@ pub fn detect_power_source(platform: &dyn Platform, env: &EnvSnapshot) -> PowerS
             }
         }
     }
-    PowerSource::Unknown
+    platform.os_power_source().unwrap_or(PowerSource::Unknown)
 }
 
 /// Builds an [`EnvContext`] from an environment snapshot.
@@ -323,5 +485,25 @@ mod tests {
         platform.write_preserving_symlinks(&path, b"light\n").unwrap();
         let context = detect(&platform, &snapshot_of(&[]));
         assert_eq!(context.system_appearance, Appearance::Light);
+    }
+
+    #[test]
+    fn detects_alacritty_wayland_and_gnu_language_list() {
+        assert_eq!(
+            detect_terminal(&snapshot_of(&[("ALACRITTY_SOCKET", "/run/user/1000/Alacritty.sock")]))
+                .as_deref(),
+            Some("alacritty")
+        );
+        assert_eq!(
+            detect_terminal(&snapshot_of(&[("TERM", "alacritty")])).as_deref(),
+            Some("alacritty")
+        );
+        assert_eq!(
+            detect_system_lang_from_env(&snapshot_of(&[
+                ("LANG", "C.UTF-8"),
+                ("LANGUAGE", "zh_CN:zh:en_US:en"),
+            ])),
+            Some(Lang::Zh)
+        );
     }
 }

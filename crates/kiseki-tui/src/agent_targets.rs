@@ -9,10 +9,10 @@ use kiseki_types::{KisekiError, Lang, Result};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, List, ListItem, ListState, Paragraph};
+use ratatui::widgets::{Block, Borders, List, ListItem, ListState, Paragraph, Wrap};
 use ratatui::Frame;
 
-use crate::logo::ThemeSwatch;
+use crate::logo::{detect_color_mode, ThemeSwatch, TuiColorMode};
 use crate::picker::TerminalGuard;
 
 /// One Coding Agent entry shown in the Space multi-select checklist.
@@ -170,8 +170,9 @@ impl AgentTargetsSession {
 
 pub(crate) fn run(mut session: AgentTargetsSession) -> Result<Option<Vec<String>>> {
     let mut guard = TerminalGuard::enter()?;
+    let color_mode = detect_color_mode();
     loop {
-        guard.draw(|frame| draw_agent_targets(frame, &session))?;
+        guard.draw(|frame| draw_agent_targets(frame, &session, color_mode))?;
 
         let Event::Key(key) = event::read().map_err(|e| KisekiError::other(e.to_string()))? else {
             continue;
@@ -205,31 +206,37 @@ pub(crate) fn run(mut session: AgentTargetsSession) -> Result<Option<Vec<String>
     }
 }
 
-fn draw_agent_targets(frame: &mut Frame<'_>, session: &AgentTargetsSession) {
+fn draw_agent_targets(
+    frame: &mut Frame<'_>,
+    session: &AgentTargetsSession,
+    color_mode: TuiColorMode,
+) {
     let area = frame.area();
     let swatch = &session.swatch;
+    let pal = swatch.for_mode(color_mode);
     let lang = session.lang;
 
     let outer = Block::default()
+        .style(color_mode.frame_style(swatch))
         .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(swatch.r_border()))
+        .border_type(color_mode.border_type())
+        .border_style(Style::default().fg(pal.border))
         .title(Line::from(vec![
             Span::raw(" "),
             Span::styled(
                 "KISEKI AGENT",
                 Style::default()
-                    .fg(swatch.r_accent())
+                    .fg(pal.accent)
                     .add_modifier(Modifier::BOLD),
             ),
-            Span::styled(" · ", Style::default().fg(swatch.r_muted())),
-            Span::styled(session.title.clone(), Style::default().fg(swatch.r_fg())),
+            Span::styled(" · ", Style::default().fg(pal.muted)),
+            Span::styled(session.title.clone(), Style::default().fg(pal.fg)),
             Span::raw(" "),
         ]))
         .title_bottom(
             Line::from(Span::styled(
                 " kisekiterm.dev ",
-                Style::default().fg(swatch.r_muted()),
+                Style::default().fg(pal.muted),
             ))
             .alignment(Alignment::Right),
         );
@@ -242,15 +249,17 @@ fn draw_agent_targets(frame: &mut Frame<'_>, session: &AgentTargetsSession) {
             "窗口过小，按 Enter 确认或 Esc 取消",
             "Window too small — Enter to confirm or Esc to cancel",
         ))
-        .style(Style::default().fg(swatch.r_fg()));
+        .style(Style::default().fg(pal.fg))
+        .wrap(Wrap { trim: true });
         frame.render_widget(msg, inner);
         return;
     }
 
+    let summary_height = if inner.width < 84 { 3 } else { 2 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(2),
+            Constraint::Length(summary_height),
             Constraint::Min(3),
             Constraint::Length(2),
         ])
@@ -260,14 +269,16 @@ fn draw_agent_targets(frame: &mut Frame<'_>, session: &AgentTargetsSession) {
     let detected_count = session.items.iter().filter(|i| i.installed).count();
     let summary = match lang {
         Lang::Zh => format!(
-            "  已探测 {detected_count} 个 Coding Agent · 当前已勾选 {selected_count} 个（取消勾选会自动清理对应 kiseki 主题文件）"
+            "  已探测 {detected_count} 个 Coding Agent · 已勾选 {selected_count} 个（取消勾选自动清理对应 kiseki 主题文件）"
         ),
         Lang::En => format!(
             "  Detected {detected_count} Coding Agent(s) · {selected_count} selected (unchecking removes its kiseki drop-in file)"
         ),
     };
     frame.render_widget(
-        Paragraph::new(summary).style(Style::default().fg(swatch.r_muted())),
+        Paragraph::new(summary)
+            .style(Style::default().fg(pal.muted))
+            .wrap(Wrap { trim: true }),
         chunks[0],
     );
 
@@ -281,34 +292,34 @@ fn draw_agent_targets(frame: &mut Frame<'_>, session: &AgentTargetsSession) {
             let checkbox = if item.selected { "[✓] " } else { "[ ] " };
             let checkbox_style = if item.selected {
                 Style::default()
-                    .fg(swatch.r_green())
+                    .fg(pal.green)
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(swatch.r_muted())
+                Style::default().fg(pal.muted)
             };
             let name_style = if is_cur {
                 Style::default()
-                    .fg(swatch.r_accent())
+                    .fg(pal.accent)
                     .add_modifier(Modifier::BOLD)
             } else if item.installed {
-                Style::default().fg(swatch.r_fg())
+                Style::default().fg(pal.fg)
             } else {
-                Style::default().fg(swatch.r_muted())
+                Style::default().fg(pal.muted)
             };
             let status_span = if item.installed {
                 Span::styled(
                     lang.pick("已探测", "detected"),
-                    Style::default().fg(swatch.r_green()),
+                    Style::default().fg(pal.green),
                 )
             } else {
                 Span::styled(
                     lang.pick("未检测到", "not detected"),
-                    Style::default().fg(swatch.r_muted()),
+                    Style::default().fg(pal.muted),
                 )
             };
 
             let mut spans = vec![
-                Span::styled(pointer, Style::default().fg(swatch.r_accent())),
+                Span::styled(pointer, Style::default().fg(pal.accent)),
                 Span::styled(checkbox, checkbox_style),
                 Span::styled(format!("{:<16}", item.name), name_style),
                 Span::raw(" "),
@@ -317,13 +328,13 @@ fn draw_agent_targets(frame: &mut Frame<'_>, session: &AgentTargetsSession) {
             if !item.detail.is_empty() {
                 spans.push(Span::styled(
                     format!("  ({})", item.detail),
-                    Style::default().fg(swatch.r_muted()),
+                    Style::default().fg(pal.muted),
                 ));
             }
             if !item.note.is_empty() {
                 spans.push(Span::styled(
                     format!(" · {}", item.note),
-                    Style::default().fg(swatch.r_secondary()),
+                    Style::default().fg(pal.secondary),
                 ));
             }
             ListItem::new(Line::from(spans))
@@ -334,11 +345,11 @@ fn draw_agent_targets(frame: &mut Frame<'_>, session: &AgentTargetsSession) {
         .block(
             Block::default()
                 .borders(Borders::ALL)
-                .border_type(BorderType::Rounded)
-                .border_style(Style::default().fg(swatch.r_border()))
+                .border_type(color_mode.border_type())
+                .border_style(Style::default().fg(pal.border))
                 .title(lang.pick(" 目标 Coding Agent ", " Target Coding Agents ")),
         )
-        .highlight_style(Style::default().bg(swatch.r_surface()));
+        .highlight_style(color_mode.highlight_style(swatch));
     let mut state = ListState::default();
     if !session.items.is_empty() {
         state.select(Some(session.cursor));
@@ -346,16 +357,16 @@ fn draw_agent_targets(frame: &mut Frame<'_>, session: &AgentTargetsSession) {
     frame.render_stateful_widget(list, chunks[1], &mut state);
 
     let footer = lang.pick(
-        " ↑/↓ (j/k) 移动 · Space 勾选/取消 · a 全选/取消已探测 · Enter 确认应用 · q/Esc 取消",
-        " ↑/↓ (j/k) move · Space toggle · a toggle detected · Enter confirm · q/Esc cancel",
+        " ↑/↓ 移动 · Space 勾选 · a 全选已探测 · Enter 确认 · q/Esc 取消",
+        " ↑/↓ move · Space toggle · a toggle detected · Enter confirm · q/Esc cancel",
     );
     frame.render_widget(
         Paragraph::new(footer)
-            .style(Style::default().fg(swatch.r_muted()))
+            .style(Style::default().fg(pal.muted))
             .block(
                 Block::default()
                     .borders(Borders::TOP)
-                    .border_style(Style::default().fg(swatch.r_surface())),
+                    .border_style(Style::default().fg(pal.surface)),
             ),
         chunks[2],
     );

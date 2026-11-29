@@ -113,7 +113,7 @@ impl Adapter for GhosttyAdapter {
             return Ok(plan);
         }
 
-        if detection.path_kind == PathKind::Missing {
+        if detection.path_kind == PathKind::Missing && !ctx.options.allow_create_host_files {
             plan.diagnostic(
                 Diagnostic::info(
                     "adapter.ghostty.no-config",
@@ -435,6 +435,69 @@ mod tests {
             plan.operations[0],
             FileOperation::RemoveMarkerBlock { .. }
         ));
+    }
+
+    #[test]
+    fn missing_config_is_created_only_when_allow_create_host_files_is_set() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = kiseki_platform::MockPlatform::new(dir.path());
+        let missing = dir.path().join("ghostty/config.ghostty");
+        let detection = DetectionReport {
+            installed: true,
+            version: Some("1.3.0".to_string()),
+            config_path: Some(missing.clone()),
+            path_kind: PathKind::Missing,
+            extra_config_paths: Vec::new(),
+            active_in_session: true,
+            notes: Vec::new(),
+        };
+        let env = EnvContext::local();
+        let pack = kiseki_schema::ThemePack {
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
+        };
+        let theme =
+            kiseki_schema::ResolvedTheme::from_pack(&pack, kiseki_types::RenderingProfile::Static);
+        let artifacts = kiseki_compiler::ArtifactMap::new();
+        let caps = GhosttyAdapter.capabilities(&detection, &env);
+
+        let no_create = GhosttyAdapter
+            .plan(
+                &PlanContext {
+                    theme: &theme,
+                    artifacts: &artifacts,
+                    options: &PlanOptions::default(),
+                    env: &env,
+                    paths: platform.paths(),
+                },
+                &detection,
+                caps,
+            )
+            .unwrap();
+        assert!(no_create.operations.is_empty());
+
+        let init_plan = GhosttyAdapter
+            .plan(
+                &PlanContext {
+                    theme: &theme,
+                    artifacts: &artifacts,
+                    options: &PlanOptions {
+                        allow_create_host_files: true,
+                        ..PlanOptions::default()
+                    },
+                    env: &env,
+                    paths: platform.paths(),
+                },
+                &detection,
+                caps,
+            )
+            .unwrap();
+        assert!(init_plan.operations.iter().any(|op| matches!(
+            op,
+            FileOperation::UpsertMarkerBlock { target, .. } if *target == missing
+        )));
     }
 
     fn symlink(target: &std::path::Path, link: &std::path::Path) -> bool {
