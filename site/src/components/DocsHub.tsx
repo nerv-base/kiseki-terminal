@@ -12,7 +12,7 @@ import {
   TERMINAL_PARITY_ROWS,
   TIER2_TOOLS,
 } from '../data/docs';
-import { I18N } from '../data/worlds';
+import { I18N, INSTALL_SNIPPETS } from '../data/worlds';
 import type { DocChapterId, Lang } from '../types/theme';
 
 interface DocsHubProps {
@@ -304,21 +304,21 @@ export const DocsHub: FC<DocsHubProps> = ({
                       lang={lang}
                       code={
                         isZh
-                          ? `# macOS / Linux（一键脚本 · 自动分流国内 EdgeOne / 海外 R2）\ncurl -fsSL https://kisekiterm.dev/install.sh | sh\n\n# Windows PowerShell 5.1 / 7+（自动分流国内 EdgeOne / 海外 R2）\nirm https://kisekiterm.dev/install.ps1 | iex\n\n# Homebrew（macOS / Linux，正式版可用）\nbrew install nerv-base/tap/kiseki\n\n# Cargo Binstall（Rust，不自动安装外部工具与字体）\ncargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli`
-                          : `# macOS / Linux (one-line installer · auto-routes China EdgeOne / Global R2)\ncurl -fsSL https://kisekiterm.dev/install.sh | sh\n\n# Windows PowerShell 5.1 / 7+ (auto-routes China EdgeOne / Global R2)\nirm https://kisekiterm.dev/install.ps1 | iex\n\n# Homebrew (macOS / Linux, stable releases)\nbrew install nerv-base/tap/kiseki\n\n# Cargo Binstall (Rust — run \`kiseki deps install\` afterward for tools & fonts)\ncargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli`
+                          ? `# macOS / Linux\n${INSTALL_SNIPPETS.curl}\n\n# Windows PowerShell 5.1 / 7+\n${INSTALL_SNIPPETS.ps1}\n\n# Homebrew（tap 版本可能滞后，另装四族核心字体）\n${INSTALL_SNIPPETS.brew}\n\n# Cargo Binstall\ncargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli\nkiseki deps install`
+                          : `# macOS / Linux\n${INSTALL_SNIPPETS.curl}\n\n# Windows PowerShell 5.1 / 7+\n${INSTALL_SNIPPETS.ps1}\n\n# Homebrew (the tap can lag behind the scripts, fonts installed separately)\n${INSTALL_SNIPPETS.brew}\n\n# Cargo Binstall\ncargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli\nkiseki deps install`
                       }
                     />
                     <p className="text-xs leading-relaxed m-0" style={{ color: 'var(--k-text-muted)' }}>
                       {isZh ? (
                         <>
-                          安装脚本与 CLI 自动探测系统语言，可随时通过 <code className="font-k-mono">--lang zh|en</code> 或{' '}
+                          macOS、Linux 与 Windows 脚本默认选取同一渠道的正式版，首个 v2 正式版发布前选取测试版。自定义目录请用安装器输出的路径在当前终端运行向导。安装脚本与 CLI 自动探测系统语言，可随时通过 <code className="font-k-mono">--lang zh|en</code> 或{' '}
                           <code className="font-k-mono">KISEKI_LANG=zh|en</code> 覆盖；也可设置{' '}
                           <code className="font-k-mono">KISEKI_MIRROR=cn</code> 或 <code className="font-k-mono">global</code> 手动选区。跳过字体下载传{' '}
                           <code className="font-k-mono">--skip-fonts</code> / <code className="font-k-mono">-SkipFonts</code>。
                         </>
                       ) : (
                         <>
-                          Installers and CLI auto-detect system language (override via{' '}
+                          The macOS, Linux and Windows scripts all default to stable, using a prerelease until the first v2 stable release. For a custom directory, use the path printed by the installer in your current terminal. Installers and CLI auto-detect system language (override via{' '}
                           <code className="font-k-mono">--lang en|zh</code> or <code className="font-k-mono">KISEKI_LANG</code>). Force a mirror region with{' '}
                           <code className="font-k-mono">KISEKI_MIRROR=cn|global</code>, or skip fonts with{' '}
                           <code className="font-k-mono">--skip-fonts</code> / <code className="font-k-mono">-SkipFonts</code>.
@@ -333,8 +333,8 @@ export const DocsHub: FC<DocsHubProps> = ({
                       lang={lang}
                       code={
                         isZh
-                          ? `kiseki init\n\n# CI / 脚本无交互模式，或 Nix / Home Manager 纯产物模式\nkiseki init --non-interactive\nkiseki init --render-only`
-                          : `kiseki init\n\n# Script/CI mode or Nix / Home Manager pure-artifact mode\nkiseki init --non-interactive\nkiseki init --render-only`
+                          ? `# 在已加载 PATH 的新终端中\nkiseki init\n\n# CI / 脚本无交互模式，或 Nix / Home Manager 纯产物模式\nkiseki init --non-interactive\nkiseki init --render-only`
+                          : `# In a new terminal with PATH loaded\nkiseki init\n\n# Script/CI mode or Nix / Home Manager pure-artifact mode\nkiseki init --non-interactive\nkiseki init --render-only`
                       }
                     />
                     <p className="text-sm leading-relaxed m-0" style={{ color: 'var(--k-text-secondary)' }}>
@@ -431,8 +431,8 @@ export const DocsHub: FC<DocsHubProps> = ({
                     <SectionHeading>{isZh ? '2. 零 Fork Shell 热同步（Zsh / Bash / Fish / PowerShell 5.1 & 7）' : '2. Zero-Fork Shell Sync (Zsh / Bash / Fish / PowerShell)'}</SectionHeading>
                     <p className="text-sm m-0" style={{ color: 'var(--k-text-secondary)' }}>
                       {isZh
-                        ? '每次提示符刷新前，Shell 钩子仅用内建语法读取 state.gen 整数比较——主题未变更时零子进程开销（< 1ms）。在任意窗口切换主题后，其他所有窗口自动联动刷新 Oh My Posh、命令行语法高亮与 fzf/eza 配色。Windows 端自动兼容 PowerShell 5.1 / 7 双 Profile 及 OneDrive 文档重定向。'
-                        : 'Before every prompt, shell hooks read the single integer in state.gen using pure built-ins — zero subprocess forks on unchanged prompts (< 1ms). Switching themes in one window automatically syncs Oh My Posh, syntax highlighting, and fzf/eza across all other windows.'}
+                        ? 'Shell 用内建命令比较 state.gen。有活跃 Agent 会话时，macOS Fish 还会在每次提示符刷新时调用一次 ps。在一个窗口切换主题，其他窗口会在下次显示提示符时刷新 Oh My Posh、语法高亮与 fzf/eza 配色。Windows 支持 PowerShell 5.1 和 7 的独立 Profile 及 OneDrive 文档重定向。'
+                        : 'Shells compare state.gen using built-ins. With active Agent sessions, Fish on macOS also runs one ps per prompt. Switch themes in one window and the others refresh Oh My Posh, syntax highlighting, and fzf/eza colors at the next prompt. Windows supports separate PowerShell 5.1 and 7 profiles and OneDrive-redirected Documents folders.'}
                     </p>
                     <CodeBlock
                       lang={lang}
@@ -657,8 +657,8 @@ export const DocsHub: FC<DocsHubProps> = ({
                       lang={lang}
                       code={
                         isZh
-                          ? `# 单次启用指定 Tier 2 工具\nkiseki use nerv-eva --only neovim,helix,tmux,zellij,bat,btop\n\n# git-delta (~/.gitconfig) 与 lazygit 零侵入直接引用产物：\n# [include]\n#   path = ~/.config/kiseki/generated/delta.gitconfig\n# [delta]\n#   features = kiseki\nexport LG_CONFIG_FILE="$HOME/.config/lazygit/config.yml,$HOME/.config/kiseki/generated/lazygit.yml"`
-                          : `# One-off opt-in for specific Tier 2 tools\nkiseki use nerv-eva --only neovim,helix,tmux,zellij,bat,btop\n\n# Zero-touch includes for git-delta (~/.gitconfig) and lazygit:\n# [include]\n#   path = ~/.config/kiseki/generated/delta.gitconfig\n# [delta]\n#   features = kiseki\nexport LG_CONFIG_FILE="$HOME/.config/lazygit/config.yml,$HOME/.config/kiseki/generated/lazygit.yml"`
+                          ? `# 单次启用指定 Tier 2 工具\nkiseki use nerv-eva --only neovim,helix,tmux,zellij,bat,btop\n\n# git-delta (~/.gitconfig) 与 lazygit 零侵入直接引用产物：\n# [include]\n#   path = ~/.config/kiseki/generated/delta.gitconfig\n# [delta]\n#   features = kiseki\nkiseki use nerv-eva --only lazygit`
+                          : `# One-off opt-in for specific Tier 2 tools\nkiseki use nerv-eva --only neovim,helix,tmux,zellij,bat,btop\n\n# Zero-touch includes for git-delta (~/.gitconfig) and lazygit:\n# [include]\n#   path = ~/.config/kiseki/generated/delta.gitconfig\n# [delta]\n#   features = kiseki\nkiseki use nerv-eva --only lazygit`
                       }
                     />
                   </div>

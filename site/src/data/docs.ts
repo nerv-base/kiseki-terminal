@@ -171,7 +171,7 @@ export const TERMINAL_PARITY_ROWS: TerminalParityRow[] = [
   },
   {
     name: 'WezTerm',
-    palette: ['完整 + macOS 模糊', 'Exact + macOS blur'],
+    palette: ['完整 + macOS 模糊 / Windows Acrylic、Mica', 'Exact + macOS blur / Windows Acrylic or Mica'],
     wallpaper: ['分层 Color + File', 'Layered Color + File'],
     shader: ['降级静态壁纸', 'Static fallback'],
     mount: ['pcall(dofile) 标记块', 'pcall(dofile) block'],
@@ -195,11 +195,11 @@ export const TERMINAL_PARITY_ROWS: TerminalParityRow[] = [
   },
   {
     name: 'Apple Terminal',
-    palette: ['16-bit RGB 适配', '16-bit RGB adapted'],
-    wallpaper: ['仅配色与主字体', 'Palette & font only'],
+    palette: ['完整 ANSI 16 色', 'All 16 ANSI colors'],
+    wallpaper: ['不支持', 'Unsupported'],
     shader: ['不支持', 'Unsupported'],
-    mount: ['AppleScript（按需）', 'AppleScript (on-demand)'],
-    reload: ['当前会话或 --only', 'Active session / --only'],
+    mount: ['默认 Profile 视觉字段', 'Default profile visual fields'],
+    reload: ['Terminal 重新载入偏好时', 'When Terminal reloads preferences'],
   },
 ];
 
@@ -360,8 +360,8 @@ export const TIER2_TOOLS: Tier2ToolRow[] = [
     tool: 'Vim',
     id: 'vim',
     artifact: 'generated/vim/kiseki.vim',
-    activateZh: '写入 ~/.vim/colors/kiseki.vim，~/.vimrc 添加 colorscheme kiseki',
-    activateEn: 'Drops into ~/.vim/colors/kiseki.vim; set colorscheme kiseki',
+    activateZh: '写入 ~/.vim/colors（原生 Windows 为 ~/vimfiles/colors），执行 :colorscheme kiseki',
+    activateEn: 'Installs under ~/.vim/colors (~/vimfiles/colors on native Windows). Run :colorscheme kiseki.',
   },
   {
     tool: 'Helix',

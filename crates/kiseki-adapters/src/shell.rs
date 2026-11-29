@@ -398,14 +398,12 @@ impl Adapter for PowerShellAdapter {
             return Ok(plan);
         }
 
-        let mut mounted = 0usize;
-        let mut read_only = 0usize;
         for (target, kind) in targets {
             if *kind == PathKind::Missing && (!ctx.options.allow_create_host_files || !detection.installed) {
                 continue;
             }
             if !kind.is_writable() {
-                read_only += 1;
+                plan.render_only = true;
                 plan.diagnostic(render_only_diagnostic(
                     self.id(),
                     target,
@@ -423,12 +421,9 @@ impl Adapter for PowerShellAdapter {
                 end: MARKER_END.to_string(),
                 body: body.clone(),
             });
-            mounted += 1;
         }
 
-        if mounted == 0 && read_only > 0 {
-            plan.render_only = true;
-        } else if mounted == 0 && read_only == 0 {
+        if !plan.render_only && plan.host_writes().next().is_none() {
             plan.diagnostic(
                 Diagnostic::info(
                     "adapter.pwsh.no-profile",

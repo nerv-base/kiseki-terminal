@@ -24,7 +24,7 @@
 - **Single Binary, Offline Ready**: Ships all 4 official theme packs embedded inside the binary (wallpapers / TrueColor ANSI logos / GLSL+HLSL shaders / 5-layer tokens) with zero Python or scripting runtime required.
 - **Non-Invasive Mounts & Atomic Rollback**: Integrates via external `include` directives, single marker blocks, comment-preserving JSONC leaf patches, or Parent Profile inheritance. Every change writes a transaction snapshot so `kiseki rollback` restores cleanly and `kiseki recover --safe` gives instant static-mode escape.
 - **Never Hijacks Terminal Behavior**: Manages strictly visual layers (colors, fonts, wallpapers, shaders, prompt appearance, Fastfetch, command syntax highlighting). Never overrides `ls`/`cat`/`cd` aliases, keybindings, or shell behavior; `--render-only` emits pure artifacts for Nix / Home Manager / Dotfiles.
-- **Zero-Fork Live Sync**: Zsh / Bash / Fish / PowerShell hooks read a single `state.gen` integer on the hot path with zero subshell spawns. Switching themes immediately syncs your terminal (Ghostty `SIGUSR2` / Kitty `SIGUSR1` / Windows Terminal, WezTerm, iTerm2 & Alacritty live reload), Oh My Posh prompt, Fastfetch, and command syntax colors.
+- **Zero-Fork Live Sync**: Zsh, Bash, Fish and PowerShell compare `state.gen` using built-ins. While Agent sessions are active, Fish on macOS also runs one `ps` per prompt. Switching themes immediately syncs your terminal (Ghostty `SIGUSR2` / Kitty `SIGUSR1` / Windows Terminal, WezTerm, iTerm2 & Alacritty live reload), Oh My Posh prompt, Fastfetch, and command syntax colors.
 - **Sandboxed Community Theme Packs**: Strictly declarative JSON + embedded `naga` shader compilation & TDR complexity budgets + WCAG 2.1 contrast gates + strict file extension whitelist (no symlinks or executable scripts). Includes `kiseki theme init` to scaffold a validation-clean pack in seconds and `kiseki theme import` to convert existing Claude Code / OpenCode / `.tmTheme` themes.
 - **Dual-Slot Coding Agent Themes**: Independent terminal + Coding Agent theme slots across **Claude Code, OpenCode, Codex CLI, Pi, Gemini CLI, Charm Crush, and Antigravity CLI (`agy`)**, with Space multi-select targeting, transparent `surfaceMode` (so terminal wallpapers & shaders shine through), and an optional side-by-side `Kiseki Agent` terminal profile.
 - **Native Bilingual Support (`zh` / `en`)**: Auto-detects system locale across the installers, CLI, TUI, and `--help` output, with explicit overrides via `--lang zh|en|auto`, `KISEKI_LANG`, or `config.toml`, plus bilingual descriptions & cross-language search across Kiseki Gallery.
@@ -61,34 +61,38 @@
 
 ## Installation & Quickstart
 
-### Package Managers (Available on Stable Release)
+### Standalone installers (recommended)
 
-```bash
-# Homebrew (macOS / Linux, pushed to Tap on v2.0.0 stable release)
-brew install nerv-base/tap/kiseki
-
-# Cargo Binstall (Rust)
-cargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli
-```
-
-### Standalone One-Line Installers (SHA-256 Verified, Bilingual Auto-Detect & Override)
-
-Both installers auto-detect your system language (prompting interactively only if no `zh`/`en` locale is detected) and pass your chosen language into Stage 2 dependency installation. Override anytime with `--lang en|zh` / `-Lang en|zh` or `KISEKI_LANG`.
+Both installers verify SHA-256 checksums and use the same stable channel. Until the first v2 stable release, they install the latest v2 prerelease. Each installs the release’s tools and four core font families. Override the detected language with `--lang en|zh` / `-Lang en|zh` or `KISEKI_LANG`.
 
 ```bash
 # macOS / Linux
 curl -fsSL https://kisekiterm.dev/install.sh | sh
-
-# Explicit language example
-curl -fsSL https://kisekiterm.dev/install.sh | KISEKI_LANG=en sh
+"$HOME/.local/bin/kiseki" init
 ```
 
 ```powershell
 # Windows PowerShell 5.1+ / 7+
 irm https://kisekiterm.dev/install.ps1 | iex
+kiseki init
+```
 
-# Explicit language example
-$env:KISEKI_LANG='en'; irm https://kisekiterm.dev/install.ps1 | iex
+Use the printed executable path in the current macOS/Linux shell if you chose a custom install directory. New Zsh, Bash and Fish terminals load the updated PATH from their startup files.
+
+### Package managers
+
+Homebrew installs the tap’s CLI version and four external tools. The tap normally updates on stable releases and may lag behind the scripts. Install the matching four font families for your user after installing the formula.
+
+```bash
+brew install nerv-base/tap/kiseki
+kiseki deps install --only-fonts
+kiseki init
+```
+
+```bash
+# Cargo Binstall (Rust)
+cargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli
+kiseki deps install
 ```
 
 ### Build from Source (Requires Rust 1.85+)
@@ -103,10 +107,11 @@ mkdir -p ~/.local/bin
 ln -sf "$PWD/target/release/kiseki" ~/.local/bin/kiseki
 
 # Launch interactive setup wizard (auto-detects hosts, migrates v1 & mounts safely)
-kiseki init
+"$HOME/.local/bin/kiseki" deps install
+"$HOME/.local/bin/kiseki" init
 ```
 
-> **Dependencies & Fonts**: The standalone installers and Homebrew automatically provision Oh My Posh, Fastfetch, Zsh plugins, and 4 trimmed core open-source font families (pass `--skip-fonts` / `-SkipFonts` to opt out). After `cargo binstall` or source builds, run `kiseki deps install` anytime; installing community themes also auto-installs missing fonts from the 16+ open-source catalog. Full details in [01 · Quickstart & Installation](./docs/guides/quickstart.en.md#3-parallel-dependencies--16-open-source-font-catalog).
+> To skip font downloads in a standalone install, pass `--skip-fonts` / `-SkipFonts`. Community themes can install missing catalog fonts when applied. [Quickstart and font catalog](./docs/guides/quickstart.en.md#3-parallel-dependencies--16-open-source-font-catalog).
 
 ---
 

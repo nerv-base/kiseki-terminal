@@ -4,7 +4,7 @@
 //! template covers every declared dynamic quality tier, and so `kiseki bg`
 //! and `kiseki compose` only need to re-emit this header.
 
-use kiseki_schema::ResolvedTheme;
+use kiseki_schema::{ResolvedTheme, WallpaperAlignment, WallpaperFit};
 use kiseki_types::Appearance;
 
 /// The shader language a header is generated for.
@@ -88,6 +88,30 @@ pub fn build_header(theme: &ResolvedTheme, params: HeaderParams, language: Shade
         u8::from(theme.appearance == Appearance::Light)
     ));
 
+    if language == ShaderLanguage::Hlsl {
+        let wallpaper = theme.atmosphere.wallpaper.as_ref();
+        // Windows Terminal defaults to center + uniformToFill. D3D's origin
+        // is the upper left, so the bottom edge corresponds to y = 1.
+        let alignment = wallpaper.and_then(|w| w.alignment).unwrap_or(WallpaperAlignment::Center);
+        let anchor = match alignment {
+            WallpaperAlignment::Center => "0.5, 0.5",
+            WallpaperAlignment::TopLeft => "0.0, 0.0",
+            WallpaperAlignment::TopRight => "1.0, 0.0",
+            WallpaperAlignment::BottomLeft => "0.0, 1.0",
+            WallpaperAlignment::BottomRight => "1.0, 1.0",
+        };
+        let fit = wallpaper.and_then(|w| w.fit).unwrap_or(WallpaperFit::Cover);
+        out.push_str(&format!("#define KISEKI_WALLPAPER_ANCHOR float2({anchor})\n"));
+        out.push_str(&format!(
+            "#define KISEKI_WALLPAPER_CONTAIN {}\n",
+            u8::from(fit == WallpaperFit::Contain)
+        ));
+        out.push_str(&format!(
+            "#define KISEKI_WALLPAPER_FILL {}\n",
+            u8::from(fit == WallpaperFit::Fill)
+        ));
+    }
+
     // Theme custom params, sorted by name for reproducible output.
     if let Some(shader) = theme.atmosphere.shader.as_ref() {
         for (name, value) in &shader.params {
@@ -141,6 +165,31 @@ float kiseki_narrow_factor(float2 res) {
     float aspect = res.x / max(res.y, 1.0);
     return smoothstep(0.65, KISEKI_NARROW_FADE_ASPECT, aspect);
 }
+
+#ifdef KISEKI_WALLPAPER_ANCHOR
+// Map screen UV to the native background image rectangle. The caller uses
+// coverage to leave the letterbox at the terminal background color for contain.
+float2 kiseki_wallpaper_uv(float2 uv, float2 screenSize, float2 imgSize, out float coverage, out float texelPerPx) {
+    float2 ratio = imgSize / screenSize;
+    coverage = 1.0;
+#if KISEKI_WALLPAPER_FILL == 1
+    texelPerPx = max(ratio.x, ratio.y);
+    return uv;
+#else
+#if KISEKI_WALLPAPER_CONTAIN == 1
+    texelPerPx = max(ratio.x, ratio.y);
+#else
+    texelPerPx = min(ratio.x, ratio.y);
+#endif
+    float2 span = texelPerPx / ratio;
+    float2 imageUV = uv * span + (1.0 - span) * KISEKI_WALLPAPER_ANCHOR;
+#if KISEKI_WALLPAPER_CONTAIN == 1
+    coverage = all(imageUV >= 0.0) && all(imageUV <= 1.0) ? 1.0 : 0.0;
+#endif
+    return saturate(imageUV);
+#endif
+}
+#endif
 // --- End Kiseki shared helpers --------------------------------------------
 "#;
 

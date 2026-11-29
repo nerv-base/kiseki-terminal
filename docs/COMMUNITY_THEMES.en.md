@@ -188,6 +188,7 @@ At compile time, `kiseki-shader` injects:
 - Quality & environment macros: `KISEKI_QUALITY_LEVEL` (`1` = Eco, `2` = Balanced, `3` = Ultra), `KISEKI_IS_LIGHT`, `KISEKI_BG_OPACITY`, `KISEKI_SAFE_ZONE_END_X`, `KISEKI_NARROW_FADE_ASPECT`
 - Custom parameter macros: `camelCase` keys in `atmosphere.shader.params` map to `KISEKI_PARAM_<SCREAMING_SNAKE>` (e.g. `pulseSpeed` → `KISEKI_PARAM_PULSE_SPEED`)
 - Helper functions: `kiseki_bg_mask(term, uv)` (preserves crisp code legibility) and `kiseki_narrow_factor(res)` (fades artwork smoothly in narrow split panes).
+- In HLSL, `kiseki_wallpaper_uv(uv, screenSize, imgSize, coverage, texelPerPx)` returns texture coordinates for the theme’s `wallpaper.fit` and `wallpaper.alignment`. Both sizes are positive pixel dimensions. Multiply the wallpaper opacity by the output `coverage` to preserve letterboxing with `contain`. Omitted settings use Windows Terminal’s defaults of `cover` and `center`.
 
 ### `naga` Validation & TDR Guardrails
 

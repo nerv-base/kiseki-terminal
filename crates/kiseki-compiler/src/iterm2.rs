@@ -21,12 +21,76 @@ pub const AGENT_DYNAMIC_PROFILE_NAME: &str = "Kiseki Agent";
 /// Stable GUID for the dedicated Coding Agent Dynamic Profile.
 pub const AGENT_DYNAMIC_PROFILE_GUID: &str = "kiseki-v2-agent";
 
+/// Identifies the single profile in a Kiseki dynamic profile file, including
+/// files generated before the dedicated Agent profile existed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DynamicProfile {
+    Active,
+    Agent,
+}
+
+impl DynamicProfile {
+    /// Check the entire document before replacing or deleting a host file. An
+    /// additional profile, a custom setting, or extra top-level data is user data.
+    pub fn owns(self, bytes: &[u8]) -> bool {
+        let Ok(Value::Object(doc)) = serde_json::from_slice(bytes) else {
+            return false;
+        };
+        let profiles = doc.get("Profiles").and_then(Value::as_array);
+        let Some([Value::Object(profile)]) = profiles.map(Vec::as_slice) else {
+            return false;
+        };
+        let (name, guid) = match self {
+            Self::Active => (DYNAMIC_PROFILE_NAME, DYNAMIC_PROFILE_GUID),
+            Self::Agent => (AGENT_DYNAMIC_PROFILE_NAME, AGENT_DYNAMIC_PROFILE_GUID),
+        };
+        let tags = profile.get("Tags").and_then(Value::as_array);
+        doc.len() == 1
+            && profile.get("Name").and_then(Value::as_str) == Some(name)
+            && profile.get("Guid").and_then(Value::as_str) == Some(guid)
+            && matches!(tags.map(Vec::as_slice), Some([owner, theme])
+                if owner == "Kiseki" && theme.as_str().is_some_and(|id| !id.is_empty()))
+            && COLOR_KEYS.iter().all(|key| profile.contains_key(*key))
+            && (0..16).all(|index| profile.contains_key(&format!("Ansi {index} Color")))
+            && profile.iter().all(|(key, value)| generated_setting(key, value))
+    }
+}
+
+const COLOR_KEYS: &[&str] = &[
+    "Background Color", "Foreground Color", "Bold Color", "Cursor Color", "Cursor Text Color",
+    "Selection Color", "Selected Text Color", "Link Color",
+];
+
+fn generated_setting(key: &str, value: &Value) -> bool {
+    match key {
+        // These three were checked against the expected slot above.
+        "Guid" | "Name" | "Tags" => true,
+        "Dynamic Profile Parent Name" | "Normal Font" | "Background Image Location" => value.is_string(),
+        "ASCII Ligatures" | "Blur" | "Blinking Cursor" => value.is_boolean(),
+        "Vertical Spacing" | "Transparency" | "Blur Radius" | "Cursor Type" | "Blend"
+        | "Background Image Mode" => value.is_number(),
+        _ => {
+            let ansi = key.strip_prefix("Ansi ").and_then(|key| key.strip_suffix(" Color"));
+            let is_ansi = ansi.is_some_and(|s| matches!(s.parse::<u8>(), Ok(i) if i < 16 && i.to_string() == s));
+            if !is_ansi && !COLOR_KEYS.contains(&key) {
+                return false;
+            }
+            let Some(color) = value.as_object() else { return false };
+            color.len() == 5 && color.get("Color Space").and_then(Value::as_str) == Some("sRGB")
+                && ["Red Component", "Green Component", "Blue Component", "Alpha Component"].iter().all(|key| {
+                    color.get(*key).and_then(Value::as_f64).is_some_and(|n| (0.0..=1.0).contains(&n))
+                })
+        }
+    }
+}
+
 /// Renders `generated/iterm2-dynamic-profile.json`.
 pub fn render(
     theme: &ResolvedTheme,
     font_families: &[String],
     wallpaper: Option<&Path>,
-    macos_font_scale: bool,
+    macos_font_scale: impl Into<crate::MacOsFontScale>,
     parent_name: Option<&str>,
 ) -> Result<String> {
     render_named(
@@ -45,7 +109,7 @@ pub fn render_agent_profile(
     theme: &ResolvedTheme,
     font_families: &[String],
     wallpaper: Option<&Path>,
-    macos_font_scale: bool,
+    macos_font_scale: impl Into<crate::MacOsFontScale>,
     parent_name: Option<&str>,
 ) -> Result<String> {
     render_named(
@@ -63,7 +127,7 @@ fn render_named(
     theme: &ResolvedTheme,
     font_families: &[String],
     wallpaper: Option<&Path>,
-    macos_font_scale: bool,
+    macos_font_scale: impl Into<crate::MacOsFontScale>,
     parent_name: Option<&str>,
     profile_name: &str,
     profile_guid: &str,
@@ -109,11 +173,7 @@ fn render_named(
     // Typography
     if let Some(primary) = font_families.first() {
         let size = theme.typography.size_pt.unwrap_or(11.0);
-        let effective = if macos_font_scale {
-            (size * 1.25 * 2.0).round() / 2.0
-        } else {
-            size
-        };
+        let effective = macos_font_scale.into().points(size);
         let size_fmt = if (effective.fract()).abs() < 0.01 {
             format!("{effective:.0}")
         } else {
@@ -321,6 +381,31 @@ mod tests {
         assert!(profile.get("Silence Bell").is_none());
         assert!(profile.get("Unlimited Scrollback").is_none());
         assert!(lint(&raw).is_empty());
+    }
+
+    #[test]
+    fn ownership_requires_a_complete_generated_profile_of_the_expected_kind() {
+        let theme = theme(RenderingProfile::Balanced);
+        let raw = render(&theme, &[], None, false, None).unwrap();
+        assert!(DynamicProfile::Active.owns(raw.as_bytes()));
+        assert!(!DynamicProfile::Agent.owns(raw.as_bytes()));
+        let agent = render_agent_profile(&theme, &[], None, false, Some("Default")).unwrap();
+        assert!(DynamicProfile::Agent.owns(agent.as_bytes()));
+        let original: Value = serde_json::from_str(&raw).unwrap();
+        let mut custom_color = original["Profiles"][0]["Background Color"].clone();
+        custom_color["note"] = json!("keep");
+        for (key, value) in [
+            ("Normal Font", json!({"my preference": 1})),
+            ("Background Color", custom_color),
+            ("Command", json!("my shell")),
+            ("Tags", json!(["Kiseki", "test", "personal"])),
+        ] {
+            let mut personal = original.clone();
+            personal["Profiles"][0][key] = value;
+            assert!(!DynamicProfile::Active.owns(&serde_json::to_vec(&personal).unwrap()), "{key}");
+        }
+        let identity_only = json!({"Profiles": [{"Name": DYNAMIC_PROFILE_NAME, "Guid": DYNAMIC_PROFILE_GUID, "Tags": ["Kiseki", "test"]}]});
+        assert!(!DynamicProfile::Active.owns(&serde_json::to_vec(&identity_only).unwrap()));
     }
 
     #[test]

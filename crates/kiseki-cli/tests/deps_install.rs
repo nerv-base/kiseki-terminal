@@ -1094,7 +1094,17 @@ fn install_sh_two_stage_bootstrap_and_offline_rerun_work_end_to_end() {
         .unwrap()
         .join("scripts/install.sh");
 
+    // A transient PATH in the installing shell must also work in future terminals.
+    let login = env.temp.path().join(".profile");
+    fs::write(&login, "# keep existing login config").unwrap();
+    let parent_path = std::env::var_os("PATH").unwrap();
+    let temporary_path = std::env::join_paths(
+        std::iter::once(env.install_dir.clone()).chain(std::env::split_paths(&parent_path)),
+    )
+    .unwrap();
     let out = Command::new("sh")
+        .env("PATH", temporary_path)
+        .env("SHELL", "/bin/bash")
         .arg(&script_path)
         .arg("--lang")
         .arg("en")
@@ -1125,6 +1135,60 @@ fn install_sh_two_stage_bootstrap_and_offline_rerun_work_end_to_end() {
     assert!(env.font_dir.join("JetBrainsMonoNerdFont-Regular.ttf").is_file());
     assert!(env.font_dir.join("MapleMono-NF-CN-Regular.ttf").is_file());
     assert!(stdout.contains("Installed to"), "stdout:\n{stdout}");
+    let installed_exe = env.install_dir.join("kiseki");
+    assert!(stdout.contains(&format!("'{}' init", installed_exe.display())));
+    // Users can run the absolute command before their shell reloads PATH.
+    let init = Command::new(&installed_exe)
+        .args(["--lang", "en", "init", "--render-only", "--non-interactive"])
+        .env("HOME", env.temp.path())
+        .env("PATH", "/usr/bin:/bin")
+        .env("KISEKI_HOME", &env.kiseki_home)
+        .env("KISEKI_FONT_DIR", &env.font_dir)
+        .env("KISEKI_AUTO_FONTS", "0")
+        .env("NO_COLOR", "1")
+        .output()
+        .unwrap();
+    let summary = String::from_utf8_lossy(&init.stdout);
+    let warning = String::from_utf8_lossy(&init.stderr);
+    assert!(init.status.success(), "{summary}\n{warning}");
+    assert!(!summary.contains("ln -sf") && !warning.contains("ln -sf"));
+    assert!(warning.contains("Open a new terminal"), "{warning}");
+    let printed_dir = summary
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("Installation directory"))
+        .expect("init prints the directory of the running executable");
+    assert_eq!(
+        fs::canonicalize(printed_dir.trim()).unwrap(),
+        fs::canonicalize(&env.install_dir).unwrap()
+    );
+    let profile = fs::read_to_string(&login).unwrap();
+    assert!(profile.starts_with("# keep existing login config\n"));
+    assert!(!env.temp.path().join(".bash_profile").exists());
+    let bashrc = env.temp.path().join(".bashrc");
+    let interactive = fs::read_to_string(&bashrc).unwrap();
+    for rc in [&login, &bashrc] {
+        let shell = Command::new("bash")
+            .args([
+                "--noprofile",
+                "--norc",
+                "-c",
+                ". \"$1\" && . \"$1\" && command -v kiseki && printf '%s' \"$PATH\"",
+                "bash",
+            ])
+            .arg(rc)
+            .env("PATH", "/usr/bin:/bin")
+            .output()
+            .unwrap();
+        assert!(shell.status.success());
+        assert_eq!(
+            String::from_utf8(shell.stdout).unwrap(),
+            format!(
+                "{}/kiseki\n{}:/usr/bin:/bin",
+                env.install_dir.display(),
+                env.install_dir.display()
+            )
+        );
+    }
     assert!(
         stdout.contains("Dependencies & Capabilities"),
         "expected Stage 2 English output:\n{stdout}"
@@ -1139,6 +1203,7 @@ fn install_sh_two_stage_bootstrap_and_offline_rerun_work_end_to_end() {
     // and respects explicit `--lang zh` / `--lang en`.
     drop(server);
     let offline = Command::new("sh")
+        .env("SHELL", "/bin/bash")
         .arg(&script_path)
         .arg("--lang")
         .arg("zh")
@@ -1163,7 +1228,12 @@ fn install_sh_two_stage_bootstrap_and_offline_rerun_work_end_to_end() {
         "expected Chinese offline reuse message, got:\n{off_stdout}"
     );
 
+    assert_eq!(fs::read_to_string(&login).unwrap(), profile);
+    assert_eq!(fs::read_to_string(&bashrc).unwrap(), interactive);
+    let zdotdir = env.temp.path().join("zsh");
     let offline_en = Command::new("sh")
+        .env("SHELL", "/bin/zsh")
+        .env("ZDOTDIR", &zdotdir)
         .arg(&script_path)
         .arg("--lang")
         .arg("en")
@@ -1178,6 +1248,7 @@ fn install_sh_two_stage_bootstrap_and_offline_rerun_work_end_to_end() {
         .unwrap();
     let off_en_stdout = String::from_utf8_lossy(&offline_en.stdout);
     assert!(offline_en.status.success());
+    assert!(zdotdir.join(".zshrc").is_file());
     assert!(
         off_en_stdout.contains("Reusing verified Kiseki"),
         "expected English offline reuse message, got:\n{off_en_stdout}"

@@ -4,7 +4,7 @@
 //! contract per compilation target:
 //! - [`TokenSupport::Exact`]: rendered directly in the same semantic model.
 //! - [`TokenSupport::Adapted`]: rendered through a deterministic unit or model
-//!   conversion (e.g. `1 - opacity`, `1.25x` macOS CoreText scaling, `purple`
+//!   conversion (e.g. `1 - opacity`, macOS CoreText point scaling, `purple`
 //!   aliasing `magenta`, layered `Color` + `File` compositing).
 //! - [`TokenSupport::Degraded`]: the target lacks native support and degrades
 //!   gracefully without error.
@@ -145,7 +145,7 @@ pub const COVERAGE_MATRIX: &[CoverageEntry] = &[
     CoverageEntry { target: "ghostty", family: F::WallpaperAndOpacity, support: S::Exact, note: "background-image / background-image-opacity" },
     CoverageEntry { target: "ghostty", family: F::WallpaperFitAndAlign, support: S::Exact, note: "background-image-fit / background-image-position" },
     CoverageEntry { target: "ghostty", family: F::DynamicShader, support: S::Adapted, note: "GLSL single-pass iChannel0 postprocess + kiseki_bg_mask" },
-    CoverageEntry { target: "ghostty", family: F::FontFamiliesAndSize, support: S::Adapted, note: "fallback stack + 1.25x CoreText scale on macOS" },
+    CoverageEntry { target: "ghostty", family: F::FontFamiliesAndSize, support: S::Adapted, note: "fallback stack + configurable macOS dpiScale (default 1.25x)" },
     CoverageEntry { target: "ghostty", family: F::LineHeight, support: S::Adapted, note: "adjust-cell-height = <delta>%" },
     CoverageEntry { target: "ghostty", family: F::Ligatures, support: S::Exact, note: "font-feature = liga / -liga" },
     CoverageEntry { target: "ghostty", family: F::CursorShapeAndBlink, support: S::Exact, note: "cursor-style / cursor-style-blink" },
@@ -178,7 +178,7 @@ pub const COVERAGE_MATRIX: &[CoverageEntry] = &[
     CoverageEntry { target: "kitty", family: F::WallpaperAndOpacity, support: S::Adapted, note: "background_tint = 1.0 - wallpaper_opacity" },
     CoverageEntry { target: "kitty", family: F::WallpaperFitAndAlign, support: S::Adapted, note: "cscaled / scaled (no alignment anchor)" },
     CoverageEntry { target: "kitty", family: F::DynamicShader, support: S::Degraded, note: "falls back to static wallpaper" },
-    CoverageEntry { target: "kitty", family: F::FontFamiliesAndSize, support: S::Adapted, note: "primary family + 1.25x CoreText scale on macOS" },
+    CoverageEntry { target: "kitty", family: F::FontFamiliesAndSize, support: S::Adapted, note: "primary family + configurable macOS dpiScale (default 1.25x)" },
     CoverageEntry { target: "kitty", family: F::LineHeight, support: S::Adapted, note: "modify_font cell_height <pct>%" },
     CoverageEntry { target: "kitty", family: F::Ligatures, support: S::Exact, note: "disable_ligatures never / always" },
     CoverageEntry { target: "kitty", family: F::CursorShapeAndBlink, support: S::Adapted, note: "cursor_shape + cursor_blink_interval -1/0" },
@@ -189,12 +189,13 @@ pub const COVERAGE_MATRIX: &[CoverageEntry] = &[
     CoverageEntry { target: "wezterm", family: F::CursorAndSelection, support: S::Exact, note: "cursor_bg/fg/border + selection_bg/fg" },
     CoverageEntry { target: "wezterm", family: F::UiChrome, support: S::Exact, note: "tab_bar.background / active_tab / inactive_tab + split" },
     CoverageEntry { target: "wezterm", family: F::WindowOpacity, support: S::Exact, note: "window_background_opacity + Color layer opacity" },
-    CoverageEntry { target: "wezterm", family: F::WindowBlurAndRadius, support: S::Exact, note: "macos_window_background_blur = <radius>" },
+    CoverageEntry { target: "wezterm", family: F::WindowBlurAndRadius, support: S::Adapted, note: "macOS blur radius; Windows 10/11 Acrylic on WezTerm 20230712+" },
+    CoverageEntry { target: "wezterm", family: F::WindowMica, support: S::Adapted, note: "win32_system_backdrop = Mica on Windows 11 build 22621+ with translucent windows" },
     CoverageEntry { target: "wezterm", family: F::WindowPadding, support: S::Exact, note: "window_padding { left, right, top, bottom }" },
     CoverageEntry { target: "wezterm", family: F::WallpaperAndOpacity, support: S::Adapted, note: "layered config.background Color(base) + File(opacity)" },
     CoverageEntry { target: "wezterm", family: F::WallpaperFitAndAlign, support: S::Exact, note: "width/height Cover|Contain|100% + horizontal/vertical_align" },
     CoverageEntry { target: "wezterm", family: F::DynamicShader, support: S::Degraded, note: "falls back to static layered wallpaper" },
-    CoverageEntry { target: "wezterm", family: F::FontFamiliesAndSize, support: S::Adapted, note: "font_with_fallback + 1.25x CoreText scale on macOS" },
+    CoverageEntry { target: "wezterm", family: F::FontFamiliesAndSize, support: S::Adapted, note: "font_with_fallback + configurable macOS dpiScale (default 1.25x)" },
     CoverageEntry { target: "wezterm", family: F::LineHeight, support: S::Exact, note: "config.line_height" },
     CoverageEntry { target: "wezterm", family: F::Ligatures, support: S::Adapted, note: "harfbuzz_features disables liga when false" },
     CoverageEntry { target: "wezterm", family: F::CursorShapeAndBlink, support: S::Exact, note: "Steady*/Blinking* default_cursor_style" },
@@ -208,7 +209,7 @@ pub const COVERAGE_MATRIX: &[CoverageEntry] = &[
     CoverageEntry { target: "iterm2", family: F::WallpaperAndOpacity, support: S::Adapted, note: "Background Image Location + Blend = 1.0 - opacity" },
     CoverageEntry { target: "iterm2", family: F::WallpaperFitAndAlign, support: S::Adapted, note: "Background Image Mode 0/2/3 (no alignment anchor)" },
     CoverageEntry { target: "iterm2", family: F::DynamicShader, support: S::Degraded, note: "falls back to static wallpaper" },
-    CoverageEntry { target: "iterm2", family: F::FontFamiliesAndSize, support: S::Adapted, note: "Normal Font '<family> <size>' with 1.25x macOS scale" },
+    CoverageEntry { target: "iterm2", family: F::FontFamiliesAndSize, support: S::Adapted, note: "Normal Font '<family> <size>' with configurable macOS dpiScale (default 1.25x)" },
     CoverageEntry { target: "iterm2", family: F::LineHeight, support: S::Exact, note: "Vertical Spacing" },
     CoverageEntry { target: "iterm2", family: F::Ligatures, support: S::Exact, note: "ASCII Ligatures" },
     CoverageEntry { target: "iterm2", family: F::CursorShapeAndBlink, support: S::Adapted, note: "Cursor Type 0/1/2 + Blinking Cursor" },
@@ -222,14 +223,15 @@ pub const COVERAGE_MATRIX: &[CoverageEntry] = &[
     CoverageEntry { target: "alacritty", family: F::WindowPadding, support: S::Exact, note: "[window] padding { x, y }" },
     CoverageEntry { target: "alacritty", family: F::WallpaperAndOpacity, support: S::Degraded, note: "Alacritty has no wallpaper support" },
     CoverageEntry { target: "alacritty", family: F::DynamicShader, support: S::Degraded, note: "Alacritty has no custom shader support" },
-    CoverageEntry { target: "alacritty", family: F::FontFamiliesAndSize, support: S::Adapted, note: "[font.normal] primary family + 1.25x macOS scale" },
+    CoverageEntry { target: "alacritty", family: F::FontFamiliesAndSize, support: S::Adapted, note: "[font.normal] primary family + configurable macOS dpiScale (default 1.25x)" },
     CoverageEntry { target: "alacritty", family: F::LineHeight, support: S::Degraded, note: "pixel-only font.offset not synthesized from multiplier" },
     CoverageEntry { target: "alacritty", family: F::CursorShapeAndBlink, support: S::Exact, note: "[cursor.style] shape + blinking" },
 
     // --- Apple Terminal ---
-    CoverageEntry { target: "apple-terminal", family: F::CanvasAndText, support: S::Adapted, note: "16-bit RGB AppleScript {r*257, g*257, b*257}" },
+    CoverageEntry { target: "apple-terminal", family: F::CanvasAndText, support: S::Exact, note: "sRGB NSColor archives in the default profile" },
+    CoverageEntry { target: "apple-terminal", family: F::Ansi16, support: S::Exact, note: "eight ANSI and eight bright ANSI profile colors" },
     CoverageEntry { target: "apple-terminal", family: F::CursorAndSelection, support: S::Adapted, note: "cursor color only" },
-    CoverageEntry { target: "apple-terminal", family: F::FontFamiliesAndSize, support: S::Adapted, note: "primary family + 1.25x macOS scale" },
+    CoverageEntry { target: "apple-terminal", family: F::FontFamiliesAndSize, support: S::Adapted, note: "primary family + configurable macOS dpiScale (default 1.25x)" },
     CoverageEntry { target: "apple-terminal", family: F::WallpaperAndOpacity, support: S::Degraded, note: "palette + font only" },
 
     // --- Prompt / Shell / Fastfetch / Tier 2 ---

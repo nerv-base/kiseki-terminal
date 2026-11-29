@@ -10,11 +10,12 @@
 
 ### Option 1: Standalone One-Line Installer (Recommended, Stable & Beta)
 
-Verifies SHA-256 checksums, auto-detects system language, and geo-routes China traffic to EdgeOne and global traffic directly to Cloudflare R2:
+The macOS/Linux and Windows scripts verify SHA-256 checksums and provision the selected release’s tools and four core font families. Both default to stable and select a prerelease until the first stable v2 release. Set `KISEKI_CHANNEL=beta` to follow prereleases or `KISEKI_VERSION` to pin a tag.
 
 ```bash
 # macOS / Linux
 curl -fsSL https://kisekiterm.dev/install.sh | sh
+"$HOME/.local/bin/kiseki" init
 
 # Override language or skip core font downloads
 curl -fsSL https://kisekiterm.dev/install.sh | sh -s -- --lang en --skip-fonts
@@ -23,18 +24,22 @@ curl -fsSL https://kisekiterm.dev/install.sh | sh -s -- --lang en --skip-fonts
 ```powershell
 # Windows PowerShell 5.1 / 7+
 irm https://kisekiterm.dev/install.ps1 | iex
+kiseki init
 
 # Explicit language or mirror override
 $env:KISEKI_LANG='en'; $env:KISEKI_MIRROR='global'; irm https://kisekiterm.dev/install.ps1 | iex
 ```
 
-### Option 2: Homebrew (macOS / Linux, Stable Releases)
+The Unix installer runs in a child shell. Its printed `init` command uses the installed executable’s full path and works immediately, including with `--install-dir`. It saves the PATH configuration in your Zsh, Bash or Fish startup files. Each new terminal adds the directory only when it is missing from PATH. If the installer reports a read-only file or another shell, add the directory to that shell’s PATH manually.
+
+### Option 2: Homebrew (macOS / Linux)
 
 ```bash
 brew install nerv-base/tap/kiseki
+kiseki deps install --only-fonts
 ```
 
-Homebrew automatically installs Oh My Posh, Fastfetch, `zsh-syntax-highlighting`, and `zsh-autosuggestions`.
+The tap normally updates on stable releases and can lag behind the scripts. Homebrew installs Oh My Posh, Fastfetch, `zsh-syntax-highlighting` and `zsh-autosuggestions`. The second command installs JetBrains Mono Nerd Font, Departure Mono, Maple Mono and Fusion Pixel from the CLI version’s dependency manifest.
 
 ### Option 3: Cargo Binstall or Source Build
 
@@ -53,6 +58,8 @@ cargo build --release -p kiseki-cli
 ---
 
 ## 2. Run the Interactive Setup Wizard
+
+In a terminal with Kiseki on PATH, run the command below. For the shell that launched the Unix installer, use the full-path command above.
 
 ```bash
 kiseki init

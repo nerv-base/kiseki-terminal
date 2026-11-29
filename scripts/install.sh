@@ -455,9 +455,9 @@ download_with_progress() (
 
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{print $1}'
+    sha256sum < "$1" | awk '{print $1}'
   elif command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | awk '{print $1}'
+    shasum -a 256 < "$1" | awk '{print $1}'
   else
     err "错误：未找到 'sha256sum' 或 'shasum'，无法校验下载完整性。" "Error: neither 'sha256sum' nor 'shasum' is available to verify download integrity."
     return 1
@@ -544,7 +544,8 @@ run_stage2_deps() {
     set -- "$@" --concurrency "$CONCURRENCY"
   fi
   if ! KISEKI_LANG="$INSTALL_LANG" "${INSTALL_DIR}/kiseki" "$@"; then
-    err "✗ 部分依赖安装失败，可运行 'kiseki deps install' 重试（见 https://kisekiterm.dev）。" "✗ Some dependencies failed to install; run 'kiseki deps install' to retry (see https://kisekiterm.dev)."
+    err "✗ 部分依赖安装失败，可运行以下命令重试：" "✗ Some dependencies failed to install. Retry with:"
+    printf '  %s deps install\n' "$(quote_path "$INSTALL_DIR/kiseki")" >&2
   fi
   if [ "$CHANNEL_EXPLICIT" = 1 ]; then
     # Persist explicit `--channel` / `KISEKI_CHANNEL` to config.toml (ignored gracefully on older binaries).
@@ -552,6 +553,59 @@ run_stage2_deps() {
   fi
 }
 
+# Quote a literal for the user's shell. Fish also interprets backslashes inside
+# single quotes, while POSIX shells only need special handling for apostrophes.
+quote_path() (
+  if [ "${SHELL##*/}" = fish ]; then
+    printf "'%s'" "$(printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g")"
+  else
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+  fi
+)
+
+append_path_line() (
+  profile=$1 line=$2
+  if [ -f "$profile" ] && grep -Fqx -- "$line" "$profile"; then return 0; fi
+  if { [ ! -e "$profile" ] || [ -f "$profile" ]; } &&
+     mkdir -p "$(dirname "$profile")" &&
+     printf '\n# Kiseki CLI\n%s\n' "$line" >> "$profile"; then
+    msg "· 已将安装目录加入 ${profile}，新终端会自动加载。" "· Added the install directory to ${profile} for new terminals."
+  else
+    err "· 无法写入 ${profile}，可手动添加以下配置：" "· Could not update ${profile}. Add this line manually:"
+    printf '  %s\n' "$line" >&2
+  fi
+)
+
+configure_path() (
+  # The current PATH may be temporary. The startup line guards its own insertion.
+  # A colon separates PATH entries. Keep the exact executable usable even when
+  # the caller chose a directory that cannot be represented in a PATH entry.
+  case "$INSTALL_DIR" in *:*)
+    err "· 目录包含冒号，无法加入 PATH。" "· The install directory contains a colon and cannot be added to PATH."
+    return 0 ;;
+  esac
+  quoted=$(quote_path "$INSTALL_DIR")
+  line="case \":\$PATH:\" in *:${quoted}:*) ;; *) export PATH=${quoted}:\"\$PATH\" ;; esac"
+  case "${SHELL##*/}" in
+    zsh) append_path_line "${ZDOTDIR:-$HOME}/.zshrc" "$line" ;;
+    bash)
+      for login in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+        [ -f "$login" ] && break
+      done
+      if [ ! -f "$login" ]; then login="$HOME/.bash_profile"; fi
+      append_path_line "$login" "$line"
+      append_path_line "$HOME/.bashrc" "$line"
+      ;;
+    fish)
+      append_path_line "${XDG_CONFIG_HOME:-$HOME/.config}/fish/config.fish" \
+        "contains -- ${quoted} \$PATH; or set -gx PATH ${quoted} \$PATH"
+      ;;
+    *) msg "· 请在 Shell 配置中将以下目录加入 PATH：${INSTALL_DIR}" "· Add ${INSTALL_DIR} to PATH in your shell's startup file." ;;
+  esac
+)
+
+SHELL="${SHELL:-}"
+case "$INSTALL_DIR" in /*) ;; *) INSTALL_DIR="$PWD/$INSTALL_DIR" ;; esac
 TARGET="$(detect_target)"
 TAB="$(printf '\t')"
 TMP_DIR="$(mktemp -d)"
@@ -593,17 +647,11 @@ else
   exit 1
 fi
 
-case ":${PATH}:" in
-  *":${INSTALL_DIR}:"*) ;;
-  *)
-    echo ""
-    msg "提示：${INSTALL_DIR} 尚未加入 PATH，请将其添加到 Shell 配置文件：" "Note: ${INSTALL_DIR} is not currently in your PATH. Add it to your shell profile:"
-    echo "  export PATH=\"${INSTALL_DIR}:\$PATH\""
-    ;;
-esac
+configure_path
 
 echo ""
-msg "下一步：运行 'kiseki init' 启动交互式初始化向导。" "Next step: run 'kiseki init' to launch the interactive setup wizard."
+msg "在当前终端运行以下命令启动初始化向导：" "Run this command in the current terminal to start the setup wizard:"
+printf '  %s init\n' "$(quote_path "$INSTALL_DIR/kiseki")"
 if "${INSTALL_DIR}/kiseki" --lang "$INSTALL_LANG" --version >/dev/null 2>&1; then
   KISEKI_LANG="$INSTALL_LANG" "${INSTALL_DIR}/kiseki" --lang "$INSTALL_LANG" deps || err "✗ 无法读取能力清单，可运行 kiseki deps 重试。" "✗ Could not read the capability list; run 'kiseki deps' to retry."
 else

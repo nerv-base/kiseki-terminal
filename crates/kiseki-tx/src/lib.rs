@@ -10,8 +10,12 @@
 //!    rolling back only the target that failed;
 //! 6. commit `state.json` + `state.gen`, reload healthy adapters and report.
 
+mod apple_terminal;
 pub mod doctor;
+mod host_text;
+pub mod iterm2;
 pub mod journal;
+mod vim;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -23,7 +27,7 @@ use kiseki_adapters::{
 };
 use kiseki_compiler::marker;
 use kiseki_adapters::{
-    capture_baseline, patch_gemini_cli_settings, patch_settings, restore_settings,
+    patch_gemini_cli_settings, patch_settings, restore_settings,
     unhook_gemini_cli_settings, WtBaseline,
 };
 use kiseki_compiler::ArtifactMap;
@@ -127,6 +131,15 @@ pub enum TargetStatus {
 }
 
 impl TargetStatus {
+    pub const fn is_failure(self) -> bool {
+        matches!(self, Self::Failed | Self::RolledBack)
+    }
+
+    /// An intentional render-only transaction does not require writable hosts.
+    pub const fn blocks_recovery(self, render_only: bool) -> bool {
+        self.is_failure() || (matches!(self, Self::RenderOnly) && !render_only)
+    }
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Applied => "applied",
@@ -179,12 +192,19 @@ impl TransactionReport {
     pub fn failures(&self) -> usize {
         self.targets
             .iter()
-            .filter(|target| matches!(target.status, TargetStatus::Failed | TargetStatus::RolledBack))
+            .filter(|target| target.status.is_failure())
             .count()
     }
 
     pub fn has_failures(&self) -> bool {
-        self.failures() > 0
+        self.targets.iter().any(|target| target.status.is_failure())
+    }
+
+    /// Includes unexpected per-host render-only downgrades as well as write errors.
+    pub fn has_blocking_targets(&self) -> bool {
+        self.targets
+            .iter()
+            .any(|target| target.status.blocks_recovery(self.render_only))
     }
 }
 
@@ -209,6 +229,15 @@ impl<'a> TransactionManager<'a> {
 
     /// Runs the full transaction.
     pub fn apply(&self, request: ApplyRequest<'_>) -> Result<TransactionReport> {
+        self.apply_with_post_commit(request, || Ok(()))
+    }
+
+    /// Runs `post_commit` before releasing the lock on a successful write.
+    pub fn apply_with_post_commit(
+        &self,
+        request: ApplyRequest<'_>,
+        post_commit: impl FnOnce() -> Result<()>,
+    ) -> Result<TransactionReport> {
         let paths = self.platform.paths();
         // `--dry-run` promises zero filesystem mutations. Acquiring the lock
         // creates `<config>/.lock` (and `<config>/` itself), so a preview must
@@ -353,7 +382,7 @@ impl<'a> TransactionManager<'a> {
         for plan in &plans {
             for operation in plan.operations.iter().filter(|operation| !operation.is_host_write()) {
                 let target = resolve_target(paths, operation);
-                let (mut status, notes) = self.apply_generated(operation, generated_sync);
+                let (mut status, mut notes) = self.apply_generated(operation, generated_sync);
                 if status == TargetStatus::Applied && durability == Durability::Batch {
                     if let Some(parent) = target.parent() {
                         generated_dirs_to_sync.insert(parent.to_path_buf());
@@ -380,9 +409,15 @@ impl<'a> TransactionManager<'a> {
                         }
                     }
                 }
+                if let Some(reason) = plan.unresolved_host {
+                    if !status.is_failure() {
+                        status = TargetStatus::RenderOnly;
+                        notes.push(reason.to_string());
+                    }
+                }
                 targets.push(TargetResult {
                     adapter: plan.adapter.to_string(),
-                    target: target.clone(),
+                    target,
                     status,
                     notes,
                 });
@@ -398,20 +433,16 @@ impl<'a> TransactionManager<'a> {
             let Some(detection) = detections.get(plan.adapter) else {
                 continue;
             };
-            // A read-only host has no host operation at all, so surface the
-            // render-only downgrade explicitly in the report.
-            if plan.render_only && plan.host_writes().count() == 0 && detection.is_read_only() {
+            // A downgraded path has no write operation of its own. Other
+            // profiles of the same adapter can still have writable targets.
+            if plan.render_only {
                 for (path, kind) in detection.all_config_paths() {
-                    if matches!(kind, PathKind::ReadOnlyFile | PathKind::ReadOnlySymlink(_)) {
+                    if is_read_only(kind) {
                         targets.push(TargetResult {
                             adapter: plan.adapter.to_string(),
                             target: path.to_path_buf(),
                             status: TargetStatus::RenderOnly,
-                            notes: plan
-                                .diagnostics
-                                .iter()
-                                .map(|diagnostic| diagnostic.message.clone())
-                                .collect(),
+                            notes: vec![format!("{} was not modified ({})", path.display(), kind.label())],
                         });
                     }
                 }
@@ -423,7 +454,7 @@ impl<'a> TransactionManager<'a> {
                     .iter()
                     .find(|entry| entry.target == target)
                     .cloned();
-                match self.apply_host(operation, durability) {
+                match self.apply_host(operation, durability, backup.as_ref()) {
                     Ok(HostApply::Applied(note)) => targets.push(TargetResult {
                         adapter: plan.adapter.to_string(),
                         target,
@@ -471,10 +502,8 @@ impl<'a> TransactionManager<'a> {
 
         // --- 5. Strict target gate (`recover --safe`) + commit state ---------
         if request.options.require_all_targets {
-            let has_blocking = targets.iter().any(|target| match target.status {
-                TargetStatus::Failed | TargetStatus::RolledBack => true,
-                TargetStatus::RenderOnly => !request.options.render_only,
-                TargetStatus::Applied | TargetStatus::Skipped | TargetStatus::DryRun => false,
+            let has_blocking = targets.iter().any(|target| {
+                target.status.blocks_recovery(request.options.render_only)
             });
             if has_blocking {
                 manifest.state_after = state_before.clone();
@@ -552,6 +581,7 @@ impl<'a> TransactionManager<'a> {
             &targets,
             durability,
         )?;
+        post_commit()?;
         drop(lock);
 
         Ok(TransactionReport {
@@ -703,7 +733,12 @@ impl<'a> TransactionManager<'a> {
         }
     }
 
-    fn apply_host(&self, operation: &FileOperation, durability: Durability) -> Result<HostApply> {
+    fn apply_host(
+        &self,
+        operation: &FileOperation,
+        durability: Durability,
+        backup: Option<&journal::JournalEntry>,
+    ) -> Result<HostApply> {
         match operation {
             FileOperation::WriteGenerated { .. } => Ok(HostApply::Skipped(
                 "generated write handled separately".to_string(),
@@ -714,68 +749,107 @@ impl<'a> TransactionManager<'a> {
                 end,
                 body,
             } => {
-                let original = self.platform.read_to_string(target)?.unwrap_or_default();
+                let bytes = self.platform.read_bytes(target)?.unwrap_or_default();
+                let (encoding, original) = host_text::HostEncoding::decode(&bytes)
+                    .map_err(|error| KisekiError::io(target, error))?;
                 let updated = marker::upsert_marker_block(&original, begin, end, body);
                 if updated == original && self.platform.exists(target) {
                     return self.unchanged_host(target);
                 }
-                self.write_host(target, updated.as_bytes(), durability)
+                self.write_host(target, &encoding.encode(&updated), durability)
             }
             FileOperation::RemoveMarkerBlock { target, begin, end } => {
-                let Some(original) = self.platform.read_to_string(target)? else {
+                let Some(bytes) = self.platform.read_bytes(target)? else {
                     return Ok(HostApply::Skipped(format!(
                         "{} does not exist",
                         target.display()
                     )));
                 };
+                let (encoding, original) = host_text::HostEncoding::decode(&bytes)
+                    .map_err(|error| KisekiError::io(target, error))?;
                 let updated = marker::remove_marker_block(&original, begin, end);
                 if updated == original {
                     return self.unchanged_host(target);
                 }
-                self.write_host(target, updated.as_bytes(), durability)
+                self.write_host(target, &encoding.encode(&updated), durability)
             }
+            FileOperation::AppleTerminalProfile { target, .. } => backup
+                .and_then(|entry| entry.apple_profile.as_ref())
+                .ok_or_else(|| KisekiError::state("Missing Terminal profile journal / 缺少终端配置事务记录"))?
+                .apply(self.platform, target),
             FileOperation::PatchWindowsTerminal {
                 target,
                 payload,
                 baseline,
             } => {
                 let original = self.platform.read_to_string(target)?.unwrap_or_default();
-                // Only reuse a baseline captured from *this* file; a stale one
-                // (e.g. a different WT settings path) would restore the wrong
-                // values on uninstall.
-                let reusable = WtBaseline::load(baseline, self.platform)?
-                    .filter(|captured| same_file(&captured.source, target));
-                if reusable.is_none() {
-                    let captured = capture_baseline(
-                        &original,
-                        &canonicalize_or_self(target),
-                        &self.platform.now_rfc3339(),
-                    );
-                    captured.save(baseline, self.platform)?;
-                }
                 let patched = patch_settings(&original, payload)?;
+                kiseki_adapters::WindowsTerminalAdapter::ensure_baseline(self.platform, baseline, target, &original)?;
                 if patched == original && self.platform.exists(target) {
                     return self.unchanged_host(target);
                 }
                 self.write_host(target, patched.as_bytes(), durability)
             }
             FileOperation::RestoreWindowsTerminal { target, baseline } => {
-                let Some(captured) = WtBaseline::load(baseline, self.platform)?
-                    .filter(|captured| same_file(&captured.source, target))
-                else {
-                    return Ok(HostApply::Skipped(
-                        "no Windows Terminal baseline was recorded for this file".to_string(),
-                    ));
+                let mut baselines = WtBaseline::load_all(baseline, self.platform)?;
+                let Some(index) = baselines.iter().position(|entry| same_file(&entry.source, target)) else {
+                    return Ok(HostApply::Skipped("no Windows Terminal baseline was recorded for this file".into()));
                 };
-                let original = self.platform.read_to_string(target)?.unwrap_or_default();
-                let restored = restore_settings(&original, &captured)?;
-                let outcome = self.write_host(target, restored.as_bytes(), durability)?;
-                if matches!(outcome, HostApply::Applied(_)) {
-                    // Retire the baseline so a later reinstall captures the
-                    // user's fresh defaults instead of the pre-Kiseki ones.
-                    self.platform.remove_file(baseline)?;
+                let outcome = match self.platform.read_to_string(target)? {
+                    Some(original) => {
+                        let restored = restore_settings(&original, &baselines[index])?;
+                        self.write_host(target, restored.as_bytes(), durability)?
+                    }
+                    None => HostApply::Skipped(format!("{} no longer exists", target.display())),
+                };
+                if !matches!(outcome, HostApply::RenderOnly(_)) {
+                    baselines.remove(index);
+                    WtBaseline::save_all(&baselines, baseline, self.platform)?;
                 }
                 Ok(outcome)
+            }
+            FileOperation::SyncITerm2Profile { target, profile, content } => {
+                // The journal only captures missing install targets and owned profiles.
+                // Recheck the snapshot in case the user replaced the file since then.
+                let kind = self.platform.inspect(target);
+                let current = match self.platform.read_bytes(target) {
+                    Ok(bytes) => bytes,
+                    Err(error) => return Ok(HostApply::RenderOnly(error.to_string())),
+                };
+                if kind.is_symlink() && (current.is_none() || content.is_none()) {
+                    return Ok(HostApply::RenderOnly(format!("Keeping symbolic link / 保留符号链接 {}", target.display())));
+                }
+                let Some(entry) = backup else {
+                    if let Some(bytes) = current.as_deref().filter(|b| profile.owns(b)) {
+                        if let Err(error) = iterm2::recorded(self.platform, target, bytes) {
+                            return Ok(HostApply::RenderOnly(error.to_string()));
+                        }
+                    }
+                    return Ok(HostApply::Skipped(format!("No managed profile / 无托管配置 {}", target.display())));
+                };
+                if current.as_deref().map(sha256_hex) != entry.sha256_before || (!entry.existed && kind != PathKind::Missing) {
+                    return Ok(HostApply::Skipped(format!("Profile changed / 配置已更改 {}", target.display())));
+                }
+                if !kind.is_writable() {
+                    return Ok(HostApply::RenderOnly(format!("Read-only profile / 配置只读 {}", target.display())));
+                }
+                let desired = content.as_ref().map(|s| s.as_bytes());
+                if desired.is_some_and(|bytes| !profile.owns(bytes)) {
+                    return Err(KisekiError::State("Invalid generated iTerm2 profile / 生成的 iTerm2 配置无效".into()));
+                }
+                if current.as_deref() == desired {
+                    iterm2::record(self.platform, target, desired, None)?;
+                    return self.unchanged_host(target);
+                }
+                iterm2::record(self.platform, target, desired, current.as_deref())?;
+                let result = match desired {
+                    Some(bytes) => self.write_host(target, bytes, durability)?,
+                    None => self.remove_host(target)?,
+                };
+                if matches!(result, HostApply::Applied(_)) {
+                    iterm2::record(self.platform, target, desired, None)?;
+                }
+                Ok(result)
             }
             FileOperation::WriteHostFile { target, content } => {
                 if let Ok(Some(existing)) = self.platform.read_to_string(target) {
@@ -785,24 +859,14 @@ impl<'a> TransactionManager<'a> {
                 }
                 self.write_host(target, content.as_bytes(), durability)
             }
-            FileOperation::RemoveHostFile { target } => {
-                if !self.platform.exists(target) {
-                    return Ok(HostApply::Skipped(format!(
-                        "{} does not exist",
-                        target.display()
-                    )));
+            FileOperation::RemoveHostFile { target } => self.remove_host(target),
+            FileOperation::RemoveInstalledVimColors { target, sha256 } => {
+                if !backup.is_some_and(|e| e.vim_unhook && e.sha256_before.as_ref() == Some(sha256))
+                    || vim::file_digest(self.platform, target).as_ref() != Some(sha256)
+                {
+                    return Ok(HostApply::Skipped(format!("{} no longer matches the installed Vim theme", target.display())));
                 }
-                match self.platform.inspect(target) {
-                    PathKind::ReadOnlyFile | PathKind::ReadOnlySymlink(_) => {
-                        return Ok(HostApply::RenderOnly(format!(
-                            "{} is read-only; could not remove",
-                            target.display()
-                        )));
-                    }
-                    _ => {}
-                }
-                self.platform.remove_file(target)?;
-                Ok(HostApply::Applied(format!("removed {}", target.display())))
+                self.remove_host(target)
             }
             FileOperation::PatchWezTermLua {
                 target,
@@ -901,6 +965,17 @@ impl<'a> TransactionManager<'a> {
         }
     }
 
+    fn remove_host(&self, target: &Path) -> Result<HostApply> {
+        if !self.platform.exists(target) {
+            return Ok(HostApply::Skipped(format!("{} does not exist", target.display())));
+        }
+        if !self.platform.inspect(target).is_writable() {
+            return Ok(HostApply::RenderOnly(format!("{} is read-only; could not remove", target.display())));
+        }
+        self.platform.remove_file(target)?;
+        Ok(HostApply::Applied(format!("removed {}", target.display())))
+    }
+
     fn unchanged_host(&self, target: &Path) -> Result<HostApply> {
         match self.platform.inspect(target) {
             PathKind::ReadOnlyFile => Ok(HostApply::RenderOnly(format!(
@@ -943,7 +1018,7 @@ impl<'a> TransactionManager<'a> {
     pub fn apply_unhooks(
         &self,
         state: &State,
-        plans: Vec<AdapterPlan>,
+        mut plans: Vec<AdapterPlan>,
         command: &str,
         dry_run: bool,
     ) -> Result<TransactionReport> {
@@ -954,6 +1029,16 @@ impl<'a> TransactionManager<'a> {
         } else {
             Some(self.platform.acquire_lock(&paths.lock_file(), LOCK_TIMEOUT)?)
         };
+        if command == "uninstall" {
+            // Read all channel snapshots under the same lock used for host writes.
+            plans.retain(|plan| plan.adapter != "windows-terminal");
+            plans.push(kiseki_adapters::WindowsTerminalAdapter::plan_restore_all(self.platform)?);
+            if self.platform.os() == kiseki_types::OsKind::Windows {
+                if let Some(plan) = plans.iter_mut().find(|plan| plan.adapter == "vim") {
+                    plan.operations = vim::uninstall_operations(self.platform)?;
+                }
+            }
+        }
         let tx_id = journal::next_tx_id(self.platform, paths)?;
         if dry_run {
             let targets = plans
@@ -1013,7 +1098,7 @@ impl<'a> TransactionManager<'a> {
                     .iter()
                     .find(|entry| entry.target == target)
                     .cloned();
-                match self.apply_host(operation, Durability::Batch) {
+                match self.apply_host(operation, Durability::Batch, backup.as_ref()) {
                     Ok(HostApply::Applied(note)) => targets.push(TargetResult {
                         adapter: plan.adapter.to_string(),
                         target,
@@ -1210,14 +1295,6 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-/// Resolves a path to its canonical spelling, falling back to the input.
-///
-/// Baseline sources are stored canonically so a symlinked `settings.json` and
-/// its real target compare equal instead of spuriously recapturing a baseline.
-fn canonicalize_or_self(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
 /// Plans any compiled artefact that no adapter declared itself.
 fn generated_baseline(plans: &[AdapterPlan], artifacts: &ArtifactMap) -> Option<AdapterPlan> {
     let declared: std::collections::BTreeSet<&str> = plans
@@ -1256,10 +1333,13 @@ pub fn resolve_target(paths: &kiseki_platform::KisekiPaths, operation: &FileOper
         FileOperation::WriteGenerated { relative, .. } => paths.generated(relative.as_str()),
         FileOperation::UpsertMarkerBlock { target, .. }
         | FileOperation::RemoveMarkerBlock { target, .. }
+        | FileOperation::AppleTerminalProfile { target, .. }
         | FileOperation::PatchWindowsTerminal { target, .. }
         | FileOperation::RestoreWindowsTerminal { target, .. }
+        | FileOperation::SyncITerm2Profile { target, .. }
         | FileOperation::WriteHostFile { target, .. }
         | FileOperation::RemoveHostFile { target }
+        | FileOperation::RemoveInstalledVimColors { target, .. }
         | FileOperation::PatchWezTermLua { target, .. }
         | FileOperation::PatchAlacrittyToml { target, .. }
         | FileOperation::UnhookAlacrittyToml { target, .. }
@@ -1427,6 +1507,242 @@ mod tests {
         assert_eq!(manifest.tx_id, report.tx_id);
         assert!(manifest.entries.iter().any(|entry| entry.target == fixture.zshrc && entry.backup.is_some()));
         assert!(manifest.entries.iter().all(|entry| entry.sha256_before.is_none() || entry.sha256_before.as_ref().unwrap().len() == 64));
+    }
+
+    #[test]
+    fn iterm2_apply_and_unhook_preserve_same_named_user_files() {
+        use kiseki_adapters::{iterm2::ITerm2Adapter, Adapter};
+        use kiseki_types::OsKind;
+
+        let fixture = fixture();
+        let platform = &fixture.platform;
+        platform.set_os(OsKind::MacOs);
+        let active = fixture._dir.path().join("kiseki-terminal.json");
+        let agent = active.with_file_name("kiseki-agent.json");
+        platform.set_env("KISEKI_ITERM2_DYNAMIC_PROFILE", &active.to_string_lossy());
+        let personal = br#"{"Profiles":[{"Name":"Kiseki Agent","Guid":"personal","Command":"work"}]}"#;
+        let mixed = br#"{"Profiles":[{"Name":"Kiseki Active","Guid":"kiseki-v2-active","Tags":["Kiseki","nerv-eva"]},{"Name":"Work","Guid":"personal"}]}"#;
+        let env = EnvContext {
+            os: OsKind::MacOs,
+            current_terminal: Some("iterm2".to_string()),
+            ..EnvContext::local()
+        };
+        let theme = theme();
+        let state = initial_state(platform);
+        let output = compiled(platform.paths().config_dir());
+        let manager = TransactionManager::new(platform, AdapterRegistry::standard());
+        let apply = |agent_terminal_profile| {
+            manager.apply(request(
+                &theme, &output.artifacts, state.clone(), state.clone(), &env,
+                TransactionOptions {
+                    only: vec!["iterm2".into()],
+                    explicit_only: true,
+                    agent_terminal_profile,
+                    ..TransactionOptions::default()
+                },
+            )).unwrap()
+        };
+        let unhook = || {
+            let detection = ITerm2Adapter.detect(&env, platform).unwrap();
+            let plan = ITerm2Adapter.plan_unhook(&detection, platform.paths()).unwrap();
+            manager.apply_unhooks(&state, vec![plan], "uninstall", false).unwrap()
+        };
+        platform.write_preserving_symlinks(&active, mixed).unwrap();
+        platform.write_preserving_symlinks(&agent, personal).unwrap();
+        for report in [apply(false), apply(true), unhook()] {
+            let journal = manager.read_journal(&report.tx_id).unwrap();
+            assert!(journal.entries.iter().all(|e| e.target != agent && e.target != active));
+            for path in [&active, &agent] {
+                assert!(report.targets.iter().any(|t| t.target == *path && t.status == TargetStatus::Skipped));
+            }
+        }
+        assert_eq!(platform.read_bytes(&agent).unwrap().unwrap(), personal);
+        assert_eq!(platform.read_bytes(&active).unwrap().unwrap(), mixed);
+
+        // An actual pre-upgrade Active profile lacked these later optional visual keys.
+        let generated = output.artifacts.get(kiseki_compiler::artifact_names::ITERM2_DYNAMIC_PROFILE).unwrap();
+        let mut legacy: serde_json::Value = serde_json::from_str(generated).unwrap();
+        let p = legacy["Profiles"][0].as_object_mut().unwrap();
+        p.remove("Vertical Spacing");
+        p.remove("Blinking Cursor");
+        p.insert("Tags".into(), serde_json::json!(["Kiseki", "previous-theme"]));
+        let legacy = serde_json::to_vec(&legacy).unwrap();
+        platform.write_preserving_symlinks(&active, &legacy).unwrap();
+        platform.remove_file(&agent).unwrap();
+        let unknown = apply(true);
+        assert_eq!(platform.read_bytes(&active).unwrap().as_deref(), Some(legacy.as_slice()));
+        // Old installations have the SHA of the actual host write in their journal.
+        let mut old = serde_json::to_value(manager.read_journal(&unknown.tx_id).unwrap()).unwrap();
+        old["entries"].as_array_mut().unwrap().push(serde_json::json!({
+            "adapter": "iterm2", "target": active, "existed": false,
+            "sha256After": sha256_hex(&legacy), "notes": [format!("applied: wrote {}", active.display())],
+        }));
+        let old_manifest = platform.paths().journal_dir().join(&unknown.tx_id).join("manifest.json");
+        platform.write_preserving_symlinks(&old_manifest, &serde_json::to_vec(&old).unwrap()).unwrap();
+        apply(true);
+        assert_eq!(platform.read_to_string(&active).unwrap().as_deref(), Some(generated));
+        assert!(platform.exists(&agent));
+        apply(false);
+        assert!(!platform.exists(&agent));
+        apply(true);
+        let removed = unhook();
+        assert!(!platform.exists(&agent));
+        assert!(!platform.exists(&active));
+        // Even an older uninstall journal cannot replace a later installation.
+        let ctx = platform.paths().journal_dir().join(&removed.tx_id);
+        let mut old_removal = manager.read_journal(&removed.tx_id).unwrap().entries.into_iter()
+            .find(|entry| entry.target == active).unwrap();
+        old_removal.iterm2_profile = None;
+        iterm2::replace(platform, &active, None, &legacy, true).unwrap();
+        assert!(!journal::restore_entry(platform, &ctx, &old_removal).unwrap());
+        assert_eq!(platform.read_bytes(&active).unwrap().as_deref(), Some(legacy.as_slice()));
+        platform.remove_file(&active).unwrap();
+        // Rollback of an uninstall must also respect a newly created personal file.
+        platform.write_preserving_symlinks(&agent, personal).unwrap();
+        manager.rollback(&removed.tx_id).unwrap();
+        assert_eq!(platform.read_bytes(&agent).unwrap().unwrap(), personal);
+        assert!(platform.exists(&active));
+
+        // A later manual removal also takes precedence over rolling back an apply.
+        let applied = apply(false);
+        let mut edited: serde_json::Value = serde_json::from_str(generated).unwrap();
+        edited["Profiles"][0]["Normal Font"] = serde_json::json!("Personal-Regular 37");
+        let edited = serde_json::to_vec(&edited).unwrap();
+        platform.write_preserving_symlinks(&active, &edited).unwrap();
+        apply(false);
+        unhook();
+        manager.rollback(&removed.tx_id).unwrap();
+        assert_eq!(platform.read_bytes(&active).unwrap().as_deref(), Some(edited.as_slice()));
+        platform.remove_file(&active).unwrap();
+        manager.rollback(&applied.tx_id).unwrap();
+        assert!(!platform.exists(&active));
+        let mut unfinished = manager.read_journal(&applied.tx_id).unwrap().entries.into_iter()
+            .find(|entry| entry.target == active).unwrap();
+        unfinished.iterm2_profile = None;
+        unfinished.sha256_after = None;
+        unfinished.notes.clear();
+        let ctx = platform.paths().journal_dir().join(&applied.tx_id);
+        assert!(!journal::restore_entry(platform, &ctx, &unfinished).unwrap());
+        assert!(!platform.exists(&active));
+
+        #[cfg(unix)]
+        {
+            // Kiseki creates regular drop-ins. A link supplied by the user is
+            // still theirs even when it points to a generated profile.
+            let backing = fixture._dir.path().join("shared-profile.json");
+            platform.write_preserving_symlinks(&backing, generated.as_bytes()).unwrap();
+            std::os::unix::fs::symlink(&backing, &active).unwrap();
+            let report = unhook();
+            assert!(report.targets.iter().any(|t| t.target == active && t.status == TargetStatus::RenderOnly));
+            assert_eq!(std::fs::read_link(&active).unwrap(), backing);
+            assert_eq!(platform.read_to_string(&backing).unwrap().as_deref(), Some(generated));
+        }
+    }
+
+    #[test]
+    fn windows_vim_uninstall_removes_only_the_recorded_drop_in() {
+        use kiseki_adapters::{Adapter, VimAdapter};
+        use kiseki_types::OsKind;
+
+        let dir = tempfile::tempdir().unwrap();
+        let platform = MockPlatform::new(dir.path());
+        platform.set_os(OsKind::Windows).set_env("USERPROFILE", dir.path().to_str().unwrap());
+        let old = dir.path().join(".vim/colors/kiseki.vim");
+        let new = dir.path().join("vimfiles/colors/kiseki.vim");
+        let env = EnvContext { os: OsKind::Windows, ..EnvContext::local() };
+        let state = initial_state(&platform);
+        let theme = theme();
+        let output = compiled(platform.paths().config_dir());
+        let generated = output.artifacts.get(kiseki_compiler::artifact_names::VIM_VIM).unwrap().as_bytes();
+        let manager = TransactionManager::new(&platform, AdapterRegistry::from_adapters(vec![Box::new(VimAdapter)]));
+        let apply = |opt_in| manager.apply(request(
+            &theme, &output.artifacts, state.clone(), state.clone(), &env,
+            TransactionOptions {
+                only: if opt_in { vec!["vim".into()] } else { vec![] },
+                explicit_only: opt_in,
+                ..TransactionOptions::default()
+            },
+        )).unwrap();
+        let unhook = || {
+            let detection = VimAdapter.detect(&env, &platform).unwrap();
+            let plan = VimAdapter.plan_unhook(&detection, platform.paths()).unwrap();
+            manager.apply_unhooks(&state, vec![plan], "uninstall", false).unwrap()
+        };
+
+        // An older installation used this exact target with the same journal format.
+        platform.set_env("KISEKI_VIM_COLORS_FILE", old.to_str().unwrap());
+        assert!(!apply(true).has_failures());
+        platform.set_env("KISEKI_VIM_COLORS_FILE", "");
+        // A user independently copied even the exact generated theme into the new runtime.
+        platform.write_preserving_symlinks(&new, generated).unwrap();
+        assert!(!apply(false).has_failures());
+        assert!(!apply(true).has_failures()); // Even an explicit no-op did not install this copy.
+        assert_eq!(platform.read_bytes(&old).unwrap().as_deref(), Some(generated));
+        let removed = unhook();
+        assert_eq!(platform.read_bytes(&new).unwrap().as_deref(), Some(generated));
+        assert!(!platform.exists(&old));
+        let journal = manager.read_journal(&removed.tx_id).unwrap();
+        assert!(journal.entries.iter().any(|e| e.target == old && e.backup.is_some()));
+        assert!(journal.entries.iter().all(|e| e.target != new));
+
+        // A user can take over the old name after removal, including before rollback.
+        platform.write_preserving_symlinks(&old, b"let g:colors_name = 'personal'\n").unwrap();
+        manager.rollback(&removed.tx_id).unwrap();
+        assert_eq!(platform.read_bytes(&old).unwrap().unwrap(), b"let g:colors_name = 'personal'\n");
+
+        // Opt into the new path, edit the generated file, then try uninstalling again.
+        platform.write_preserving_symlinks(&new, b"previous\n").unwrap();
+        assert!(!apply(true).has_failures());
+        let mut edited = generated.to_vec();
+        edited.extend_from_slice(b"hi Comment guifg=#123456\n");
+        platform.write_preserving_symlinks(&new, &edited).unwrap();
+        unhook();
+        assert_eq!(platform.read_bytes(&new).unwrap().unwrap(), edited);
+        assert_eq!(platform.read_bytes(&old).unwrap().unwrap(), b"let g:colors_name = 'personal'\n");
+        assert!(!apply(true).has_failures());
+        let writable = std::fs::metadata(&new).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&new, read_only).unwrap();
+        let delayed = unhook();
+        assert!(delayed.targets.iter().any(|r| r.target == new && r.status == TargetStatus::RenderOnly));
+        std::fs::set_permissions(&new, writable).unwrap();
+        unhook();
+        assert!(!platform.exists(&new));
+    }
+
+    #[test]
+    fn windows_vim_rechecks_ownership_after_the_uninstall_snapshot() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = MockPlatform::new(dir.path());
+        let manager = TransactionManager::new(&platform, AdapterRegistry::standard());
+        let target = dir.path().join("kiseki.vim");
+        let installed = b"previously installed bytes";
+        platform.write_preserving_symlinks(&target, installed).unwrap();
+        let mut plan = AdapterPlan::new("vim");
+        plan.push(FileOperation::RemoveInstalledVimColors { target: target.clone(), sha256: sha256_hex(installed) });
+        let state = initial_state(&platform);
+        let manifest = journal::build_manifest(&platform, platform.paths(), "race", &journal::ManifestContext {
+            command: "uninstall", theme: state.active_theme.as_str(), profile: state.rendering.profile,
+            render_only: true, durability: Durability::Batch, state_before: &state, state_after: &state,
+        }, std::slice::from_ref(&plan)).unwrap();
+        let snapshot = &manifest.entries[0];
+        let remove = || manager.apply_host(&plan.operations[0], Durability::Batch, Some(snapshot)).unwrap();
+
+        platform.write_preserving_symlinks(&target, b"new user bytes").unwrap();
+        assert!(matches!(remove(), HostApply::Skipped(_)));
+        assert_eq!(platform.read_bytes(&target).unwrap().unwrap(), b"new user bytes");
+
+        #[cfg(unix)]
+        {
+            // The replacement can be a user's link even when its target has identical bytes.
+            let backing = dir.path().join("shared.vim");
+            platform.write_preserving_symlinks(&backing, installed).unwrap();
+            platform.remove_file(&target).unwrap();
+            std::os::unix::fs::symlink(&backing, &target).unwrap();
+            assert!(matches!(remove(), HostApply::Skipped(_)));
+            assert_eq!(std::fs::read_link(&target).unwrap(), backing);
+        }
     }
 
     #[test]
@@ -2288,12 +2604,18 @@ mod tests {
         let ghostty_gen = paths.generated_dir().join("ghostty.conf");
         std::fs::set_permissions(&ghostty_gen, std::fs::Permissions::from_mode(0o444)).unwrap();
 
+        let safe_theme = ResolvedTheme::from_pack(&pack(), RenderingProfile::Static);
+        let safe = compile(&CompileInput::new(
+            &safe_theme,
+            CompileOptions::new(paths.config_dir(), "/data/themes/nerv-eva"),
+        ))
+        .unwrap();
         let mut after = first.state.clone();
         after.rendering.profile = RenderingProfile::Static;
         let report = manager
             .apply(request(
-                &theme,
-                &output.artifacts,
+                &safe_theme,
+                &safe.artifacts,
                 first.state.clone(),
                 after,
                 &env,
@@ -2306,11 +2628,12 @@ mod tests {
             .unwrap();
         std::fs::set_permissions(&ghostty_gen, std::fs::Permissions::from_mode(0o644)).unwrap();
 
-        // Blocked target must prevent committing `static` to state.json.
+        // The dynamic config is still live. Do not commit `static` to state.json.
         assert!(report
             .targets
             .iter()
-            .any(|t| matches!(t.status, TargetStatus::Failed | TargetStatus::RolledBack)));
+            .any(|target| target.target == ghostty_gen && target.status.is_failure()));
+        assert!(std::fs::read_to_string(&ghostty_gen).unwrap().contains("custom-shader"));
         let on_disk = State::load(&fixture.platform, &paths).unwrap().unwrap();
         assert_eq!(on_disk.rendering.profile, RenderingProfile::Ultra);
         assert_eq!(on_disk.generation, first.state.generation);

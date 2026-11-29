@@ -47,6 +47,11 @@ pub trait Platform: Send + Sync {
     fn paths(&self) -> &KisekiPaths;
     fn env_var(&self, key: &str) -> Option<String>;
 
+    /// Identifies the stable or preview Windows Terminal package hosting this console.
+    fn windows_terminal_package_family(&self) -> Option<String> {
+        None
+    }
+
     fn read_to_string(&self, path: &Path) -> Result<Option<String>>;
     fn read_bytes(&self, path: &Path) -> Result<Option<Vec<u8>>>;
     fn inspect(&self, path: &Path) -> PathKind;
@@ -144,6 +149,11 @@ impl Platform for SystemPlatform {
 
     fn env_var(&self, key: &str) -> Option<String> {
         std::env::var(key).ok()
+    }
+
+    #[cfg(windows)]
+    fn windows_terminal_package_family(&self) -> Option<String> {
+        crate::windows_terminal::current_package_family()
     }
 
     fn read_to_string(&self, path: &Path) -> Result<Option<String>> {
@@ -275,9 +285,14 @@ impl Platform for SystemPlatform {
         if pid == 0 {
             return false;
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         {
-            return Path::new("/proc").join(pid.to_string()).exists();
+            let Ok(pid) = libc::pid_t::try_from(pid) else {
+                return false;
+            };
+            // SAFETY: a positive PID and signal zero only query process existence.
+            let result = unsafe { libc::kill(pid, 0) };
+            result == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
         }
         #[cfg(target_os = "windows")]
         {
@@ -312,17 +327,10 @@ impl Platform for SystemPlatform {
                 return ok != 0 && exit_code == STILL_ACTIVE;
             }
         }
-        #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+        #[cfg(not(any(unix, windows)))]
         {
-            // `kill -0` never delivers a signal; it only probes existence.
-            std::process::Command::new("kill")
-                .arg("-0")
-                .arg(pid.to_string())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .status()
-                .map(|status| status.success())
-                .unwrap_or(false)
+            // Unknown hosts cannot prove a lock is stale.
+            true
         }
     }
 
@@ -561,6 +569,10 @@ impl Platform for MockPlatform {
 
     fn env_var(&self, key: &str) -> Option<String> {
         self.env.lock().unwrap().get(key).cloned()
+    }
+
+    fn windows_terminal_package_family(&self) -> Option<String> {
+        self.env_var("WT_TEST_PACKAGE_FAMILY")
     }
 
     fn read_to_string(&self, path: &Path) -> Result<Option<String>> {

@@ -11,7 +11,7 @@ Kiseki v2 **never silently modifies your editor, multiplexer, or Git configs**. 
 | Tool | Adapter ID | Generated Artifact (`generated/`) | Opt-In Host Target | Activation |
 | :--- | :--- | :--- | :--- | :--- |
 | **Neovim** | `neovim` | `nvim/kiseki.lua` | `~/.config/nvim/colors/kiseki.lua` (Windows: `%LOCALAPPDATA%\nvim\colors\kiseki.lua`) | `vim.cmd.colorscheme('kiseki')` or `dofile('.../generated/nvim/kiseki.lua')` |
-| **Vim** | `vim` | `vim/kiseki.vim` | `~/.vim/colors/kiseki.vim` | Add `colorscheme kiseki` to `~/.vimrc` |
+| **Vim** | `vim` | `vim/kiseki.vim` | `~/.vim/colors/kiseki.vim` on Unix, `~/vimfiles/colors/kiseki.vim` on native Windows | Run `:colorscheme kiseki` |
 | **Helix** | `helix` | `helix/kiseki.toml` | `~/.config/helix/themes/kiseki.toml` (sends `SIGUSR1` to `hx` on Unix) | Set `theme = "kiseki"` in `helix/config.toml` |
 | **tmux** | `tmux` | `tmux.conf` | Marker `source-file` block in `~/.tmux.conf` or `~/.config/tmux/tmux.conf` (Unix/WSL) | Mounted on opt-in, or manual `source-file ".../generated/tmux.conf"` |
 | **Zellij** | `zellij` | `zellij.kdl` | `~/.config/zellij/themes/kiseki.kdl` | Set `theme "kiseki"` in `~/.config/zellij/config.kdl` |
@@ -74,9 +74,18 @@ end
   features = kiseki
 ```
 
-### lazygit (`~/.zshrc` / `~/.bashrc`)
+### lazygit
+
+`kiseki use nerv-eva --only lazygit` prints a command for the generated file in your installation. With the default Kiseki directory, use this in zsh or bash.
+
 ```bash
-export LG_CONFIG_FILE="$HOME/.config/lazygit/config.yml,$HOME/.config/kiseki/generated/lazygit.yml"
+export LG_CONFIG_FILE="${LG_CONFIG_FILE:-$(lazygit --print-config-dir)/config.yml},$HOME/.config/kiseki/generated/lazygit.yml"
+```
+
+In Windows PowerShell or PowerShell 7, use the following command.
+
+```powershell
+$env:LG_CONFIG_FILE = $(if ($env:LG_CONFIG_FILE) { $env:LG_CONFIG_FILE } else { Join-Path (lazygit --print-config-dir) 'config.yml' }) + ",$HOME/.config/kiseki/generated/lazygit.yml"
 ```
 
 ### tmux (`~/.tmux.conf`)
@@ -131,7 +140,7 @@ in {
 
 | Category | Relative Paths under `<kiseki_config>/generated/` |
 | :--- | :--- |
-| **Terminals** | `ghostty.conf` · `kitty.conf` · `wezterm.lua` · `iterm2-dynamic-profile.json` · `alacritty.toml` · `apple-terminal.applescript` · `wt-visual.json` |
+| **Terminals** | `ghostty.conf` · `kitty.conf` · `wezterm.lua` · `iterm2-dynamic-profile.json` · `alacritty.toml` · `apple-terminal.json` · `wt-visual.json` |
 | **Shaders** | `shaders/active.glsl` · `shaders/active.hlsl` |
 | **Shell / Prompt / Card** | `env.zsh` · `env.bash` · `env.fish` · `env.ps1` · `prompt.omp.json` · `prompt.omp.palette.json` · `starship-palette.toml` · `fastfetch.jsonc` |
 | **Tier 2 Tools** | `nvim/kiseki.lua` · `vim/kiseki.vim` · `helix/kiseki.toml` · `tmux.conf` · `zellij.kdl` · `bat/Kiseki.tmTheme` · `delta.gitconfig` · `lazygit.yml` · `btop/kiseki.theme` |

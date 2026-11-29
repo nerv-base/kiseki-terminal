@@ -10,7 +10,7 @@ use kiseki_compiler::{compile, CompileInput, CompileOptions};
 use kiseki_platform::{MockPlatform, PathKind, Platform};
 use kiseki_schema::{ThemePack, ResolvedTheme};
 use kiseki_state::{Config, PreviewRecovery, PreviewSession, State};
-use kiseki_tx::{ApplyRequest, TransactionManager, TransactionOptions};
+use kiseki_tx::{ApplyRequest, TargetStatus, TransactionManager, TransactionOptions};
 use kiseki_types::{EnvContext, PromptPolicy, RenderingProfile, ThemeId};
 
 const GLSL: &str = include_str!("../../../themes/nerv-eva/shaders/live.glsl");
@@ -25,12 +25,15 @@ struct Host {
     wt_settings: PathBuf,
 }
 
-fn theme() -> ResolvedTheme {
-    let pack = ThemePack {
+fn theme_pack() -> ThemePack {
+    ThemePack {
         manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
         tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
-    };
-    ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced)
+    }
+}
+
+fn theme() -> ResolvedTheme {
+    ResolvedTheme::from_pack(&theme_pack(), RenderingProfile::Balanced)
 }
 
 fn compile_for(config_dir: &Path) -> kiseki_compiler::CompileOutput {
@@ -100,6 +103,38 @@ fn state(platform: &MockPlatform) -> State {
         ThemeId::new("nerv-eva").unwrap(),
         &platform.now_rfc3339(),
     )
+}
+
+#[test]
+fn unidentified_windows_terminal_reports_render_only_and_blocks_strict_recovery() {
+    let host = host();
+    host.platform.set_os(kiseki_types::OsKind::Windows);
+    host.platform.set_env("KISEKI_WT_SETTINGS", "");
+    host.platform.set_env("WT_SESSION", "portable-session");
+    let paths = host.platform.paths();
+    let output = compile_for(paths.config_dir());
+    let theme = theme();
+    let env = EnvContext::local();
+    let before = state(&host.platform);
+    let mut after = before.clone();
+    after.rendering.profile = RenderingProfile::Static;
+    let manager = TransactionManager::new(&host.platform, AdapterRegistry::milestone1());
+    let report = manager.apply(ApplyRequest {
+        theme: &theme,
+        artifacts: &output.artifacts,
+        state_before: before.clone(),
+        state_after: after,
+        env: &env,
+        options: TransactionOptions {
+            only: vec!["windows-terminal".into()],
+            require_all_targets: true,
+            ..TransactionOptions::default()
+        },
+    }).unwrap();
+    assert!(report.targets.iter().any(|target| target.adapter == "windows-terminal"
+        && target.status == TargetStatus::RenderOnly
+        && target.notes.iter().any(|note| note.contains("KISEKI_WT_SETTINGS"))));
+    assert_eq!(report.state.rendering.profile, before.rendering.profile);
 }
 
 #[test]
@@ -295,6 +330,81 @@ fn read_only_dotfile_downgrades_but_keeps_generated_output() {
         .hint
         .as_deref()
         .is_some_and(|hint| hint.contains("env.zsh"))));
+}
+
+#[test]
+fn safe_recovery_requires_both_windows_powershell_profiles() {
+    for read_only_shell in ["PowerShell", "WindowsPowerShell"] {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = MockPlatform::new(dir.path());
+        platform.set_os(kiseki_types::OsKind::Windows);
+        platform.set_env("USERPROFILE", dir.path().to_str().unwrap());
+        let mut profiles = Vec::new();
+        for shell in ["PowerShell", "WindowsPowerShell"] {
+            let path = dir.path().join("Documents").join(shell)
+                .join("Microsoft.PowerShell_profile.ps1");
+            platform.create_dir_all(path.parent().unwrap()).unwrap();
+            platform.write_preserving_symlinks(&path, b"# personal\r\n").unwrap();
+            let permissions = std::fs::metadata(&path).unwrap().permissions();
+            if shell == read_only_shell {
+                let mut read_only = permissions.clone();
+                read_only.set_readonly(true);
+                std::fs::set_permissions(&path, read_only).unwrap();
+            }
+            profiles.push((shell, path, permissions));
+        }
+        let paths = platform.paths();
+        let before = state(&platform);
+        before.save(&platform, paths).unwrap();
+        before.write_gen(&platform, paths).unwrap();
+        let mut after = before.clone();
+        after.rendering.profile = RenderingProfile::Static;
+        let theme = ResolvedTheme::from_pack(&theme_pack(), RenderingProfile::Static);
+        let options = CompileOptions::new(paths.config_dir(), "/themes/nerv-eva");
+        let output = compile(&CompileInput::new(&theme, options)).unwrap();
+        let env = EnvContext { os: platform.os(), ..EnvContext::local() };
+        let manager = TransactionManager::new(&platform, AdapterRegistry::milestone1());
+        let recover = || {
+            manager.apply(ApplyRequest {
+                theme: &theme,
+                artifacts: &output.artifacts,
+                state_before: before.clone(),
+                state_after: after.clone(),
+                env: &env,
+                options: TransactionOptions {
+                    command: "recover --safe".into(),
+                    only: vec!["pwsh".into()],
+                    explicit_only: true,
+                    require_all_targets: true,
+                    ..TransactionOptions::default()
+                },
+            }).unwrap()
+        };
+        let blocked = recover();
+        for (shell, path, permissions) in &profiles {
+            let read_only = *shell == read_only_shell;
+            let expected = if read_only { TargetStatus::RenderOnly } else { TargetStatus::Applied };
+            let status = blocked.targets.iter()
+                .find(|target| target.target == *path)
+                .map(|target| target.status);
+            assert_eq!(status, Some(expected), "{path:?}");
+            let text = platform.read_to_string(path).unwrap().unwrap();
+            assert_eq!(text.contains("# >>> kiseki >>>"), !read_only);
+            std::fs::set_permissions(path, permissions.clone()).unwrap();
+        }
+        assert!(blocked.reload.is_empty());
+        assert_eq!(blocked.state, before);
+        assert_eq!(State::load(&platform, paths).unwrap(), Some(before.clone()));
+        assert_eq!(State::read_gen(&platform, paths).unwrap(), Some(before.generation));
+        let retried = recover();
+        assert_eq!(retried.state.rendering.profile, RenderingProfile::Static);
+        assert_eq!(retried.state.generation, before.generation + 1);
+        for (_, path, _) in profiles {
+            assert!(retried.targets.iter().any(|target| {
+                target.target == path && target.status == TargetStatus::Applied
+            }));
+        }
+    }
 }
 
 #[test]

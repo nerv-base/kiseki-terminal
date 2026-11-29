@@ -511,7 +511,7 @@ impl Default for Config {
             render_only: false,
             shell_aliases: false,
             font_locked: false,
-            dpi_scale: 1.25,
+            dpi_scale: kiseki_types::DEFAULT_MACOS_DPI_SCALE,
             auto_update_check: false,
             update_channel: UpdateChannel::Stable,
             theme_dirs: Vec::new(),

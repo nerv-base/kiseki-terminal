@@ -3,8 +3,9 @@
 //! Two invariants are tested here and must never regress:
 //! 1. the generated `env.*` files contain no behaviour changes (no
 //!    `alias cat`, no `zoxide init`, no key bindings);
-//! 2. the `precmd`/`prompt` hook performs **zero** child-process forks on the
-//!    no-change path: it only reads `state.gen` and compares a string.
+//! 2. the no-change generation check reads `state.gen` with shell built-ins.
+//!    Agent liveness is a separate check. On macOS, Fish checks active PIDs
+//!    together in one `ps` invocation per prompt.
 
 use std::path::Path;
 
@@ -421,6 +422,7 @@ pub(crate) fn env_ps1_with_options(
     let omp_path = format!("{config_dir_str}{sep}generated{sep}prompt.omp.json");
     let starship_path = format!("{config_dir_str}{sep}generated{sep}starship-palette.toml");
     let fastfetch_path = format!("{config_dir_str}{sep}generated{sep}fastfetch.jsonc");
+    out.push_str("$kisekiExeSuffix = if ([IO.Path]::DirectorySeparatorChar -eq '\\') { '.exe' } else { '' }\n");
 
     match policy {
         PromptPolicy::ManagedTemplate => {
@@ -433,9 +435,9 @@ pub(crate) fn env_ps1_with_options(
             // theme switches overwrite `prompt.omp.json` in place, so we stop any
             // resident `oh-my-posh serve` daemon and rotate `POSH_SESSION_ID` to
             // invalidate OMP's session cache without reloading the module.
-            let vendor_posh =
-                powershell_single_quote(&vendor_bin.join("oh-my-posh.exe").to_string_lossy());
-            out.push_str(&format!("$kisekiOmp = if (Get-Command oh-my-posh -ErrorAction SilentlyContinue) {{ 'oh-my-posh' }} elseif (Test-Path -LiteralPath {vendor_posh} -PathType Leaf) {{ {vendor_posh} }}\n"));
+            let vendor_posh = powershell_single_quote(&vendor_bin.join("oh-my-posh").to_string_lossy());
+            out.push_str(&format!("$kisekiVendorOmp = {vendor_posh} + $kisekiExeSuffix\n"));
+            out.push_str("$kisekiOmp = if (Get-Command oh-my-posh -ErrorAction SilentlyContinue) { 'oh-my-posh' } elseif (Test-Path -LiteralPath $kisekiVendorOmp -PathType Leaf) { $kisekiVendorOmp }\n");
             out.push_str("if ($kisekiOmp) {\n");
             out.push_str("    $kisekiOmpMod = Get-Module -Name 'oh-my-posh-core'\n");
             out.push_str("    if ($kisekiOmpMod) {\n");
@@ -720,7 +722,13 @@ pub(crate) fn env_ps1_with_options(
     out.push_str("    } catch {}\n");
     out.push_str("}\n");
 
-    if !aliases {
+    if aliases {
+        append_pwsh_shortcuts(&mut out);
+    } else {
+        for name in ["theme", "themes"] {
+            out.push_str(&format!("if ($global:_KisekiShortcut_{name} -and [object]::ReferenceEquals($global:_KisekiShortcut_{name}, $function:{name})) {{ Remove-Item -LiteralPath 'Function:\\{name}' }}\n"));
+            out.push_str(&format!("Remove-Variable -Name _KisekiShortcut_{name} -Scope Global -ErrorAction SilentlyContinue\n"));
+        }
         out.push_str("\n# Clean up lingering v1 Kiseki aliases when v2 aliases are disabled.\n");
         out.push_str("$kisekiV1Targets = @('Switch-KisekiTheme', 'Get-KisekiThemes', 'Toggle-KisekiLive', 'Toggle-RetroCRT', 'Set-TerminalFont', 'Set-TerminalBg')\n");
         out.push_str("foreach ($kisekiV1Alias in @('theme', 'themes', 'live', 'motion', 'crt', 'termfont', 'termbg')) {\n");
@@ -741,8 +749,9 @@ pub(crate) fn env_ps1_with_options(
         "    $kisekiFfConfig = {}\n",
         powershell_single_quote(&fastfetch_path)
     ));
-    let vendor_fetch = powershell_single_quote(&vendor_bin.join("fastfetch.exe").to_string_lossy());
-    out.push_str(&format!("    $kisekiFetch = if (Get-Command fastfetch -ErrorAction SilentlyContinue) {{ 'fastfetch' }} elseif (Test-Path -LiteralPath {vendor_fetch} -PathType Leaf) {{ {vendor_fetch} }}\n"));
+    let vendor_fetch = powershell_single_quote(&vendor_bin.join("fastfetch").to_string_lossy());
+    out.push_str(&format!("    $kisekiVendorFetch = {vendor_fetch} + $kisekiExeSuffix\n"));
+    out.push_str("    $kisekiFetch = if (Get-Command fastfetch -ErrorAction SilentlyContinue) { 'fastfetch' } elseif (Test-Path -LiteralPath $kisekiVendorFetch -PathType Leaf) { $kisekiVendorFetch }\n");
     out.push_str("    if ($kisekiFetch -and (Test-Path -LiteralPath $kisekiFfConfig -PathType Leaf)) {\n");
     out.push_str("        & $kisekiFetch --config $kisekiFfConfig\n");
     out.push_str("    }\n");
@@ -786,6 +795,16 @@ pub fn zsh_init_script(config_dir: &Path, aliases: bool) -> String {
         out.push_str("alias themes='kiseki pick'\n");
     }
     out
+}
+
+fn append_pwsh_shortcuts(out: &mut String) {
+    // A PowerShell alias cannot supply the subcommand. Keep the scriptblock so a
+    // later opt-out can distinguish our forwarding function from a user replacement.
+    for (name, verb) in [("theme", "use"), ("themes", "pick")] {
+        out.push_str(&format!(
+            "if (-not (Get-Command {name} -ErrorAction SilentlyContinue)) {{\n    function global:{name} {{ kiseki {verb} @args }}\n    $global:_KisekiShortcut_{name} = $function:{name}\n}}\n"
+        ));
+    }
 }
 
 /// The block installed into a PowerShell profile.
@@ -844,6 +863,9 @@ pub fn pwsh_init_script(config_dir: &Path, aliases: bool) -> String {
     out.push_str("        return $kisekiOut\n");
     out.push_str("    }\n");
     out.push_str("}\n");
+    if aliases {
+        append_pwsh_shortcuts(&mut out);
+    }
     out.push_str("if (Test-Path $script:KisekiEnvFile) {\n");
     out.push_str("    if (Test-Path $script:KisekiGenFile) {\n");
     out.push_str("        try { $script:KisekiLoadedGen = [System.IO.File]::ReadAllText($script:KisekiGenFile).Trim() } catch {}\n");
@@ -851,12 +873,6 @@ pub fn pwsh_init_script(config_dir: &Path, aliases: bool) -> String {
     out.push_str("    . $script:KisekiEnvFile\n");
     out.push_str("}\n");
     out.push_str("_KisekiInstallPromptHook\n");
-    if aliases {
-        // Forwarding functions keep `theme <id>` / `themes` working: a plain
-        // `Set-Alias` cannot inject the `use` / `pick` subcommands.
-        out.push_str("function global:theme { kiseki use @args }\n");
-        out.push_str("function global:themes { kiseki pick @args }\n");
-    }
     out
 }
 
@@ -1427,6 +1443,7 @@ fn append_posix_agent_wrappers(out: &mut String, targets: &[String], is_zsh: boo
         if is_zsh {
             out.push_str("  if (( $+functions[add-zsh-hook] )); then add-zsh-hook -d precmd _kiseki_agent_prune_hook 2>/dev/null || true; fi\n");
             out.push_str("  unset -f _kiseki_agent_prune_hook 2>/dev/null || true\n");
+            out.push_str("  unset _KISEKI_AGENT_SNAPSHOT _KISEKI_AGENT_PIDS\n");
         }
         out.push_str("  unset _KISEKI_AGENT_WRAPPERS _kiseki_cmd\n");
         out.push_str("fi\n");
@@ -1445,17 +1462,41 @@ fn append_posix_agent_wrappers(out: &mut String, targets: &[String], is_zsh: boo
         "_KISEKI_AGENT_WRAPPERS={}\n",
         shell_single_quote(&active_cmds.join(" "))
     ));
-    out.push_str("if [[ -f \"$KISEKI_CONFIG_DIR/agent-sessions.json\" ]]; then\n");
-    out.push_str("  kiseki agent leave --prune >/dev/null 2>&1 || true\n");
-    out.push_str("fi\n");
     if is_zsh {
-        out.push_str("_kiseki_agent_prune_hook() {\n");
-        out.push_str("  [[ -f \"$KISEKI_CONFIG_DIR/agent-sessions.json\" ]] || return 0\n");
+        out.push_str(r#"_kiseki_agent_prune_hook() {
+  emulate -L zsh
+  local file="$KISEKI_CONFIG_DIR/agent-sessions.json" snapshot pid
+  if [[ ! -f "$file" ]]; then
+    unset _KISEKI_AGENT_SNAPSHOT _KISEKI_AGENT_PIDS
+    return 0
+  fi
+  snapshot=$(<"$file") 2>/dev/null
+  if (( ! ${+_KISEKI_AGENT_SNAPSHOT} )) || [[ "$snapshot" != "$_KISEKI_AGENT_SNAPSHOT" ]]; then
+    # Parse exactly these bytes, even if another shell replaces the ledger.
+    typeset -g _KISEKI_AGENT_SNAPSHOT="$snapshot"
+    typeset -ga _KISEKI_AGENT_PIDS
+    _KISEKI_AGENT_PIDS=( ${(f)"$(kiseki agent session-pids <<< "$snapshot" 2>/dev/null)"} ) || _KISEKI_AGENT_PIDS=()
+  fi
+  if (( ${#_KISEKI_AGENT_PIDS} )); then
+    local all_alive=1
+    for pid in "${_KISEKI_AGENT_PIDS[@]}"; do
+      builtin kill -0 "$pid" 2>/dev/null && continue
+      # A process may exist even when we lack permission to signal it.
+      [[ -d /proc/$pid ]] || command ps -p "$pid" >/dev/null 2>&1 || { all_alive=0; break; }
+    done
+    (( all_alive )) && return 0
+  fi
+  kiseki agent leave --prune >/dev/null 2>&1 || true
+}
+_kiseki_agent_prune_hook
+if [[ -o interactive ]]; then
+  autoload -Uz add-zsh-hook
+  add-zsh-hook precmd _kiseki_agent_prune_hook
+fi
+"#);
+    } else {
+        out.push_str("if [[ -f \"$KISEKI_CONFIG_DIR/agent-sessions.json\" ]]; then\n");
         out.push_str("  kiseki agent leave --prune >/dev/null 2>&1 || true\n");
-        out.push_str("}\n");
-        out.push_str("if [[ -o interactive ]]; then\n");
-        out.push_str("  autoload -Uz add-zsh-hook\n");
-        out.push_str("  add-zsh-hook precmd _kiseki_agent_prune_hook\n");
         out.push_str("fi\n");
     }
 
@@ -1519,7 +1560,7 @@ fn append_fish_agent_wrappers(out: &mut String, targets: &[String]) {
         out.push_str("    functions -e $_kiseki_cmd\n");
         out.push_str("  end\n");
         out.push_str("  functions -e _kiseki_agent_prune_hook\n");
-        out.push_str("  set -e _KISEKI_AGENT_WRAPPERS\n");
+        out.push_str("  set -e _KISEKI_AGENT_WRAPPERS _KISEKI_AGENT_SNAPSHOT _KISEKI_AGENT_PIDS\n");
         out.push_str("end\n");
         return;
     }
@@ -1535,13 +1576,38 @@ fn append_fish_agent_wrappers(out: &mut String, targets: &[String]) {
         "set -g _KISEKI_AGENT_WRAPPERS {}\n",
         active_cmds.join(" ")
     ));
-    out.push_str("if test -f \"$KISEKI_CONFIG_DIR/agent-sessions.json\"\n");
-    out.push_str("  kiseki agent leave --prune >/dev/null 2>&1; or true\n");
-    out.push_str("end\n");
-    out.push_str("function _kiseki_agent_prune_hook --on-event fish_prompt\n");
-    out.push_str("  test -f \"$KISEKI_CONFIG_DIR/agent-sessions.json\"; or return 0\n");
-    out.push_str("  kiseki agent leave --prune >/dev/null 2>&1; or true\n");
-    out.push_str("end\n");
+    out.push_str(r#"function _kiseki_agent_prune_hook --on-event fish_prompt
+  set -l file "$KISEKI_CONFIG_DIR/agent-sessions.json"
+  if not test -f "$file"
+    set -e _KISEKI_AGENT_SNAPSHOT _KISEKI_AGENT_PIDS
+    return 0
+  end
+  # Escape each line so malformed bytes (including NUL) survive command substitution.
+  set -l snapshot (string escape --style=var 2>/dev/null < "$file")
+  if not set -q _KISEKI_AGENT_SNAPSHOT; or test "$snapshot" != "$_KISEKI_AGENT_SNAPSHOT"
+    set -g _KISEKI_AGENT_SNAPSHOT "$snapshot"
+    set -g _KISEKI_AGENT_PIDS (string unescape --style=var -- $snapshot | kiseki agent session-pids 2>/dev/null)
+    or set -e _KISEKI_AGENT_PIDS
+  end
+  if set -q _KISEKI_AGENT_PIDS[1]
+    set -l all_alive 1
+    set -l visible
+    if not test -d /proc/self
+      # BSD/macOS have no procfs. One ps checks every PID, including other users'.
+      set visible (command ps -p (string join , -- $_KISEKI_AGENT_PIDS) -o pid= 2>/dev/null | string trim)
+    end
+    for pid in $_KISEKI_AGENT_PIDS
+      if not test -d /proc/$pid; and not contains -- $pid $visible
+        set all_alive 0
+        break
+      end
+    end
+    test $all_alive -eq 1; and return 0
+  end
+  kiseki agent leave --prune >/dev/null 2>&1; or true
+end
+_kiseki_agent_prune_hook
+"#);
 
     for spec in active {
         out.push_str(&format!("function {} --wraps={}\n", spec.cmd, spec.cmd));
@@ -1809,19 +1875,18 @@ mod tests {
 
     #[test]
     fn pwsh_aliases_are_forwarding_functions() {
-        let script = pwsh_init_script(&config_dir(), true);
-        // A bare alias cannot append the `use` / `pick` subcommand.
-        assert!(
-            script.contains("function global:theme { kiseki use @args }"),
-            "{script}"
-        );
-        assert!(
-            script.contains("function global:themes { kiseki pick @args }"),
-            "{script}"
-        );
-        assert!(!script.contains("Set-Alias -Name theme"), "{script}");
-        assert!(!script.contains("Set-Alias -Name themes"), "{script}");
-        assert!(lint_shell_artifacts(&script).is_empty());
+        for script in [
+            env_ps1(&theme(), &config_dir(), PromptPolicy::Disabled, true),
+            pwsh_init_script(&config_dir(), true),
+        ] {
+            for (name, verb) in [("theme", "use"), ("themes", "pick")] {
+                assert!(script.contains(&format!("Get-Command {name} -ErrorAction SilentlyContinue")));
+                assert!(script.contains(&format!("function global:{name} {{")));
+                assert!(script.contains(&format!("kiseki {verb} @args")));
+            }
+            assert!(!script.contains("Set-Alias -Name theme"));
+            assert!(lint_shell_artifacts(&script).is_empty());
+        }
     }
 
     #[test]
@@ -1870,10 +1935,14 @@ mod tests {
         assert!(content.contains("Switch-KisekiTheme"));
         assert!(content.contains("Set-PSReadLineOption -Colors"));
         assert!(content.contains("& $kisekiFetch --config $kisekiFfConfig"));
-        for (tool, vendor) in [("oh-my-posh", "oh-my-posh.exe"), ("fastfetch", "fastfetch.exe")] {
+        assert!(content.contains("[IO.Path]::DirectorySeparatorChar -eq '\\') { '.exe' } else { '' }"));
+        for (tool, variable) in [("oh-my-posh", "Omp"), ("fastfetch", "Fetch")] {
+            let vendor = config_dir().join("vendor/bin").join(tool);
+            let quoted = powershell_single_quote(&vendor.to_string_lossy());
+            assert!(content.contains(&format!("$kisekiVendor{variable} = {quoted} + $kisekiExeSuffix")));
             let system = content.find(&format!("Get-Command {tool} -ErrorAction SilentlyContinue")).unwrap();
-            let vendored = powershell_single_quote(&config_dir().join("vendor/bin").join(vendor).to_string_lossy());
-            assert!(system < content.find(&vendored).unwrap());
+            let fallback = content.find(&format!("Test-Path -LiteralPath $kisekiVendor{variable} -PathType Leaf")).unwrap();
+            assert!(system < fallback);
         }
         assert!(!content.contains("Set-PSReadLineKeyHandler"));
         assert!(!content.contains("Set-Alias"));

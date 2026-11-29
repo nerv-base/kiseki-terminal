@@ -12,13 +12,15 @@ Derived directly from the engine's authoritative parity contract ([crates/kiseki
 
 | Terminal | Palette / ANSI 16 | Opacity & Blur | Wallpaper | Live Shader | Font / Line-Height / Ligatures | Mount Mechanism | Hot Reload |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :--- |
-| **Ghostty** | Exact | Opacity + blur radius | Exact (fit & align) | **GLSL** (single-pass postprocess) | Exact (auto `1.25×` on macOS) | External `config-file` | Sends `SIGUSR2` |
+| **Ghostty** | Exact | Opacity + blur radius | Exact (fit & align) | **GLSL** (single-pass postprocess) | Exact (macOS `dpiScale`, default `1.25×`) | External `config-file` | Sends `SIGUSR2` |
 | **Windows Terminal** | Exact (`purple` alias) | Opacity + Acrylic + **Mica** | Exact | **HLSL** (layered `t0` text + `t1` wallpaper) | Font + cellHeight (preserves user features) | Comment-preserving JSONC leaf patch | Native file watcher |
 | **Kitty** | Exact | Opacity + blur radius | Adapted (`background_tint = 1 - opacity`) | Degrades to static wallpaper | Exact | External `include` | Sends `SIGUSR1` |
-| **WezTerm** | Exact | Opacity + macOS blur radius | Layered `Color` + `File` | Degrades to static wallpaper | Exact | Marker block with `pcall(dofile)` | Native config watcher |
+| **WezTerm** | Exact | Opacity, macOS blur radius, Windows Acrylic or Mica | Layered `Color` + `File` | Degrades to static wallpaper | Exact | Marker block with `pcall(dofile)` | Native config watcher |
 | **iTerm2** | Exact (sRGB dicts) | Opacity + blur radius | Adapted (`Blend = 1 - opacity`) | Degrades to static wallpaper | Exact (Vertical Spacing + Ligatures) | Dynamic Profile + **Parent Profile** | Dynamic Profile watcher |
 | **Alacritty** | Exact | Opacity + blur toggle | Degraded (unsupported upstream) | Degraded (unsupported upstream) | Primary font (no synthetic pixel offset) | TOML `general.import` | Native config watcher |
-| **Apple Terminal** | Adapted (16-bit RGB) | — | Palette & font only | Unsupported | Primary font | AppleScript (**on-demand**) | Only when active or `--only apple-terminal` |
+| **Apple Terminal** | Exact (16 sRGB ANSI colors) | — | Unsupported | Unsupported | Primary font | Updates visual fields in the default profile | When Terminal reloads its preferences |
+
+Running inside Apple Terminal or specifying `--only apple-terminal` applies the theme to the existing default profile. Each window and tab keeps its selected profile. Uninstall restores each value Kiseki still owns and preserves colors or fonts you edited later.
 
 ---
 
@@ -33,7 +35,7 @@ Derived directly from the engine's authoritative parity contract ([crates/kiseki
 - Uses a lossless `jsonc-parser` CST patch on `settings.json`: **all comments, formatting, custom profiles, and keybindings are preserved intact**.
 - Live shaders use **layered HLSL compositing**: `t0` (terminal glyphs) over `t1` (wallpaper + effects) via Source-Over blending so effects never muddy code. Static tiers (`static` / `accessibility`) fall back to native `backgroundImage*`.
 - Supports 4K scaling, Mica material, and an optional side-by-side `Kiseki Agent` profile (see [03 · Coding Agent Themes Guide](./coding-agents.en.md)).
-- Override target path via `KISEKI_WT_SETTINGS` (helpful for Preview or portable builds).
+- When Stable and Preview coexist, Kiseki uses the active session’s settings directory or Windows Terminal package identity. If the channel is ambiguous, it generates the theme and asks you to set `KISEKI_WT_SETTINGS`. Set this variable to a specific `settings.json` to select a channel or portable installation.
 
 ### Kitty (macOS / Linux)
 - Adds an external `include` pointing to `generated/kitty.conf` and signals running instances via `SIGUSR1`.
@@ -43,6 +45,7 @@ Derived directly from the engine's authoritative parity contract ([crates/kiseki
 ### WezTerm (Cross-Platform)
 - Injects a single marker block using `pcall(dofile, ".../generated/wezterm.lua")`, degrading silently if missing so your `wezterm.lua` can never break on startup.
 - Renders wallpaper as a layered background stack (`Color` base + `File` artwork) for consistent opacity and alignment across any viewport ratio.
+- WezTerm `20230712-072601-f4abf8fd` and later can apply Acrylic on Windows 10/11 when the theme requests blur and window opacity is below `1`. A theme with `useMica` requests Mica, which requires Windows 11 build 22621 or later. Kiseki preserves the theme’s opacity. WezTerm recommends `0` for the clearest Mica effect. [WezTerm backdrop settings](https://wezterm.org/config/lua/config/win32_system_backdrop.html)
 - Override target path via `KISEKI_WEZTERM_CONFIG`.
 
 ### iTerm2 (macOS)
@@ -59,7 +62,7 @@ Derived directly from the engine's authoritative parity contract ([crates/kiseki
 
 Kiseki installs a single clean marker block for **Zsh**, **Bash**, **Fish**, and **PowerShell 5.1 / 7**:
 
-- **Zero-fork hot path**: before every prompt, the hook reads the single integer in `state.gen` using pure shell built-ins and compares it with its cached generation—**spawning zero subprocesses when the theme hasn't changed** (`< 1 ms` overhead).
+- The shell checks the theme generation in `state.gen` with built-ins. While Agent sessions are active, Zsh checks their PIDs with a built-in and Fish on macOS runs one `ps` per prompt for all sessions. A stale session triggers `kiseki agent leave --prune`.
 - **Automatic cross-window sync**: running `kiseki use <id>` in Window A increments `state.gen`; every other open shell updates Oh My Posh colors, command syntax highlighting (`zsh-syntax-highlighting` / `fish_color_*` / `PSReadLine`), and `FZF_DEFAULT_OPTS` / `EZA_COLORS` on its next prompt.
 - **Windows PowerShell dual-profile support**: discovers both Windows PowerShell 5.1 and PowerShell 7 profiles, including OneDrive Known Folder Move redirected `Documents` directories.
 - **Zero behavior hijacking**: never overrides `ls`, `cat`, `grep`, `cd`, `zoxide`, or Vim/Emacs keybindings.

@@ -212,14 +212,24 @@ impl Adapter for NeovimAdapter {
 pub struct VimAdapter;
 
 impl VimAdapter {
+    fn override_path(platform: &dyn Platform) -> Option<PathBuf> {
+        platform.env_var("KISEKI_VIM_COLORS_FILE").filter(|v| !v.trim().is_empty()).map(PathBuf::from)
+    }
+
     fn target_path(platform: &dyn Platform) -> Option<PathBuf> {
-        if let Some(explicit) = platform
-            .env_var("KISEKI_VIM_COLORS_FILE")
-            .filter(|v| !v.trim().is_empty())
-        {
-            return Some(PathBuf::from(explicit));
+        Self::override_path(platform).or_else(|| {
+            let runtime = if platform.os() == OsKind::Windows { "vimfiles" } else { ".vim" };
+            Some(home_dir(platform)?.join(runtime).join("colors/kiseki.vim"))
+        })
+    }
+
+    /// Current and pre-upgrade Windows destinations eligible for journal-verified uninstall.
+    pub fn windows_uninstall_paths(platform: &dyn Platform) -> Vec<PathBuf> {
+        if let Some(explicit) = Self::override_path(platform) {
+            return vec![explicit];
         }
-        Some(home_dir(platform)?.join(".vim").join("colors").join("kiseki.vim"))
+        let Some(home) = home_dir(platform) else { return Vec::new() };
+        vec![home.join("vimfiles/colors/kiseki.vim"), home.join(".vim/colors/kiseki.vim")]
     }
 }
 
@@ -1615,15 +1625,19 @@ impl Adapter for LazygitAdapter {
             return Ok(plan);
         }
         plan.add_generated(ctx.artifacts, artifact_names::LAZYGIT_YML);
+        let generated = ctx.paths.generated(artifact_names::LAZYGIT_YML);
+        let path = generated.to_string_lossy();
+        let hint = if ctx.env.os == OsKind::Windows {
+            format!("$env:LG_CONFIG_FILE = $(if ($env:LG_CONFIG_FILE) {{ $env:LG_CONFIG_FILE }} else {{ Join-Path (lazygit --print-config-dir) 'config.yml' }}) + ',' + '{}'", path.replace('\'', "''"))
+        } else {
+            format!("export LG_CONFIG_FILE=\"${{LG_CONFIG_FILE:-$(lazygit --print-config-dir)/config.yml}},\"'{}'", path.replace('\'', "'\\''"))
+        };
         plan.diagnostic(
             Diagnostic::info(
                 "adapter.lazygit.include",
                 "generated/lazygit.yml updated; include via LG_CONFIG_FILE",
             )
-            .with_hint(format!(
-                "export LG_CONFIG_FILE=\"$HOME/.config/lazygit/config.yml,{}\"",
-                ctx.paths.generated(artifact_names::LAZYGIT_YML).display()
-            )),
+            .with_hint(hint),
         );
         Ok(plan)
     }
@@ -1728,6 +1742,38 @@ mod agent_tests {
                 .unwrap(),
         };
         ResolvedTheme::from_pack(&pack, RenderingProfile::Static)
+    }
+
+    #[test]
+    fn vim_uses_the_native_runtime_directory_on_each_platform() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = MockPlatform::new(dir.path());
+        platform.set_env("HOME", dir.path().to_str().unwrap());
+        for (os, runtime) in [(OsKind::Windows, "vimfiles"), (OsKind::MacOs, ".vim")] {
+            platform.set_os(os);
+            let detection = VimAdapter.detect(&EnvContext::local(), &platform).unwrap();
+            assert_eq!(detection.config_path, Some(dir.path().join(runtime).join("colors/kiseki.vim")));
+        }
+    }
+
+    #[test]
+    fn lazygit_hint_uses_the_hosts_shell_and_config_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = MockPlatform::new(dir.path());
+        let theme = resolved_theme();
+        let output = compile(&CompileInput::new(
+            &theme, CompileOptions::new(platform.paths().config_dir(), dir.path()),
+        )).unwrap();
+        let options = PlanOptions { explicit_only: true, ..PlanOptions::default() };
+        for (os, assignment) in [(OsKind::Windows, "$env:LG_CONFIG_FILE"), (OsKind::MacOs, "export LG_CONFIG_FILE")] {
+            platform.set_os(os);
+            let env = EnvContext { os, ..EnvContext::local() };
+            let ctx = PlanContext { theme: &theme, artifacts: &output.artifacts, env: &env, paths: platform.paths(), options: &options };
+            let detection = LazygitAdapter.detect(&env, &platform).unwrap();
+            let plan = LazygitAdapter.plan(&ctx, &detection, LazygitAdapter.capabilities(&detection, &env)).unwrap();
+            let hint = plan.diagnostics.items[0].hint.as_deref().unwrap();
+            assert!(hint.contains(assignment) && hint.contains("lazygit --print-config-dir"), "{os}: {hint}");
+        }
     }
 
     #[test]

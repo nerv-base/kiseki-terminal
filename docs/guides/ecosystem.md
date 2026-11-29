@@ -11,7 +11,7 @@ Kiseki v2 坚持**默认绝不擅自改动你的编辑器、复用器或 Git 配
 | 工具 | Adapter ID | 生成产物（`generated/`） | Opt-In 宿主落盘路径 | 在工具中启用方式 |
 | :--- | :--- | :--- | :--- | :--- |
 | **Neovim** | `neovim` | `nvim/kiseki.lua` | `~/.config/nvim/colors/kiseki.lua`（Windows: `%LOCALAPPDATA%\nvim\colors\kiseki.lua`） | `vim.cmd.colorscheme('kiseki')` 或 `dofile('.../generated/nvim/kiseki.lua')` |
-| **Vim** | `vim` | `vim/kiseki.vim` | `~/.vim/colors/kiseki.vim` | 在 `~/.vimrc` 添加 `colorscheme kiseki` |
+| **Vim** | `vim` | `vim/kiseki.vim` | Unix 为 `~/.vim/colors/kiseki.vim`，原生 Windows 为 `~/vimfiles/colors/kiseki.vim` | 执行 `:colorscheme kiseki` |
 | **Helix** | `helix` | `helix/kiseki.toml` | `~/.config/helix/themes/kiseki.toml`（macOS/Linux 自动发 `SIGUSR1` 给 `hx` 热重载） | 在 `helix/config.toml` 设置 `theme = "kiseki"` |
 | **tmux** | `tmux` | `tmux.conf` | `~/.tmux.conf` 或 `~/.config/tmux/tmux.conf` 注入 `source-file` 标记块（仅 Unix/WSL） | 自动挂载并支持重载，或手动 `source-file ".../generated/tmux.conf"` |
 | **Zellij** | `zellij` | `zellij.kdl` | `~/.config/zellij/themes/kiseki.kdl` | 在 `~/.config/zellij/config.kdl` 设置 `theme "kiseki"` |
@@ -75,9 +75,18 @@ end
   features = kiseki
 ```
 
-### lazygit (`~/.zshrc` / `~/.bashrc`)
+### lazygit
+
+`kiseki use nerv-eva --only lazygit` 会按当前安装位置给出接入命令。使用 Kiseki 默认目录时，zsh 和 bash 可执行下列命令。
+
 ```bash
-export LG_CONFIG_FILE="$HOME/.config/lazygit/config.yml,$HOME/.config/kiseki/generated/lazygit.yml"
+export LG_CONFIG_FILE="${LG_CONFIG_FILE:-$(lazygit --print-config-dir)/config.yml},$HOME/.config/kiseki/generated/lazygit.yml"
+```
+
+Windows PowerShell 和 PowerShell 7 可执行下列命令。
+
+```powershell
+$env:LG_CONFIG_FILE = $(if ($env:LG_CONFIG_FILE) { $env:LG_CONFIG_FILE } else { Join-Path (lazygit --print-config-dir) 'config.yml' }) + ",$HOME/.config/kiseki/generated/lazygit.yml"
 ```
 
 ### tmux (`~/.tmux.conf`)
@@ -133,7 +142,7 @@ in {
 
 | 分类 | 相对路径（位于 `<kiseki_config>/generated/`） |
 | :--- | :--- |
-| **终端** | `ghostty.conf` · `kitty.conf` · `wezterm.lua` · `iterm2-dynamic-profile.json` · `alacritty.toml` · `apple-terminal.applescript` · `wt-visual.json` |
+| **终端** | `ghostty.conf` · `kitty.conf` · `wezterm.lua` · `iterm2-dynamic-profile.json` · `alacritty.toml` · `apple-terminal.json` · `wt-visual.json` |
 | **Shader** | `shaders/active.glsl` · `shaders/active.hlsl` |
 | **Shell / Prompt / 信息卡** | `env.zsh` · `env.bash` · `env.fish` · `env.ps1` · `prompt.omp.json` · `prompt.omp.palette.json` · `starship-palette.toml` · `fastfetch.jsonc` |
 | **Tier 2 工具** | `nvim/kiseki.lua` · `vim/kiseki.vim` · `helix/kiseki.toml` · `tmux.conf` · `zellij.kdl` · `bat/Kiseki.tmTheme` · `delta.gitconfig` · `lazygit.yml` · `btop/kiseki.theme` |

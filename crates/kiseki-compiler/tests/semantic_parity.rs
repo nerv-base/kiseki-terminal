@@ -367,6 +367,49 @@ fn compile_all(theme: &ResolvedTheme, macos_font_scale: bool) -> kiseki_compiler
     .expect("compile succeeds")
 }
 
+#[test]
+fn wt_live_wallpaper_geometry_matches_native_static_settings() {
+    use WallpaperAlignment::{BottomLeft, BottomRight, Center, TopLeft, TopRight};
+    use WallpaperFit::{Contain, Cover, Fill};
+
+    for (alignment, fit, native_anchor, anchor, native_fit, live_scale) in [
+        (Some(BottomRight), Some(Cover), "bottomRight", "1.0, 1.0", "uniformToFill", "min"),
+        (Some(TopRight), Some(Contain), "topRight", "1.0, 0.0", "uniform", "max"),
+        (Some(BottomLeft), Some(Cover), "bottomLeft", "0.0, 1.0", "uniformToFill", "min"),
+        (Some(TopLeft), Some(Contain), "topLeft", "0.0, 0.0", "uniform", "max"),
+        (Some(Center), Some(Fill), "center", "0.5, 0.5", "fill", "fill"),
+        (None, None, "center", "0.5, 0.5", "uniformToFill", "min"),
+    ] {
+        let mut pack = distinct_dark_pack();
+        let wallpaper = pack.tokens.atmosphere.as_mut().unwrap().wallpaper.as_mut().unwrap();
+        wallpaper.alignment = alignment;
+        wallpaper.fit = fit;
+        let render = |profile| compile_all(&ResolvedTheme::from_pack(&pack, profile), false);
+        let still = render(RenderingProfile::Static);
+        let native =
+            WtVisualPayload::from_json(still.artifacts.get("wt-visual.json").unwrap()).unwrap();
+        let field = |key, fallback| {
+            native.defaults.get(key).and_then(Value::as_str).unwrap_or(fallback)
+        };
+        assert_eq!(field("backgroundImageAlignment", "center"), native_anchor);
+        assert_eq!(field("backgroundImageStretchMode", "uniformToFill"), native_fit);
+
+        let live = render(RenderingProfile::Balanced);
+        let shader = live.artifacts.get("shaders/active.hlsl").unwrap();
+        assert!(
+            shader.contains("imgUV = kiseki_wallpaper_uv(uv, texSize, imgSize,"),
+            "{native_anchor}/{native_fit}: shader does not use theme wallpaper geometry"
+        );
+        if live_scale == "fill" {
+            assert!(shader.contains("return uv;"));
+        } else {
+            assert!(shader.contains(&format!("(1.0 - span) * float2({anchor})")));
+            assert!(shader.contains(&format!("texelPerPx = {live_scale}(ratio.x, ratio.y)")));
+            assert_eq!(shader.contains("all(imageUV >= 0.0)"), fit == Some(Contain));
+        }
+    }
+}
+
 fn parse_kv_eq(content: &str) -> BTreeMap<String, Vec<String>> {
     let mut map: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for line in content.lines() {
@@ -404,15 +447,6 @@ fn iterm_dict_to_color(val: &Value) -> Color {
     let g = (val["Green Component"].as_f64().unwrap() * 255.0).round() as u8;
     let b = (val["Blue Component"].as_f64().unwrap() * 255.0).round() as u8;
     Color::from_rgb(r, g, b)
-}
-
-fn rgb16_str(c: Color) -> String {
-    format!(
-        "{{{}, {}, {}}}",
-        u32::from(c.r()) * 257,
-        u32::from(c.g()) * 257,
-        u32::from(c.b()) * 257
-    )
 }
 
 #[test]
@@ -591,12 +625,14 @@ fn all_terminals_preserve_identical_color_typography_and_atmosphere_semantics() 
     assert_eq!(alacritty["cursor"]["style"]["blinking"].as_str(), Some("On"));
 
     // --- 7. Apple Terminal ---
-    let apple = output.artifacts.get("apple-terminal.applescript").unwrap();
-    assert!(apple.contains(&rgb16_str(p.surfaces.base)));
-    assert!(apple.contains(&rgb16_str(p.text.primary)));
-    assert!(apple.contains(&rgb16_str(p.accents.primary)));
-    assert!(apple.contains(&rgb16_str(p.interaction.cursor)));
-    assert!(apple.contains("set font size of targetSettings to 12.0"));
+    let apple: kiseki_compiler::apple_terminal::VisualSettings =
+        serde_json::from_str(output.artifacts.get("apple-terminal.json").unwrap()).unwrap();
+    assert_eq!(apple.background, p.surfaces.base);
+    assert_eq!(apple.text, p.text.primary);
+    assert_eq!(apple.bold_text, p.accents.primary);
+    assert_eq!(apple.cursor, p.interaction.cursor);
+    assert_eq!(apple.ansi, ansi);
+    assert_eq!(apple.font_size, Some(12.0));
 }
 
 #[test]
@@ -610,11 +646,9 @@ fn macos_font_scaling_is_identical_across_all_macos_terminals() {
     assert!(output.artifacts.get("kitty.conf").unwrap().contains("font_size 15.00"));
     assert!(output.artifacts.get("wezterm.lua").unwrap().contains("config.font_size = 15.00"));
     assert!(output.artifacts.get("alacritty.toml").unwrap().contains("size = 15.00"));
-    assert!(output
-        .artifacts
-        .get("apple-terminal.applescript")
-        .unwrap()
-        .contains("set font size of targetSettings to 15.0"));
+    let apple: kiseki_compiler::apple_terminal::VisualSettings =
+        serde_json::from_str(output.artifacts.get("apple-terminal.json").unwrap()).unwrap();
+    assert_eq!(apple.font_size, Some(15.0));
     let iterm: Value =
         serde_json::from_str(output.artifacts.get("iterm2-dynamic-profile.json").unwrap()).unwrap();
     assert_eq!(iterm["Profiles"][0]["Normal Font"], "JetBrainsMono Nerd Font 15");

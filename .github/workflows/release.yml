@@ -312,9 +312,9 @@ jobs:
 
           ## Install
 
-          - **Homebrew (macOS / Linux)**: \`brew install nerv-base/tap/kiseki\`
           - **Shell (macOS / Linux)**: \`curl -fsSL https://kisekiterm.dev/install.sh | KISEKI_VERSION=${TAG} sh\`
           - **PowerShell (Windows)**: \`& ([scriptblock]::Create((irm https://kisekiterm.dev/install.ps1))) -Version ${TAG}\`
+          - **Homebrew (tap version, may lag behind this release)**: \`brew install nerv-base/tap/kiseki && kiseki deps install --only-fonts\`
 
           ### SHA-256 Checksums
           \`\`\`
@@ -445,6 +445,7 @@ jobs:
           PUBLISHED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${TAG}"
 
+          export TAG VERSION PRERELEASE PUBLISHED_AT RELEASE_URL
           node -e '
             const fs = require("node:fs");
             const payload = {
@@ -455,7 +456,7 @@ jobs:
               releaseUrl: process.env.RELEASE_URL,
             };
             fs.writeFileSync("dist/release-pointer.json", JSON.stringify(payload) + "\n");
-          ' TAG="$TAG" VERSION="$VERSION" PRERELEASE="$PRERELEASE" PUBLISHED_AT="$PUBLISHED_AT" RELEASE_URL="$RELEASE_URL"
+          '
 
           for f in dist/archives/kiseki-* dist/manifests/checksums.txt dist/manifests/deps.tsv; do
             name="$(basename "$f")"
@@ -550,7 +551,7 @@ jobs:
               console.log(`UPDATE_LATEST=${updateLatest}`);
               console.log(`UPDATE_PRERELEASE=${updatePre}`);
             })();
-          ' VERSION="$VERSION" PRERELEASE="$PRERELEASE")"
+          ')"
 
           if [ "$UPDATE_PRERELEASE" = "true" ]; then
             npx --yes wrangler@4 r2 object put "kiseki-dl/releases/prerelease.json" \

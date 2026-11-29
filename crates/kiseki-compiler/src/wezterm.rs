@@ -17,6 +17,11 @@ pub const LUA_MARKER_BEGIN: &str = "-- >>> kiseki >>>";
 /// Lua closing marker for v2 anchors in `wezterm.lua`.
 pub const LUA_MARKER_END: &str = "-- <<< kiseki <<<";
 
+/// First WezTerm release with `win32_system_backdrop`.
+pub const WIN32_BACKDROP_SINCE: &str = "20230712-072601-f4abf8fd";
+/// First WezTerm release with `macos_window_background_blur`.
+pub const MACOS_BLUR_SINCE: &str = "20230326-111934-3666303c";
+
 /// Escapes a string as a Lua double-quoted literal.
 pub fn lua_string(raw: &str) -> String {
     let mut out = String::with_capacity(raw.len() + 2);
@@ -41,7 +46,7 @@ pub fn render(
     theme: &ResolvedTheme,
     font_families: &[String],
     wallpaper: Option<&Path>,
-    macos_font_scale: bool,
+    macos_font_scale: impl Into<crate::MacOsFontScale>,
 ) -> String {
     let palette = &theme.palette;
     let ui = &theme.ui;
@@ -98,11 +103,7 @@ pub fn render(
         out.push_str(&format!("  config.font = wezterm.font_with_fallback({{ {list} }})\n"));
     }
     if let Some(size) = theme.typography.size_pt {
-        let effective = if macos_font_scale {
-            (size * 1.25 * 2.0).round() / 2.0
-        } else {
-            size
-        };
+        let effective = macos_font_scale.into().points(size);
         out.push_str(&format!("  config.font_size = {effective:.2}\n"));
     }
     if let Some(line_height) = theme.typography.line_height {
@@ -117,21 +118,30 @@ pub fn render(
     out.push_str(&format!(
         "  config.window_background_opacity = {window_opacity:.4}\n",
     ));
-    if let Some(window) = theme.atmosphere.window.as_ref() {
-        let blur_radius = if window.blur {
-            window.blur_radius.unwrap_or(20)
-        } else {
-            0
-        };
-        out.push_str(&format!("  config.macos_window_background_blur = {blur_radius}\n"));
-        if let Some(padding) = window.padding {
-            out.push_str(&format!(
-                "  config.window_padding = {{ left = {}, right = {}, top = {}, bottom = {} }}\n",
-                padding.x, padding.x, padding.y, padding.y
-            ));
-        }
-    } else {
-        out.push_str("  config.macos_window_background_blur = 0\n");
+    let window = theme.atmosphere.window.as_ref();
+    let blur_radius = window.filter(|w| w.blur).map_or(0, |w| w.blur_radius.unwrap_or(20));
+    let backdrop = match window.filter(|_| window_opacity < 1.0) {
+        Some(w) if w.use_mica => "Mica",
+        Some(w) if w.blur => "Acrylic",
+        _ => "Disable",
+    };
+    // One portable snippet is also used for imported and agent profiles. Test
+    // WezTerm's own build at load time before assigning version-specific keys.
+    out.push_str(&format!(
+        r#"  local target = wezterm.target_triple or ''
+  local version = (wezterm.version or ''):match('^(%d%d%d%d%d%d%d%d%-%d%d%d%d%d%d%-%x+)') or ''
+  if target:find('windows', 1, true) and version >= '{WIN32_BACKDROP_SINCE}' then
+    config.win32_system_backdrop = "{backdrop}"
+  elseif target:find('darwin', 1, true) and version >= '{MACOS_BLUR_SINCE}' then
+    config.macos_window_background_blur = {blur_radius}
+  end
+"#
+    ));
+    if let Some(padding) = window.and_then(|w| w.padding) {
+        out.push_str(&format!(
+            "  config.window_padding = {{ left = {}, right = {}, top = {}, bottom = {} }}\n",
+            padding.x, padding.x, padding.y, padding.y
+        ));
     }
     let cursor = theme
         .overrides
@@ -396,6 +406,32 @@ mod tests {
         assert!(lua.contains("vertical_align = \"Bottom\""));
         assert!(lua.contains("opacity = 0.7800"));
         assert!(lint(&lua).is_empty());
+    }
+
+    #[test]
+    fn windows_backdrop_follows_theme_material_and_opacity() {
+        for (opacity, blur, mica, material) in [
+            (0.9, true, false, "Acrylic"),
+            (0.9, true, true, "Mica"),
+            (0.9, false, true, "Mica"),
+            (0.9, false, false, "Disable"),
+            (1.0, true, true, "Disable"),
+        ] {
+            let mut theme = theme(RenderingProfile::Balanced);
+            let window = theme.atmosphere.window.as_mut().unwrap();
+            window.blur = blur;
+            window.use_mica = mica;
+            theme.window_opacity = opacity;
+            let lua = render(&theme, &[], None, false);
+            assert!(
+                lua.contains(&format!("config.win32_system_backdrop = \"{material}\"")),
+                "expected Windows {material}"
+            );
+            assert!(lua.contains("windows") && lua.contains("20230712-072601-f4abf8fd"));
+            assert!(lua.contains(&format!("config.window_background_opacity = {opacity:.4}")));
+        }
+        let lua = render(&theme(RenderingProfile::Accessibility), &[], None, false);
+        assert!(lua.contains("config.win32_system_backdrop = \"Disable\""));
     }
 
     #[test]

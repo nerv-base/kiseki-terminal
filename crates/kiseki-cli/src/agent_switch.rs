@@ -11,8 +11,9 @@
 
 use std::path::{Path, PathBuf};
 
-use kiseki_adapters::windows_terminal::wt_settings_path;
-use kiseki_compiler::{artifact_names, WtAgentProfilePayload, WtVisualPayload};
+use kiseki_adapters::windows_terminal::{resolve_wt_settings, uses_default_scheme};
+use kiseki_adapters::{WindowsTerminalAdapter, WtBaseline};
+use kiseki_compiler::{artifact_names, iterm2::DynamicProfile, WtAgentProfilePayload, WtVisualPayload};
 use kiseki_platform::{ghostty, KisekiPaths, PathKind, Platform, SyncMode, LOCK_TIMEOUT};
 use kiseki_state::{AgentSlotMode, Config, State};
 use kiseki_types::{KisekiError, OsKind, Result};
@@ -41,6 +42,12 @@ pub struct AgentSessionsFile {
     pub schema_version: u32,
     #[serde(default)]
     pub sessions: Vec<AgentSessionLease>,
+    /// `None` identifies a session created before per-channel tracking was available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub windows_terminal_settings: Option<Vec<PathBuf>>,
+    /// Newly recorded channels can coexist with an outstanding pre-upgrade restore.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    legacy_windows_terminal_pending: bool,
 }
 
 fn default_schema_version() -> u32 {
@@ -52,6 +59,8 @@ impl Default for AgentSessionsFile {
         Self {
             schema_version: SESSIONS_SCHEMA_VERSION,
             sessions: Vec::new(),
+            windows_terminal_settings: Some(Vec::new()),
+            legacy_windows_terminal_pending: false,
         }
     }
 }
@@ -97,11 +106,15 @@ fn save_sessions(
     platform.create_dir_all(paths.config_dir())?;
     let encoded =
         serde_json::to_string_pretty(doc).map_err(|error| KisekiError::Json(error.to_string()))?;
-    platform.write_preserving_symlinks_with_sync(
-        &paths.agent_sessions_file(),
+    let target = paths.agent_sessions_file();
+    let outcome = platform.write_preserving_symlinks_with_sync(
+        &target,
         format!("{encoded}\n").as_bytes(),
         SyncMode::AtomicNoSync,
     )?;
+    if !outcome.is_written() {
+        return Err(KisekiError::State(format!("cannot save Agent sessions at {}", target.display())));
+    }
     Ok(())
 }
 
@@ -262,26 +275,33 @@ fn load_wt_payload(
     Ok(Some(payload))
 }
 
-fn apply_wt_visual(platform: &dyn Platform, payload: &WtVisualPayload) -> Result<bool> {
-    let Some(settings_path) = wt_settings_path(platform) else {
-        return Ok(false);
-    };
-    let kind = platform.inspect(&settings_path);
-    if kind == PathKind::Missing || !kind.is_writable() {
-        return Ok(false);
-    }
-    let Some(original) = platform.read_to_string(&settings_path)? else {
+fn apply_wt_visual(
+    platform: &dyn Platform,
+    settings_path: &Path,
+    payload: &WtVisualPayload,
+) -> Result<bool> {
+    let Some(original) = platform.read_to_string(settings_path)? else {
         return Ok(false);
     };
     let patched = kiseki_adapters::patch_settings(&original, payload)?;
     if patched == original {
         return Ok(false);
     }
-    platform.write_preserving_symlinks_with_sync(
-        &settings_path,
+    let baseline = kiseki_adapters::WindowsTerminalAdapter::baseline_path(platform.paths());
+    kiseki_adapters::WindowsTerminalAdapter::ensure_baseline(
+        platform, &baseline, settings_path, &original,
+    )?;
+    let outcome = platform.write_preserving_symlinks_with_sync(
+        settings_path,
         patched.as_bytes(),
         SyncMode::AtomicNoSync,
     )?;
+    if !outcome.is_written() {
+        return Err(KisekiError::State(format!(
+            "cannot update Windows Terminal settings at {}",
+            settings_path.display()
+        )));
+    }
     Ok(true)
 }
 
@@ -370,120 +390,114 @@ fn swap_iterm2_to_agent(platform: &dyn Platform, paths: &KisekiPaths) -> Result<
     if kind == PathKind::Missing || !kind.is_writable() {
         return Ok(false);
     }
-    let Some(current) = platform.read_to_string(&profile_path)? else {
+    let Some(bytes) = platform.read_bytes(&profile_path)? else { return Ok(false) };
+    if !DynamicProfile::Active.owns(&bytes) || !kiseki_tx::iterm2::recorded(platform, &profile_path, &bytes)? {
         return Ok(false);
-    };
+    }
+    let current = std::str::from_utf8(&bytes).expect("a parsed JSON profile is UTF-8");
     let Some(agent_raw) =
         platform.read_to_string(&paths.generated(artifact_names::AGENTS_ITERM2_VISUAL_JSON))?
     else {
         return Ok(false);
     };
 
+    if !DynamicProfile::Active.owns(agent_raw.as_bytes()) {
+        return Ok(false);
+    }
     let restore_dir = paths.agent_switch_restore_dir();
     let backup_path = restore_dir.join(RESTORE_ITERM2);
-    let backup_source = if let Some(existing_backup) = platform.read_to_string(&backup_path)? {
-        existing_backup
-    } else {
+    if platform.read_bytes(&backup_path)?.is_none() {
         platform.create_dir_all(&restore_dir)?;
-        platform.write_preserving_symlinks_with_sync(
-            &backup_path,
-            current.as_bytes(),
-            SyncMode::AtomicNoSync,
-        )?;
-        current.clone()
-    };
+        kiseki_tx::iterm2::replace(platform, &backup_path, None, &bytes, true)?;
+    }
 
-    let target_content = match extract_iterm2_parent_name(&backup_source) {
+    let target_content = match extract_iterm2_parent_name(current) {
         Some(parent) => kiseki_compiler::iterm2::with_parent_name(&agent_raw, &parent)?,
         None => agent_raw,
     };
     if current == target_content {
         return Ok(false);
     }
-    platform.write_preserving_symlinks_with_sync(
-        &profile_path,
-        target_content.as_bytes(),
-        SyncMode::AtomicNoSync,
-    )?;
+    kiseki_tx::iterm2::replace(platform, &profile_path, Some(&bytes), target_content.as_bytes(), true)?;
     Ok(true)
 }
 
 fn restore_iterm2(platform: &dyn Platform, paths: &KisekiPaths) -> Result<bool> {
     let backup_path = paths.agent_switch_restore_dir().join(RESTORE_ITERM2);
-    let Some(backup_content) = platform.read_to_string(&backup_path)? else {
-        return Ok(false);
-    };
-    let mut changed = false;
-    if let Some(profile_path) = iterm2_profile_path(platform) {
-        let kind = platform.inspect(&profile_path);
-        if kind.is_writable() {
-            let current = platform.read_to_string(&profile_path)?;
-            if current.as_deref() != Some(backup_content.as_str()) {
-                platform.write_preserving_symlinks_with_sync(
-                    &profile_path,
-                    backup_content.as_bytes(),
-                    SyncMode::AtomicNoSync,
-                )?;
-                changed = true;
+    let Some(backup_content) = platform.read_bytes(&backup_path)? else { return Ok(false) };
+    let Some(profile_path) = iterm2_profile_path(platform) else { return Ok(false) };
+    let current = platform.read_bytes(&profile_path)?;
+    let backup_is_managed = DynamicProfile::Active.owns(&backup_content)
+        && (kiseki_tx::iterm2::recorded(platform, &backup_path, &backup_content)?
+            || kiseki_tx::iterm2::recorded(platform, &profile_path, &backup_content)?);
+    let mut owned = false;
+    if let Some(bytes) = current.as_deref().filter(|bytes| DynamicProfile::Active.owns(bytes)) {
+        owned = kiseki_tx::iterm2::recorded(platform, &profile_path, bytes)?;
+        if !owned {
+            // Pre-upgrade enter had no receipt. Compare its actual Agent payload,
+            // including the parent it inherited when this backup was taken.
+            if let Some(mut agent) = platform.read_to_string(&paths.generated(artifact_names::AGENTS_ITERM2_VISUAL_JSON))? {
+                if let Some(parent) = std::str::from_utf8(&backup_content).ok().and_then(extract_iterm2_parent_name) {
+                    agent = kiseki_compiler::iterm2::with_parent_name(&agent, &parent)?;
+                }
+                owned = bytes == agent.as_bytes();
             }
         }
     }
+    if !owned {
+        // The user removed or replaced the drop-in. A pre-upgrade backup may
+        // hold the only known copy of a personal profile.
+        if backup_is_managed { platform.remove_file(&backup_path)?; }
+        return Ok(false);
+    }
+    let changed = current.as_deref() != Some(backup_content.as_slice());
+    if changed {
+        kiseki_tx::iterm2::replace(platform, &profile_path, current.as_deref(), &backup_content, backup_is_managed)?;
+    }
     platform.remove_file(&backup_path)?;
     Ok(changed)
-}
-
-fn clear_restore_backups(platform: &dyn Platform, paths: &KisekiPaths) {
-    let dir = paths.agent_switch_restore_dir();
-    for name in [
-        RESTORE_GHOSTTY,
-        RESTORE_KITTY,
-        RESTORE_WEZTERM,
-        RESTORE_ALACRITTY,
-        RESTORE_ITERM2,
-    ] {
-        let _ = platform.remove_file(&dir.join(name));
-    }
 }
 
 fn apply_all_terminals_to_agent(
     platform: &dyn Platform,
     paths: &KisekiPaths,
     config: &Config,
+    wt_path: Option<&Path>,
 ) -> Result<bool> {
     let mut any_updated = false;
 
-    if config.adapter_enabled("windows-terminal") {
-        if let Some(payload) =
-            load_wt_payload(platform, paths, config, artifact_names::AGENTS_WT_VISUAL)?
-        {
-            any_updated |= apply_wt_visual(platform, &payload)?;
+    if let Some(path) = wt_path {
+        if let Some(payload) = load_wt_payload(platform, paths, config, artifact_names::AGENTS_WT_VISUAL)? {
+            any_updated |= apply_wt_visual(platform, path, &payload)?;
         }
     }
 
-    if config.adapter_enabled("ghostty") && ghostty_active(platform) {
-        if swap_include_artifact_to_agent(
+    if config.adapter_enabled("ghostty")
+        && ghostty_active(platform)
+        && swap_include_artifact_to_agent(
             platform,
             paths,
             artifact_names::GHOSTTY_CONF,
             artifact_names::AGENTS_GHOSTTY_CONF,
             RESTORE_GHOSTTY,
-        )? {
-            let _ = ghostty::reload(platform);
-            any_updated = true;
-        }
+        )?
+    {
+        let _ = ghostty::reload(platform);
+        any_updated = true;
     }
 
-    if config.adapter_enabled("kitty") && kitty_active(platform) {
-        if swap_include_artifact_to_agent(
+    if config.adapter_enabled("kitty")
+        && kitty_active(platform)
+        && swap_include_artifact_to_agent(
             platform,
             paths,
             artifact_names::KITTY_CONF,
             artifact_names::AGENTS_KITTY_CONF,
             RESTORE_KITTY,
-        )? {
-            reload_kitty(platform);
-            any_updated = true;
-        }
+        )?
+    {
+        reload_kitty(platform);
+        any_updated = true;
     }
 
     if config.adapter_enabled("wezterm") && wezterm_active(platform) {
@@ -517,13 +531,15 @@ fn restore_all_terminals(
     platform: &dyn Platform,
     paths: &KisekiPaths,
     config: &Config,
+    wt_paths: &[PathBuf],
 ) -> Result<bool> {
     let mut any_updated = false;
 
-    if config.adapter_enabled("windows-terminal") {
-        if let Some(payload) = load_wt_payload(platform, paths, config, artifact_names::WT_VISUAL)?
-        {
-            any_updated |= apply_wt_visual(platform, &payload)?;
+    if !wt_paths.is_empty() {
+        if let Some(payload) = load_wt_payload(platform, paths, config, artifact_names::WT_VISUAL)? {
+            for path in wt_paths {
+                any_updated |= apply_wt_visual(platform, path, &payload)?;
+            }
         }
     }
 
@@ -574,6 +590,67 @@ fn has_any_precompiled_agent_visual(platform: &dyn Platform, paths: &KisekiPaths
     .any(|rel| platform.exists(&paths.generated(rel)))
 }
 
+/// Recover pre-upgrade channels before a new write can make another host look like
+/// an old Agent host. A final leave may also name the missing channel explicitly.
+fn recover_legacy_wt_channels(
+    platform: &dyn Platform,
+    paths: &KisekiPaths,
+    config: &Config,
+    doc: &mut AgentSessionsFile,
+    final_leave: bool,
+) -> Result<()> {
+    let known = doc.windows_terminal_settings.get_or_insert_default();
+    let baseline = WindowsTerminalAdapter::baseline_path(paths);
+    let explicit = platform.env_var("KISEKI_WT_SETTINGS").filter(|v| !v.is_empty());
+    if platform.os() != OsKind::Windows
+        && known.is_empty()
+        && explicit.is_none()
+        && !platform.exists(&baseline)
+    {
+        doc.legacy_windows_terminal_pending = false;
+        return Ok(());
+    }
+
+    let explicit = explicit
+        .and_then(|path| std::fs::canonicalize(path).ok())
+        .filter(|path| path.is_file() && !known.contains(path));
+    let mut recovered = Vec::new();
+    if let Some(agent) = load_wt_payload(platform, paths, config, artifact_names::AGENTS_WT_VISUAL)?
+    {
+        let mut candidates = Vec::new();
+        for entry in WtBaseline::load_all(&baseline, platform)? {
+            if let Ok(source) = std::fs::canonicalize(entry.source) {
+                candidates.push(source);
+            }
+        }
+        // A pre-upgrade Agent could be the first WT writer and leave no baseline.
+        // An explicitly selected host already showing Agent colors before enter is evidence too.
+        candidates.extend(explicit.iter().cloned());
+        candidates.sort_unstable();
+        candidates.dedup();
+        for source in candidates {
+            if known.contains(&source) {
+                continue;
+            }
+            let Ok(Some(current)) = platform.read_to_string(&source) else { continue };
+            if uses_default_scheme(&current, agent.scheme_name()).unwrap_or(false) {
+                recovered.push(source);
+            }
+        }
+    }
+    if recovered.is_empty() && final_leave {
+        let path = explicit.ok_or_else(|| KisekiError::State(
+            "cannot identify the pre-upgrade Agent channel; set KISEKI_WT_SETTINGS to its settings.json and retry `kiseki agent leave`".to_owned(),
+        ))?;
+        recovered.push(path);
+    }
+    if !recovered.is_empty() {
+        known.extend(recovered);
+        doc.legacy_windows_terminal_pending = false;
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Public entry points
 // ---------------------------------------------------------------------------
@@ -609,6 +686,8 @@ pub fn enter_session(
     }
 
     let mut doc = load_sessions(platform, paths);
+    doc.legacy_windows_terminal_pending |=
+        doc.windows_terminal_settings.is_none() && !doc.sessions.is_empty();
     doc.sessions
         .retain(|lease| lease.pid != pid && platform.process_alive(lease.pid));
     doc.sessions.push(AgentSessionLease {
@@ -622,8 +701,27 @@ pub fn enter_session(
     let terminal_updated = if dry_run {
         false
     } else {
+        let wt_path = if config.adapter_enabled("windows-terminal")
+            && platform.exists(&paths.generated(artifact_names::AGENTS_WT_VISUAL))
+        {
+            resolve_wt_settings(platform)
+                .map_err(|hint| KisekiError::adapter("windows-terminal", hint))?
+                .filter(|path| matches!(platform.inspect(path), PathKind::Regular | PathKind::WritableSymlink(_)))
+                .and_then(|path| std::fs::canonicalize(path).ok())
+        } else {
+            None
+        };
+        if doc.legacy_windows_terminal_pending {
+            recover_legacy_wt_channels(platform, paths, config, &mut doc, false)?;
+        }
+        let touched = doc.windows_terminal_settings.get_or_insert_with(Vec::new);
+        if let Some(path) = &wt_path {
+            if !touched.contains(path) {
+                touched.push(path.clone());
+            }
+        }
         save_sessions(platform, paths, &doc)?;
-        apply_all_terminals_to_agent(platform, paths, config)?
+        apply_all_terminals_to_agent(platform, paths, config, wt_path.as_deref())?
     };
 
     Ok(SwitchOutcome::SwitchedToAgent {
@@ -664,6 +762,8 @@ pub fn leave_session(
 
     let mut doc = load_sessions(platform, paths);
     let before = doc.sessions.len();
+    let legacy_pending = doc.legacy_windows_terminal_pending
+        || (doc.windows_terminal_settings.is_none() && before > 0);
     doc.sessions.retain(|lease| {
         if let Some(target_pid) = pid {
             if lease.pid == target_pid {
@@ -681,15 +781,20 @@ pub fn leave_session(
         return Ok(SwitchOutcome::KeptAgent { active_sessions });
     }
 
-    if !dry_run {
-        platform.remove_file(&sessions_file)?;
-    }
-
     let theme_id = state.active_theme.as_str().to_string();
     let terminal_updated = if dry_run {
         false
     } else {
-        restore_all_terminals(platform, paths, config)?
+        if legacy_pending {
+            recover_legacy_wt_channels(platform, paths, config, &mut doc, true)?;
+            // Persist the old channel identities before restoring any. If another
+            // host fails later, a retry can no longer identify them by Agent colors.
+            save_sessions(platform, paths, &doc)?;
+        }
+        let channels = doc.windows_terminal_settings.as_deref().unwrap_or_default();
+        let updated = restore_all_terminals(platform, paths, config, channels)?;
+        platform.remove_file(&sessions_file)?;
+        updated
     };
 
     Ok(SwitchOutcome::RestoredTerminal {
@@ -698,31 +803,34 @@ pub fn leave_session(
     })
 }
 
-/// Called after an explicit terminal-slot transaction (`kiseki use`, `compose`, ...)
-/// rewrote `generated/*`: the freshly compiled terminal artefacts are now the
-/// source of truth, so any pre-switch backups are obsolete and must never be
-/// restored over the new theme when the last Coding Agent session exits.
-pub fn reset_after_terminal_apply(platform: &dyn Platform, paths: &KisekiPaths) -> Result<()> {
-    clear_restore_backups(platform, paths);
-    prune_stale_leases_only(platform, paths)
-}
-
-/// Clears any stale (dead-PID) session leases and orphan restore backups
-/// without touching live sessions.
-pub fn prune_stale_leases_only(platform: &dyn Platform, paths: &KisekiPaths) -> Result<()> {
-    let sessions_file = paths.agent_sessions_file();
-    if !platform.exists(&sessions_file) {
-        clear_restore_backups(platform, paths);
+/// A terminal transaction replaces the live generated includes, even if
+/// `--only` excluded their adapters. iTerm2's live file is a separate copy:
+/// rebase its pending restore on the new terminal slot. Leave and prune can
+/// then restore it after the last lease, including a crashed session.
+pub(crate) fn reset_after_terminal_apply(platform: &dyn Platform, paths: &KisekiPaths) -> Result<()> {
+    let dir = paths.agent_switch_restore_dir();
+    for name in [RESTORE_GHOSTTY, RESTORE_KITTY, RESTORE_WEZTERM, RESTORE_ALACRITTY] {
+        platform.remove_file(&dir.join(name))?;
+    }
+    let backup_path = dir.join(RESTORE_ITERM2);
+    let Some(backup) = platform.read_bytes(&backup_path)? else { return Ok(()) };
+    // A backup taken by an older client could be the only copy of personal edits.
+    let Some(host) = iterm2_profile_path(platform) else { return Ok(()) };
+    if !DynamicProfile::Active.owns(&backup)
+        || !(kiseki_tx::iterm2::recorded(platform, &backup_path, &backup)?
+            || kiseki_tx::iterm2::recorded(platform, &host, &backup)?) {
         return Ok(());
     }
-    let mut doc = load_sessions(platform, paths);
-    let before = doc.sessions.len();
-    doc.sessions.retain(|lease| platform.process_alive(lease.pid));
-    if doc.sessions.is_empty() {
-        platform.remove_file(&sessions_file)?;
-        clear_restore_backups(platform, paths);
-    } else if doc.sessions.len() != before {
-        save_sessions(platform, paths, &doc)?;
+    let latest = platform.read_to_string(&paths.generated(artifact_names::ITERM2_DYNAMIC_PROFILE))?;
+    if let Some(mut latest) = latest.filter(|s| DynamicProfile::Active.owns(s.as_bytes())) {
+        if let Some(parent) = std::str::from_utf8(&backup).ok().and_then(extract_iterm2_parent_name) {
+            if extract_iterm2_parent_name(&latest).is_none() {
+                latest = kiseki_compiler::iterm2::with_parent_name(&latest, &parent)?;
+            }
+        }
+        if latest.as_bytes() != backup {
+            kiseki_tx::iterm2::replace(platform, &backup_path, Some(&backup), latest.as_bytes(), true)?;
+        }
     }
     Ok(())
 }
@@ -822,7 +930,7 @@ mod tests {
         let term_payload =
             WtVisualPayload::from_json(out.artifacts.get(artifact_names::WT_VISUAL).unwrap())
                 .unwrap();
-        apply_wt_visual(&platform, &term_payload).unwrap();
+        apply_wt_visual(&platform, &wt_settings, &term_payload).unwrap();
 
         let mut state = State::new(
             ThemeId::new("kyoto-sakura").unwrap(),
@@ -834,6 +942,79 @@ mod tests {
         let config = Config::default();
 
         (dir, platform, state, config, wt_settings)
+    }
+
+    #[test]
+    fn last_agent_exit_restores_only_the_windows_terminal_channels_that_entered() {
+        let (dir, platform, state, config, stable) = setup_fixture();
+        let preview = dir.path().join("preview.json");
+        let unrelated = dir.path().join("unrelated.json");
+        for path in [&preview, &unrelated] {
+            platform.write_preserving_symlinks(path, b"{}").unwrap();
+        }
+        let preview_settings = dir.path().join("preview-config");
+        platform.create_dir_all(&preview_settings).unwrap();
+        let preview_alias = preview_settings.join("..").join("preview.json");
+        for (pid, path) in [(1001, &stable), (1002, &preview_alias)] {
+            platform.set_pid_alive(pid, true);
+            platform.set_env("KISEKI_WT_SETTINGS", path.to_str().unwrap());
+            enter_session(&platform, platform.paths(), &config, &state, "pi", pid, false).unwrap();
+        }
+        let leases = load_sessions(&platform, platform.paths());
+        let touched = leases.windows_terminal_settings.unwrap();
+        assert!(touched.contains(&std::fs::canonicalize(&preview).unwrap()));
+        platform.set_env("KISEKI_WT_SETTINGS", unrelated.to_str().unwrap());
+        platform.set_pid_alive(1001, false);
+        leave_session(&platform, platform.paths(), &config, &state, Some(1002), false).unwrap();
+        for path in [stable, preview] {
+            let settings = platform.read_to_string(&path).unwrap().unwrap();
+            assert!(settings.contains("Kiseki: Kyoto Sakura"), "{} was not restored", path.display());
+        }
+        assert_eq!(platform.read_to_string(&unrelated).unwrap().unwrap(), "{}");
+    }
+
+    #[test]
+    fn unknown_wt_session_reports_the_settings_hint_before_touching_hosts() {
+        let (_dir, platform, state, config, settings) = setup_fixture();
+        platform.set_env("KISEKI_WT_SETTINGS", "").set_env("WT_SESSION", "unknown-channel");
+        let original = std::fs::read(&settings).unwrap();
+        let error = enter_session(&platform, platform.paths(), &config, &state, "pi", 1001, false).unwrap_err();
+        assert!(error.to_string().contains("KISEKI_WT_SETTINGS"));
+        assert_eq!(std::fs::read(settings).unwrap(), original);
+        assert!(!platform.exists(&platform.paths().agent_sessions_file()));
+    }
+
+    #[test]
+    fn enter_with_no_wt_records_an_empty_channel_list_after_an_empty_legacy_file() {
+        let (_dir, platform, state, mut config, _) = setup_fixture();
+        config.enabled_adapters = Some(vec!["wezterm".into()]);
+        platform.set_env("KISEKI_WT_SETTINGS", "");
+        let paths = platform.paths();
+        platform.write_preserving_symlinks(&paths.agent_sessions_file(), br#"{"sessions":[]}"#).unwrap();
+        enter_session(&platform, paths, &config, &state, "pi", 1001, false).unwrap();
+        let doc = load_sessions(&platform, paths);
+        assert_eq!(doc.windows_terminal_settings.as_deref(), Some([].as_slice()));
+        assert!(!doc.legacy_windows_terminal_pending);
+        leave_session(&platform, paths, &config, &state, Some(1001), false).unwrap();
+        assert!(!platform.exists(&paths.agent_sessions_file()));
+    }
+
+    #[test]
+    fn read_only_channel_keeps_last_lease_for_retry() {
+        let (_dir, platform, state, config, settings) = setup_fixture();
+        let paths = platform.paths();
+        platform.set_pid_alive(1001, true);
+        enter_session(&platform, paths, &config, &state, "pi", 1001, false).unwrap();
+        let writable = std::fs::metadata(&settings).unwrap().permissions();
+        let mut read_only = writable.clone();
+        read_only.set_readonly(true);
+        std::fs::set_permissions(&settings, read_only).unwrap();
+        assert!(leave_session(&platform, paths, &config, &state, Some(1001), false).is_err());
+        assert!(platform.exists(&paths.agent_sessions_file()));
+        std::fs::set_permissions(&settings, writable).unwrap();
+        leave_session(&platform, paths, &config, &state, Some(1001), false).unwrap();
+        assert!(!platform.exists(&paths.agent_sessions_file()));
+        assert!(platform.read_to_string(&settings).unwrap().unwrap().contains("Kiseki: Kyoto Sakura"));
     }
 
     #[test]
@@ -903,6 +1084,47 @@ mod tests {
     }
 
     #[test]
+    fn iterm2_agent_switch_preserves_personal_takeovers_and_pre_upgrade_backups() {
+        let (dir, platform, _, _, _) = setup_fixture();
+        let paths = platform.paths();
+        let host = dir.path().join("kiseki-terminal.json");
+        platform.set_env("KISEKI_ITERM2_DYNAMIC_PROFILE", host.to_str().unwrap());
+        let backup = paths.agent_switch_restore_dir().join(RESTORE_ITERM2);
+        let managed = platform.read_bytes(&paths.generated(artifact_names::ITERM2_DYNAMIC_PROFILE)).unwrap().unwrap();
+        let personal = br#"{"Profiles":[{"Name":"Work","Command":"build"}]}"#;
+        platform.write_preserving_symlinks(&host, personal).unwrap();
+        assert!(!swap_iterm2_to_agent(&platform, paths).unwrap());
+        assert!(!platform.exists(&backup));
+        assert_eq!(platform.read_bytes(&host).unwrap().unwrap(), personal);
+
+        let mut edited: serde_json::Value = serde_json::from_slice(&managed).unwrap();
+        edited["Profiles"][0]["Normal Font"] = serde_json::json!("Personal-Regular 37");
+        let edited = serde_json::to_vec(&edited).unwrap();
+        for takeover in [Some(personal.as_slice()), Some(edited.as_slice()), None] {
+            kiseki_tx::iterm2::replace(&platform, &host, None, &managed, true).unwrap();
+            assert!(swap_iterm2_to_agent(&platform, paths).unwrap());
+            if let Some(bytes) = takeover {
+                platform.write_preserving_symlinks(&host, bytes).unwrap();
+            } else {
+                platform.remove_file(&host).unwrap();
+            }
+            assert!(!restore_iterm2(&platform, paths).unwrap());
+            assert_eq!(platform.read_bytes(&host).unwrap().as_deref(), takeover);
+            assert!(!platform.exists(&backup));
+        }
+
+        // A pre-upgrade switch could have taken the only copy of a personal file.
+        platform.write_preserving_symlinks(&backup, personal).unwrap();
+        reset_after_terminal_apply(&platform, paths).unwrap();
+        assert!(!restore_iterm2(&platform, paths).unwrap());
+        assert_eq!(platform.read_bytes(&backup).unwrap().unwrap(), personal);
+        kiseki_tx::iterm2::replace(&platform, &host, None, &managed, true).unwrap();
+        assert!(restore_iterm2(&platform, paths).unwrap());
+        assert_eq!(platform.read_bytes(&host).unwrap().unwrap(), personal);
+        assert!(!platform.exists(&backup));
+    }
+
+    #[test]
     fn macos_ghostty_kitty_wezterm_alacritty_and_iterm2_switch_and_restore_in_place() {
         let dir = tempfile::tempdir().unwrap();
         let platform = MockPlatform::new(dir.path());
@@ -938,9 +1160,7 @@ mod tests {
         )
         .unwrap();
         platform.create_dir_all(iterm2_profile.parent().unwrap()).unwrap();
-        platform
-            .write_preserving_symlinks(&iterm2_profile, iterm_init.as_bytes())
-            .unwrap();
+        kiseki_tx::iterm2::replace(&platform, &iterm2_profile, None, iterm_init.as_bytes(), true).unwrap();
 
         let mut state = State::new(
             ThemeId::new("kyoto-sakura").unwrap(),

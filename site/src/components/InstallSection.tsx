@@ -19,9 +19,9 @@ const OS_BADGE_LABELS: Record<DetectedOS, string> = {
 };
 
 const INSTALL_TABS: Array<{ id: InstallTab; label: string }> = [
-  { id: 'brew', label: 'Homebrew' },
   { id: 'curl', label: 'curl (macOS / Linux)' },
-  { id: 'ps1', label: 'PowerShell (ps1)' },
+  { id: 'ps1', label: 'PowerShell (Windows)' },
+  { id: 'brew', label: 'Homebrew' },
 ];
 
 export const InstallSection: FC<InstallSectionProps> = ({
@@ -166,9 +166,7 @@ export const InstallSection: FC<InstallSectionProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1 font-k-mono text-xs">
             <span style={{ color: 'var(--k-text-muted)' }}>
-              {t.dl_init_tip_pre}
-              <code style={{ color: 'var(--k-accent-primary)' }}>kiseki init</code>
-              {t.dl_init_tip_post}
+              {installTab === 'brew' ? t.dl_brew_tip : t.dl_script_tip}
             </span>
             <button
               type="button"

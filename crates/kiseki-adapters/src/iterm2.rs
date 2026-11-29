@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 
-use kiseki_compiler::iterm2::{lint, with_parent_name, DYNAMIC_PROFILE_NAME};
+use kiseki_compiler::iterm2::{lint, with_parent_name, DynamicProfile, DYNAMIC_PROFILE_NAME};
 use kiseki_platform::{PathKind, Platform, ReloadOutcome};
 use kiseki_types::{CapabilityFlags, Diagnostic, EnvContext, OsKind, Result};
 
@@ -224,13 +224,19 @@ impl Adapter for ITerm2Adapter {
             return Ok(plan);
         }
 
-        plan.push(FileOperation::WriteHostFile {
-            target: target.clone(),
-            content: profile_content,
-        });
+        if !profile_content.is_empty() {
+            plan.push(FileOperation::SyncITerm2Profile {
+                target: target.clone(),
+                profile: DynamicProfile::Active,
+                content: Some(profile_content),
+            });
+        }
 
         // Optional side-by-side `Kiseki Agent` Dynamic Profile (RFC-0007 §5.3).
         let agent_target = target.with_file_name("kiseki-agent.json");
+        if *target == agent_target {
+            return Ok(plan);
+        }
         if ctx.options.agent_terminal_profile {
             if let Some(raw_agent) = ctx
                 .artifacts
@@ -240,14 +246,17 @@ impl Adapter for ITerm2Adapter {
                     Some(parent_name) => with_parent_name(raw_agent, parent_name)?,
                     None => raw_agent.to_string(),
                 };
-                plan.push(FileOperation::WriteHostFile {
+                plan.push(FileOperation::SyncITerm2Profile {
                     target: agent_target,
-                    content: agent_content,
+                    profile: DynamicProfile::Agent,
+                    content: Some(agent_content),
                 });
             }
         } else {
-            plan.push(FileOperation::RemoveHostFile {
+            plan.push(FileOperation::SyncITerm2Profile {
                 target: agent_target,
+                profile: DynamicProfile::Agent,
+                content: None,
             });
         }
         Ok(plan)
@@ -293,12 +302,19 @@ impl Adapter for ITerm2Adapter {
     ) -> Result<AdapterPlan> {
         let mut plan = AdapterPlan::new(self.id());
         if let Some(target) = detection.config_path.as_ref() {
-            plan.push(FileOperation::RemoveHostFile {
+            plan.push(FileOperation::SyncITerm2Profile {
                 target: target.clone(),
+                profile: DynamicProfile::Active,
+                content: None,
             });
-            plan.push(FileOperation::RemoveHostFile {
-                target: target.with_file_name("kiseki-agent.json"),
-            });
+            let agent_target = target.with_file_name("kiseki-agent.json");
+            if agent_target != *target {
+                plan.push(FileOperation::SyncITerm2Profile {
+                    target: agent_target,
+                    profile: DynamicProfile::Agent,
+                    content: None,
+                });
+            }
         }
         Ok(plan)
     }
@@ -363,7 +379,7 @@ mod tests {
             .operations
             .iter()
             .find_map(|op| match op {
-                FileOperation::WriteHostFile { content, .. } => Some(content),
+                FileOperation::SyncITerm2Profile { content, .. } => content.as_ref(),
                 _ => None,
             })
             .expect("host write");

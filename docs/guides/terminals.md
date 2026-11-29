@@ -12,13 +12,15 @@ Kiseki v2 将全部语义 Token 确定性地编译到 **7 款主流终端模拟�
 
 | 终端 | 配色 / ANSI 16 | 窗口透明 & 模糊 | 静态壁纸 | 动态 Shader | 字体 / 行高 / 连字 | 挂载机制 | 热重载方式 |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- | :--- |
-| **Ghostty** | 完整 | 透明 + 模糊半径 | 完整（fit & align） | **GLSL**（单通道后处理） | 完整（macOS 自动 `1.25×`） | 外部 `config-file` | 自动发 `SIGUSR2` |
+| **Ghostty** | 完整 | 透明 + 模糊半径 | 完整（fit & align） | **GLSL**（单通道后处理） | 完整（macOS `dpiScale` 默认 `1.25×`） | 外部 `config-file` | 自动发 `SIGUSR2` |
 | **Windows Terminal** | 完整（映射 `purple`） | 透明 + Acrylic + **Mica** | 完整 | **HLSL**（`t0` 文字 + `t1` 壁纸分层） | 字体 + 行高（保留用户 features） | 无损保留注释 JSONC 局部补丁 | 原生监听 `settings.json` 自动刷新 |
 | **Kitty** | 完整 | 透明 + 模糊半径 | 适配（`background_tint = 1 - opacity`） | 降级为静态壁纸 | 完整 | 外部 `include` | 自动发 `SIGUSR1` |
-| **WezTerm** | 完整 | 透明 + macOS 模糊半径 | 分层 `Color` + `File` | 降级为静态壁纸 | 完整 | `pcall(dofile)` 标记块 | 原生监听配置自动刷新 |
+| **WezTerm** | 完整 | 透明度、macOS 模糊半径、Windows Acrylic 或 Mica | 分层 `Color` + `File` | 降级为静态壁纸 | 完整 | `pcall(dofile)` 标记块 | 原生监听配置自动刷新 |
 | **iTerm2** | 完整（sRGB 字典） | 透明 + 模糊半径 | 适配（`Blend = 1 - opacity`） | 降级为静态壁纸 | 完整（Vertical Spacing + Ligatures） | Dynamic Profile + **Parent Profile 继承** | 监听 Dynamic Profile 自动刷新 |
 | **Alacritty** | 完整 | 透明 + 模糊开关 | 不支持（原生限制） | 不支持（原生限制） | 字体（行高不伪造像素偏移） | TOML `general.import` | 原生监听配置自动刷新 |
-| **Apple Terminal** | 适配（16-bit RGB） | — | 仅配色与字体 | 不支持 | 主字体 | AppleScript（**按需触发**） | 仅在当前会话为 Apple Terminal 或显式 `--only apple-terminal` 时同步 |
+| **Apple Terminal** | 完整（sRGB ANSI 16 色） | — | 不支持 | 不支持 | 主字体 | 原位更新默认 Profile 的视觉字段 | Terminal 重新载入偏好设置时生效 |
+
+在 Apple Terminal 内运行，或显式指定 `--only apple-terminal`，会为已有默认 Profile 应用主题。每个窗口与标签继续使用原先选择的 Profile。卸载时，Kiseki 逐项还原自己写入的值，并保留你随后修改的颜色或字体。
 
 ---
 
@@ -33,7 +35,7 @@ Kiseki v2 将全部语义 Token 确定性地编译到 **7 款主流终端模拟�
 - 使用 `jsonc-parser` CST 无损修改 `settings.json`：**完整保留你的注释、缩进、自定义 Profile 和键位**，只更新 Kiseki 管理的配色方案、背景图片/Shader 与外观叶子字段。
 - 动态 Shader 采用 **分层 HLSL 渲染**：`t0` 为终端文字、`t1` 为壁纸，通过 Source-Over 合成让特效严格垫在文字底层；静态档位（`static` / `accessibility`）则回落至原生 `backgroundImage*`。
 - 支持高分屏 4K 渲染、Mica 材质与可选的独立 `Kiseki Agent` Profile（详见 [03 · Coding Agent 主题指南](./coding-agents.md)）。
-- 可通过环境变量 `KISEKI_WT_SETTINGS` 指定自定义 `settings.json` 路径（例如 Preview 版或绿色版）。
+- Stable 与 Preview 并存时，Kiseki 优先使用当前会话的配置目录或 Windows Terminal 包标识。若无法识别渠道，CLI 只生成主题文件并提示设置 `KISEKI_WT_SETTINGS`。此变量可直接指定目标 `settings.json`，也适用于绿色版。
 
 ### Kitty（macOS / Linux）
 - 在 `kitty.conf` 挂载 `include` 引入 `generated/kitty.conf`，切换时通过 `SIGUSR1` 通知运行中的 Kitty 热重载。
@@ -43,6 +45,7 @@ Kiseki v2 将全部语义 Token 确定性地编译到 **7 款主流终端模拟�
 ### WezTerm（跨平台）
 - 在 `wezterm.lua` 中仅注入一个由标记注释包裹的 `pcall(dofile, ".../generated/wezterm.lua")` 片段，加载失败时静默跳过，绝不弄坏你的 WezTerm 启动。
 - 背景采用原生分层数组（底层 `Color` + 顶层 `File` 壁纸），在任意窗口尺寸下都保持准确的 Cover/Contain 对齐与透明度。
+- WezTerm 从 `20230712-072601-f4abf8fd` 起支持 Windows 背景材质。主题开启模糊且窗口透明度小于 `1` 时，Windows 10/11 可使用 Acrylic。主题指定 `useMica` 时使用 Mica，需要 Windows 11 build 22621 或更高版本。Kiseki 会保留主题透明度。WezTerm 建议设为 `0` 以充分显示 Mica。[WezTerm 背景材质文档](https://wezterm.org/config/lua/config/win32_system_backdrop.html)
 - 支持环境变量 `KISEKI_WEZTERM_CONFIG`。
 
 ### iTerm2（macOS）
@@ -59,7 +62,7 @@ Kiseki v2 将全部语义 Token 确定性地编译到 **7 款主流终端模拟�
 
 Kiseki 为 **Zsh**、**Bash**、**Fish** 与 **PowerShell 5.1 / 7** 提供统一的零侵入标记块，只调用 `kiseki shell-init <shell>`（或直接 source 生成的 `env.*`）：
 
-- **零 fork 热路径**：每次命令提示符刷新前，Shell 钩子仅以纯内建语法读取 `state.gen` 中的单个整数并与上次缓存值比较——**主题未变时不启动任何子进程**（实测开销 `< 1 ms`）。
+- Shell 用内建命令读取 `state.gen` 并比较主题版本。存在 Agent 会话时，Zsh 用内建命令检查 PID，macOS 上的 Fish 每次刷新提示符时调用一次 `ps` 检查所有会话。检测到失效会话才调用 `kiseki agent leave --prune`。
 - **多窗口自动同步**：当你在窗口 A 执行 `kiseki use <id>` 后，`state.gen` 自增，其余所有已打开的窗口在下次敲回车时自动刷新 Oh My Posh 配色、命令行语法高亮（`zsh-syntax-highlighting` / `fish_color_*` / `PSReadLine`）以及 `FZF_DEFAULT_OPTS` / `EZA_COLORS`。
 - **Windows PowerShell 双 Profile 兼容**：自动识别 Windows PowerShell 5.1 与 PowerShell 7 的 Profile 路径，并正确处理 OneDrive 重定向后的 `Documents` / `文档` 目录。
 - **绝不篡改命令别名与键位**：不会覆盖 `ls`、`cat`、`grep`、`cd`、`zoxide` 或任何 Vim/Emacs 键位绑定。

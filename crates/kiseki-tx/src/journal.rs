@@ -38,6 +38,15 @@ pub struct JournalEntry {
     /// Path relative to the journal directory (`backups/0001-zshrc`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup: Option<PathBuf>,
+    /// Compare and restore just the visual keys owned by this transaction.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) apple_profile: Option<crate::apple_terminal::AppleProfileChange>,
+    /// This iTerm2 transaction verified provenance before backing up the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) iterm2_profile: Option<kiseki_compiler::iterm2::DynamicProfile>,
+    /// Only restore a removed Vim drop-in if the user has not reused its path.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub(crate) vim_unhook: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha256_before: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -150,15 +159,15 @@ pub fn build_manifest(
 
     // Deduplicate targets while remembering which adapter planned them and
     // whether any operation writes outside `generated/`.
-    let mut targets: Vec<(PathBuf, String, bool)> = Vec::new();
+    let mut targets = Vec::new();
     for plan in plans {
         for operation in &plan.operations {
             let target = crate::resolve_target(paths, operation);
             let is_host = operation.is_host_write();
-            if let Some(existing) = targets.iter_mut().find(|(path, _, _)| path == &target) {
+            if let Some(existing) = targets.iter_mut().find(|(path, _, _, _)| path == &target) {
                 existing.2 |= is_host;
             } else {
-                targets.push((target, plan.adapter.to_string(), is_host));
+                targets.push((target, plan.adapter.to_string(), is_host, operation));
             }
         }
     }
@@ -170,16 +179,25 @@ pub fn build_manifest(
     let mut backups_dir_created = false;
     let mut wrote_backup = false;
     let mut entries = Vec::new();
-    for (index, (target, adapter, is_host)) in targets.into_iter().enumerate() {
+    for (index, (target, adapter, is_host, operation)) in targets.into_iter().enumerate() {
         let regenerable = !is_host;
-        if regenerable && context.durability != Durability::Full {
+        let apple_profile = match operation {
+            FileOperation::AppleTerminalProfile { visual, .. } => {
+                Some(crate::apple_terminal::AppleProfileChange::prepare(platform, &target, visual.as_deref(), tx_id))
+            }
+            _ => None,
+        };
+        if apple_profile.is_some() || (regenerable && context.durability != Durability::Full) {
             let existed = platform.exists(&target);
             entries.push(JournalEntry {
                 target,
                 adapter,
                 existed,
-                regenerable: true,
+                regenerable,
                 backup: None,
+                apple_profile,
+                iterm2_profile: None,
+                vim_unhook: false,
                 sha256_before: None,
                 sha256_after: None,
                 notes: Vec::new(),
@@ -196,6 +214,23 @@ pub fn build_manifest(
                 (true, None)
             }
         };
+        // A skipped personal file must never become a rollback target either.
+        if let FileOperation::SyncITerm2Profile { profile, content, .. } = operation {
+            let eligible = match &bytes {
+                Some(bytes) => profile.owns(bytes) && crate::iterm2::recorded(platform, &target, bytes).unwrap_or(false),
+                None => !existed && content.is_some() && platform.inspect(&target) == kiseki_platform::PathKind::Missing,
+            };
+            if !eligible {
+                continue;
+            }
+        }
+        let sha256_before = bytes.as_deref().map(sha256_hex);
+        let vim_unhook = matches!(operation, FileOperation::RemoveInstalledVimColors { .. });
+        if let FileOperation::RemoveInstalledVimColors { sha256, .. } = operation {
+            if sha256_before.as_ref() != Some(sha256) || platform.inspect(&target).is_symlink() {
+                continue;
+            }
+        }
         let backup = if let Some(bytes) = bytes.as_ref() {
             if !backups_dir_created {
                 platform.create_dir_all(&backups_dir)?;
@@ -222,8 +257,17 @@ pub fn build_manifest(
             existed,
             regenerable,
             backup,
-            sha256_before: bytes.as_deref().map(sha256_hex),
-            sha256_after: None,
+            apple_profile: None,
+            iterm2_profile: match operation {
+                FileOperation::SyncITerm2Profile { profile, .. } => Some(*profile),
+                _ => None,
+            },
+            vim_unhook,
+            sha256_before,
+            sha256_after: match operation {
+                FileOperation::SyncITerm2Profile { content, .. } => content.as_ref().map(|s| sha256_hex(s.as_bytes())),
+                _ => None,
+            },
             notes,
         });
     }
@@ -297,12 +341,14 @@ pub fn finalize_manifest_with_durability(
     durability: Durability,
 ) -> Result<()> {
     for entry in &mut manifest.entries {
-        entry.sha256_after = platform
-            .read_bytes(&entry.target)
-            .ok()
-            .flatten()
-            .as_deref()
-            .map(sha256_hex);
+        if entry.iterm2_profile.is_none() && entry.apple_profile.is_none() {
+            entry.sha256_after = platform
+                .read_bytes(&entry.target)
+                .ok()
+                .flatten()
+                .as_deref()
+                .map(sha256_hex);
+        }
         for target in targets.iter().filter(|target| target.target == entry.target) {
             entry.notes.push(format!("{}: {}", target.status.as_str(), target.notes.join(", ")));
             if target.status == TargetStatus::RenderOnly {
@@ -347,6 +393,47 @@ pub fn restore_entry_with_artifacts(
     entry: &JournalEntry,
     artifacts: Option<&ArtifactMap>,
 ) -> Result<bool> {
+    if let Some(change) = &entry.apple_profile {
+        return change.rollback(platform, &entry.target);
+    }
+    if entry.vim_unhook && platform.inspect(&entry.target) != kiseki_platform::PathKind::Missing {
+        return Ok(false);
+    }
+    // Applies to older manifests too. A user may have taken over the host
+    // path since this transaction, including after uninstall removed it.
+    if entry.adapter == "iterm2" && !entry.regenerable {
+        // Pre-upgrade manifests only recorded the result at finalization.
+        if entry.iterm2_profile.is_none() {
+            let completed = if entry.sha256_after.is_none() {
+                entry.notes.contains(&format!("applied: removed {}", entry.target.display()))
+            } else {
+                entry.notes.iter().any(|note| note.starts_with("applied: "))
+            };
+            if !completed { return Ok(false); }
+        }
+        let kind = platform.inspect(&entry.target);
+        let current = platform.read_bytes(&entry.target)?;
+        if current.as_deref().map(sha256_hex) != entry.sha256_after
+            || (current.is_none() && kind != kiseki_platform::PathKind::Missing)
+            || (!entry.existed && kind.is_symlink()) {
+            return Ok(false);
+        }
+        if let Some(backup) = entry.backup_path(journal_dir) {
+            let bytes = platform.read_bytes(&backup)?.ok_or_else(|| KisekiError::State(format!("journal backup missing: {}", backup.display())))?;
+            if entry.sha256_before.as_ref() != Some(&sha256_hex(&bytes)) {
+                return Err(KisekiError::State(format!("iTerm2 backup changed / iTerm2 备份已更改 {}", backup.display())));
+            }
+            let owned = entry.iterm2_profile.is_some_and(|p| p.owns(&bytes));
+            crate::iterm2::replace(platform, &entry.target, current.as_deref(), &bytes, owned)?;
+            return Ok(true);
+        }
+        if !entry.existed && current.is_some() {
+            platform.remove_file(&entry.target)?;
+            crate::iterm2::record(platform, &entry.target, None, None)?;
+            return Ok(true);
+        }
+        return Ok(false);
+    }
     if let Some(backup) = entry.backup_path(journal_dir) {
         let Some(bytes) = platform.read_bytes(&backup)? else {
             return Err(KisekiError::State(format!(

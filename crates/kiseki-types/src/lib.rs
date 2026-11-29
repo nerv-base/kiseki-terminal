@@ -22,6 +22,9 @@ pub use i18n::{Lang, LangPreference, LocalizedText};
 pub use policy::{AgentSurfaceMode, Durability, PromptPolicy, ThemeCategory, KNOWN_CODING_AGENTS};
 pub use rendering::RenderingProfile;
 
+/// Default point-size multiplier for themes authored against Windows 96 DPI.
+pub const DEFAULT_MACOS_DPI_SCALE: f64 = 1.25;
+
 /// A validated lowercase kebab-case theme identifier (`^[a-z0-9][a-z0-9-]{1,47}$`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ThemeId(String);

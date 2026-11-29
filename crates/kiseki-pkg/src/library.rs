@@ -702,29 +702,28 @@ mod tests {
     fn loading_refreshes_an_outdated_official_pack_version() {
         let (_dir, platform) = platform();
         let library = ThemeLibrary::open(&platform, &[]);
-        let id = ThemeId::new("starlight-8bit").unwrap();
-        let first = library.load(&platform, &id).unwrap();
-
-        // Simulate an older 2.0.0 materialized copy on disk.
         let official = platform.paths().official_themes_dir();
+        library.materialize_official(&platform).unwrap();
+        // These versions shipped with a hard-coded crop in the HLSL template.
         platform
             .write_preserving_symlinks(
                 &official.join(".versions.json"),
-                br#"{"starlight-8bit":"2.0.0"}"#,
+                br#"{"kyoto-sakura":"2.0.3","shinkai-rain":"2.0.3","nerv-eva":"2.0.3","starlight-8bit":"2.1.1"}"#,
             )
             .unwrap();
-        let glsl_path = first.root.join("shaders/live.glsl");
-        platform
-            .write_preserving_symlinks(&glsl_path, b"// stale 2.0.0 shader\n")
-            .unwrap();
-
-        let refreshed = library.load(&platform, &id).unwrap();
-        assert!(
-            refreshed.glsl.as_deref().unwrap().contains("mainImage"),
-            "newer bundled version must overwrite stale official pack files"
-        );
-        let versions = std::fs::read_to_string(official.join(".versions.json")).unwrap();
-        assert!(versions.contains(bundled_theme("starlight-8bit").unwrap().version));
+        for theme in bundled_themes() {
+            let path = official.join(theme.id).join("shaders/live.hlsl");
+            let old_template = format!("// previous release\n{}", theme.hlsl().unwrap());
+            platform.write_preserving_symlinks(&path, old_template.as_bytes()).unwrap();
+            let refreshed = library.load(&platform, &ThemeId::new(theme.id).unwrap()).unwrap();
+            assert!(refreshed.hlsl.as_deref() == theme.hlsl(), "{} kept its old shader", theme.id);
+        }
+        let versions: BTreeMap<String, String> = serde_json::from_slice(
+            &std::fs::read(official.join(".versions.json")).unwrap(),
+        ).unwrap();
+        for theme in bundled_themes() {
+            assert_eq!(versions[theme.id], theme.version);
+        }
     }
 
     #[test]

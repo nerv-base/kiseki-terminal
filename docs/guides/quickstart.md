@@ -10,11 +10,12 @@
 
 ### 方式一：一键安装脚本（推荐，正式版 & Beta 均可用）
 
-安装脚本会自动完成 SHA-256 校验、自动识别系统语言，并按地区自动将中国大陆流量分流至 EdgeOne 加速节点、海外流量直连 Cloudflare R2：
+macOS / Linux 和 Windows 脚本都校验 SHA-256，并安装所选版本的工具与四族核心字体。默认使用 stable 渠道，首个 v2 正式版发布前选取测试版。可用 `KISEKI_CHANNEL=beta` 跟随测试版，或用 `KISEKI_VERSION` 指定发布标签。
 
 ```bash
 # macOS / Linux
 curl -fsSL https://kisekiterm.dev/install.sh | sh
+"$HOME/.local/bin/kiseki" init
 
 # 手动指定语言或跳过字体下载
 curl -fsSL https://kisekiterm.dev/install.sh | sh -s -- --lang zh --skip-fonts
@@ -23,18 +24,22 @@ curl -fsSL https://kisekiterm.dev/install.sh | sh -s -- --lang zh --skip-fonts
 ```powershell
 # Windows PowerShell 5.1 / 7+
 irm https://kisekiterm.dev/install.ps1 | iex
+kiseki init
 
 # 手动指定语言或国内镜像
 $env:KISEKI_LANG='zh'; $env:KISEKI_MIRROR='cn'; irm https://kisekiterm.dev/install.ps1 | iex
 ```
 
-### 方式二：Homebrew（macOS / Linux，正式版可用）
+Unix 安装器运行在子 Shell 中。当前终端可直接复制安装器输出的完整路径运行 `init`，自定义 `--install-dir` 时也适用。脚本会在 Zsh、Bash 或 Fish 启动文件中保存 PATH 配置，供新终端加载，每个终端只会在缺少该目录时将它加入 PATH。如遇只读文件或其他 Shell，请按输出提示手动添加安装目录。
+
+### 方式二：Homebrew（macOS / Linux）
 
 ```bash
 brew install nerv-base/tap/kiseki
+kiseki deps install --only-fonts
 ```
 
-Homebrew 会自动拉起 Oh My Posh、Fastfetch、Zsh 语法高亮与自动建议等外部工具。
+tap 通常随正式版更新，可能晚于独立脚本。Homebrew 安装 Oh My Posh、Fastfetch、Zsh 语法高亮与自动建议。第二条命令按 CLI 版本的依赖清单安装 JetBrains Mono Nerd Font、Departure Mono、Maple Mono 和 Fusion Pixel。
 
 ### 方式三：Cargo Binstall 或源码构建
 
@@ -53,6 +58,8 @@ cargo build --release -p kiseki-cli
 ---
 
 ## 2. 运行交互初始化向导
+
+PATH 已生效的终端可执行以下命令。刚运行 Unix 安装器的终端可使用上文的完整路径。
 
 ```bash
 kiseki init

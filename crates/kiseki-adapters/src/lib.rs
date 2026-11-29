@@ -171,6 +171,8 @@ pub enum FileOperation {
         begin: String,
         end: String,
     },
+    /// Merge the visual payload into the existing default profile, or restore our fields on uninstall.
+    AppleTerminalProfile { target: PathBuf, visual: Option<String> },
     /// Comment-preserving JSONC patch of a Windows Terminal settings file.
     PatchWindowsTerminal {
         target: PathBuf,
@@ -179,11 +181,19 @@ pub enum FileOperation {
     },
     /// Restore the values captured the first time we took over the file.
     RestoreWindowsTerminal { target: PathBuf, baseline: PathBuf },
+    /// Install/update (`Some`) or remove (`None`) a single managed iTerm2 profile.
+    SyncITerm2Profile {
+        target: PathBuf,
+        profile: kiseki_compiler::iterm2::DynamicProfile,
+        content: Option<String>,
+    },
     /// Write a Kiseki-owned drop-in file inside a host application directory
-    /// (for example iTerm2 DynamicProfiles or Helix/Zellij/bat/btop themes).
+    /// (for example Helix/Zellij/bat/btop themes).
     WriteHostFile { target: PathBuf, content: String },
     /// Remove a Kiseki-owned drop-in file during `uninstall`.
     RemoveHostFile { target: PathBuf },
+    /// Remove a Windows Vim drop-in only while it matches the recorded installation.
+    RemoveInstalledVimColors { target: PathBuf, sha256: String },
     /// Safely inject or update a `pcall(dofile, ...)` anchor before `return <ident>`
     /// in `wezterm.lua` (degrades to `RenderOnly` when structure is non-standard).
     PatchWezTermLua {
@@ -227,10 +237,17 @@ impl FileOperation {
             Self::WriteGenerated { relative, .. } => format!("generated/{relative}"),
             Self::UpsertMarkerBlock { target, .. } => format!("anchor:{}", target.display()),
             Self::RemoveMarkerBlock { target, .. } => format!("unanchor:{}", target.display()),
+            Self::AppleTerminalProfile { target, .. } => format!("terminal-profile:{}", target.display()),
             Self::PatchWindowsTerminal { target, .. } => format!("jsonc-patch:{}", target.display()),
             Self::RestoreWindowsTerminal { target, .. } => format!("jsonc-restore:{}", target.display()),
+            Self::SyncITerm2Profile { target, content, .. } => {
+                let action = if content.is_some() { "dropin" } else { "remove-dropin" };
+                format!("{action}:{}", target.display())
+            }
             Self::WriteHostFile { target, .. } => format!("dropin:{}", target.display()),
-            Self::RemoveHostFile { target } => format!("remove-dropin:{}", target.display()),
+            Self::RemoveHostFile { target } | Self::RemoveInstalledVimColors { target, .. } => {
+                format!("remove-dropin:{}", target.display())
+            }
             Self::PatchWezTermLua { target, .. } => format!("wezterm-patch:{}", target.display()),
             Self::PatchAlacrittyToml { target, .. } => format!("alacritty-patch:{}", target.display()),
             Self::UnhookAlacrittyToml { target, .. } => format!("alacritty-unhook:{}", target.display()),
@@ -318,6 +335,9 @@ pub struct AdapterPlan {
     pub operations: Vec<FileOperation>,
     /// True when host writes were downgraded; generated files are still written.
     pub render_only: bool,
+    /// When a known host has no identifiable configuration path, its generated
+    /// artifact reports this reason instead of claiming a successful host apply.
+    pub unresolved_host: Option<&'static str>,
     pub diagnostics: DiagnosticReport,
 }
 
@@ -327,6 +347,7 @@ impl AdapterPlan {
             adapter,
             operations: Vec::new(),
             render_only: false,
+            unresolved_host: None,
             diagnostics: DiagnosticReport::new(),
         }
     }

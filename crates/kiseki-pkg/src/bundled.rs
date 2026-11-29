@@ -105,7 +105,7 @@ const NERV_EVA_FILES: &[BundledFile] = &[
 
 const NERV_EVA: BundledTheme = BundledTheme {
     id: "nerv-eva",
-    version: "2.0.3",
+    version: "2.0.4",
     name: "NERV UNIT-02",
     tagline: "特務機関 NERV 弐号機 · 战术蓝图暗红橙",
     tagline_en: "NERV UNIT-02 · Tactical crimson-amber HUD & MAGI scanlines",
@@ -138,7 +138,7 @@ const KYOTO_SAKURA_FILES: &[BundledFile] = &[
 
 const KYOTO_SAKURA: BundledTheme = BundledTheme {
     id: "kyoto-sakura",
-    version: "2.0.3",
+    version: "2.0.4",
     name: "Kyoto Sakura",
     tagline: "夜樱绘卷 · 和风月夜神社与垂枝樱",
     tagline_en: "Moonlit Kyoto Shrine · Weeping sakura petals & drifting fireflies",
@@ -171,7 +171,7 @@ const SHINKAI_RAIN_FILES: &[BundledFile] = &[
 
 const SHINKAI_RAIN: BundledTheme = BundledTheme {
     id: "shinkai-rain",
-    version: "2.0.3",
+    version: "2.0.4",
     name: "Shinkai Rain",
     tagline: "言叶之雨 · 新海诚东京雨夜电影感",
     tagline_en: "Tokyo Rainy Night · Cinematic parallax rain, ripples & warm bokeh",
@@ -207,7 +207,7 @@ const STARLIGHT_8BIT_FILES: &[BundledFile] = &[
 
 const STARLIGHT_8BIT: BundledTheme = BundledTheme {
     id: "starlight-8bit",
-    version: "2.1.1",
+    version: "2.1.2",
     name: "Starlight 8-Bit",
     tagline: "星屑 8-Bit · 复古二次元像素夜空",
     tagline_en: "Starlight 8-Bit · Retro anime pixel night sky & shooting stars",

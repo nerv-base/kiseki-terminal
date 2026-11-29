@@ -15,7 +15,7 @@ use crate::marker::{find_marker_block, remove_marker_block, upsert_marker_block}
 pub fn render(
     theme: &ResolvedTheme,
     font_families: &[String],
-    macos_font_scale: bool,
+    macos_font_scale: impl Into<crate::MacOsFontScale>,
 ) -> String {
     let palette = &theme.palette;
     let ansi = &palette.ansi;
@@ -67,11 +67,7 @@ pub fn render(
     if !font_families.is_empty() || theme.typography.size_pt.is_some() {
         out.push_str("\n[font]\n");
         if let Some(size) = theme.typography.size_pt {
-            let effective = if macos_font_scale {
-                (size * 1.25 * 2.0).round() / 2.0
-            } else {
-                size
-            };
+            let effective = macos_font_scale.into().points(size);
             out.push_str(&format!("size = {effective:.2}\n"));
         }
         if let Some(primary) = font_families.first() {

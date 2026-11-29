@@ -502,8 +502,11 @@ try {
     $segments = @($userPath -split ';' | Where-Object { $_ -ne '' })
     if ($segments -notcontains $InstallDir) {
         [Environment]::SetEnvironmentVariable('Path', (($segments + $InstallDir) -join ';'), 'User')
-        $env:Path = "$env:Path;$InstallDir"
         Write-Host (Msg "added_path" @($okMark, $InstallDir)) -ForegroundColor Green
+    }
+    # A previously opened PowerShell can still have an older PATH than the user registry.
+    if (($env:Path -split ';') -notcontains $InstallDir) {
+        $env:Path = "$InstallDir;$env:Path"
     }
 
     if ($releaseAvailable) {

@@ -191,6 +191,7 @@ Kiseki 采用**上层二元分类 + 底层多 Agent 原生编译**：你只需�
 - 辅助函数：
   - `kiseki_bg_mask(term, uv)`：区分纯背景区域与文字字形，防止光效糊掉代码
   - `kiseki_narrow_factor(res)`：在窄分屏时平滑淡出右侧立绘与特效
+  - HLSL 的 `kiseki_wallpaper_uv(uv, screenSize, imgSize, coverage, texelPerPx)` 根据主题的 `wallpaper.fit` 和 `wallpaper.alignment` 返回采样坐标。两个尺寸都使用大于零的像素数。壁纸不透明度乘以输出的 `coverage` 即可保留 `contain` 的留白。省略配置时沿用 Windows Terminal 默认的 `cover` 和 `center`。
 
 ### `naga` 校验与 TDR 安全红线
 

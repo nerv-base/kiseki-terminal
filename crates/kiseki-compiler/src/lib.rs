@@ -33,8 +33,37 @@ pub use artifact::names as artifact_names;
 pub use shell::ShellKind;
 pub use windows_terminal::{WtAgentProfilePayload, WtVisualPayload};
 
+/// Optional CoreText point-size conversion for a theme's default font.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct MacOsFontScale(Option<f64>);
+
+impl MacOsFontScale {
+    fn points(self, size: f64) -> f64 {
+        self.0.map_or(size, |scale| (size * scale * 2.0).round() / 2.0)
+    }
+}
+
+impl From<Option<f64>> for MacOsFontScale {
+    fn from(scale: Option<f64>) -> Self {
+        Self(scale.map(|value| {
+            if value.is_finite() && value > 0.0 {
+                value
+            } else {
+                kiseki_types::DEFAULT_MACOS_DPI_SCALE
+            }
+        }))
+    }
+}
+
+// Existing compiler callers can still opt into the default conversion with `true`.
+impl From<bool> for MacOsFontScale {
+    fn from(enabled: bool) -> Self {
+        Self(enabled.then_some(kiseki_types::DEFAULT_MACOS_DPI_SCALE))
+    }
+}
+
 /// Everything outside the theme that affects the compiled bytes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CompileOptions {
     /// `<kiseki_config>`; generated files reference it with absolute paths.
     pub config_dir: PathBuf,
@@ -57,10 +86,8 @@ pub struct CompileOptions {
     /// Concrete font families to write into terminal configs. Empty means
     /// "use the theme's declared families verbatim".
     pub font_families: Vec<String>,
-    /// Scale theme default DirectWrite point size (~96 DPI) to macOS CoreText
-    /// (~72 DPI, 1.25x rounded to 0.5pt) when the user did not explicitly
-    /// override font size.
-    pub macos_font_scale: bool,
+    /// Scale theme default point sizes to macOS CoreText, rounded to 0.5pt.
+    pub macos_font_scale: MacOsFontScale,
     /// Skip redundant `naga` validation inside `compile` when the caller
     /// already validated the exact `(theme, profile)` shader templates.
     pub skip_shader_validation: bool,
@@ -91,7 +118,7 @@ impl CompileOptions {
             prompt_policy: PromptPolicy::ManagedTemplate,
             aliases: false,
             font_families: Vec::new(),
-            macos_font_scale: false,
+            macos_font_scale: MacOsFontScale::default(),
             skip_shader_validation: false,
             agent_theme_root: None,
             agent_atmosphere_dir: None,
@@ -131,8 +158,8 @@ impl CompileOptions {
         self
     }
 
-    pub fn with_macos_font_scale(mut self, enabled: bool) -> Self {
-        self.macos_font_scale = enabled;
+    pub fn with_macos_font_scale(mut self, scale: impl Into<MacOsFontScale>) -> Self {
+        self.macos_font_scale = scale.into();
         self
     }
 
@@ -412,9 +439,9 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
     diagnostics.extend(alacritty::lint(&alacritty));
     artifacts.insert(artifact::names::ALACRITTY_TOML, alacritty)?;
 
-    let apple_terminal = apple_terminal::render(theme, &families, options.macos_font_scale);
+    let apple_terminal = apple_terminal::render(theme, &families, options.macos_font_scale)?;
     diagnostics.extend(apple_terminal::lint(&apple_terminal));
-    artifacts.insert(artifact::names::APPLE_TERMINAL_SCRIPT, apple_terminal)?;
+    artifacts.insert(artifact::names::APPLE_TERMINAL_VISUAL, apple_terminal)?;
 
     let payload = windows_terminal::build(
         theme,

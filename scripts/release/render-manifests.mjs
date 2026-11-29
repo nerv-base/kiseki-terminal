@@ -122,6 +122,8 @@ ${blocks.join("\n\n")}
 
   def caveats
     <<~EOS
+      Install the four core font families for your user:
+        kiseki deps install --only-fonts
       Run the interactive setup wizard to attach Kiseki to your terminal and shell:
         kiseki init
     EOS

@@ -211,6 +211,9 @@ pub enum AgentCommand {
         #[arg(long)]
         pid: Option<u32>,
     },
+    /// Internal: decode a shell hook's session ledger from stdin into one PID per line.
+    #[command(hide = true)]
+    SessionPids,
     /// Internal: release a Coding Agent session lease and restore the terminal theme when the last session exits.
     #[command(hide = true)]
     Leave {
@@ -887,6 +890,10 @@ fn run_tracked(cli: Cli, ui: Ui) -> (Result<()>, bool) {
             Command::Status
         }
     });
+    // The shell already captured the ledger. Decoding it needs no host or theme state.
+    if matches!(command, Command::Agent(AgentArgs { command: AgentCommand::SessionPids })) {
+        return (print_agent_session_pids(), false);
+    }
     // Rescue, update, and dependency diagnostics can start even when state is unparseable.
     let rescue = matches!(
         command,
@@ -928,6 +935,20 @@ fn run_tracked(cli: Cli, ui: Ui) -> (Result<()>, bool) {
         Command::Fetch => app.fetch(),
     };
     (result, app.json_emitted)
+}
+
+fn print_agent_session_pids() -> Result<()> {
+    let snapshot = std::io::read_to_string(std::io::stdin().lock())?;
+    let doc: agent_switch::AgentSessionsFile = serde_json::from_str(&snapshot)?;
+    // Unix signal zero accepts process groups as well. Only pass strictly positive
+    // process IDs through to the shell, after validating the entire document.
+    if doc.sessions.iter().all(|lease| (1..=i32::MAX as u32).contains(&lease.pid)) {
+        let mut stdout = std::io::stdout().lock();
+        for lease in doc.sessions {
+            writeln!(stdout, "{}", lease.pid)?;
+        }
+    }
+    Ok(())
 }
 
 struct App {
@@ -1305,7 +1326,7 @@ impl App {
             .with_prompt_policy(self.config.prompt_policy)
             .with_aliases(self.config.shell_aliases)
             .with_font_families(families)
-            .with_macos_font_scale(macos_font_scale)
+            .with_macos_font_scale(macos_font_scale.then_some(self.config.dpi_scale))
             .with_atmosphere_dir(atmosphere_dir)
             .with_overrides_dir(overrides_dir)
             .with_skip_shader_validation(skip_shader_validation)
@@ -1420,22 +1441,19 @@ impl App {
         }
         options.require_all_targets = require_all_targets;
         let manager = TransactionManager::new(&self.platform, AdapterRegistry::standard());
-        let report = manager.apply(kiseki_tx::ApplyRequest {
-            theme: &theme,
-            artifacts: &output.artifacts,
-            state_before,
-            state_after,
-            env: self.env(),
-            options,
-        })?;
-        let blocked = require_all_targets
-            && report.targets.iter().any(|target| match target.status {
-                TargetStatus::Failed | TargetStatus::RolledBack => true,
-                TargetStatus::RenderOnly => !report.render_only,
-                TargetStatus::Applied | TargetStatus::Skipped | TargetStatus::DryRun => false,
-            });
+        let report = manager.apply_with_post_commit(
+            kiseki_tx::ApplyRequest {
+                theme: &theme,
+                artifacts: &output.artifacts,
+                state_before,
+                state_after,
+                env: self.env(),
+                options,
+            },
+            || agent_switch::reset_after_terminal_apply(&self.platform, &self.paths),
+        )?;
+        let blocked = require_all_targets && report.has_blocking_targets();
         if !self.dry_run && !blocked {
-            let _ = agent_switch::reset_after_terminal_apply(&self.platform, &self.paths);
             self.state = Some(report.state.clone());
         }
         if !self.config.render_only && !self.render_only && !self.dry_run {
@@ -1903,14 +1921,10 @@ impl App {
                 };
                 self.ui.info(&note);
             }
-            let has_problem = report
-                .targets
-                .iter()
-                .any(|t| matches!(t.status, TargetStatus::Failed | TargetStatus::RolledBack));
             let interactive_showcase = !self.dry_run
-                && !self.render_only
+                && !report.render_only
                 && !self.ui.quiet()
-                && !has_problem
+                && !report.has_blocking_targets()
                 && std::io::stdout().is_terminal()
                 && self.platform.env_var("KISEKI_NO_FETCH").as_deref() != Some("1");
             if interactive_showcase {
@@ -1925,8 +1939,9 @@ impl App {
             } else {
                 self.ui.use_report(&report, &resolved, self.dry_run);
             }
+            self.print_adapter_hints(&report);
         }
-        Ok(())
+        check_apply_results(&report, self.ui.lang())
     }
 
     // --------------------------------------------------------------- agent
@@ -2206,6 +2221,12 @@ impl App {
 
     fn agent(&mut self, args: AgentArgs) -> Result<()> {
         let lang = self.ui.lang();
+        if self.render_only && matches!(args.command, AgentCommand::Enter { .. } | AgentCommand::Leave { .. }) {
+            if self.json {
+                self.emit_json(json!({ "action": "noop", "reason": "render-only" }));
+            }
+            return Ok(());
+        }
         match args.command {
             AgentCommand::Targets(target_args) => {
                 let detected = self.detect_agent_adapters();
@@ -2495,7 +2516,7 @@ impl App {
                         let enable = matches!(mode.as_str(), "on" | "enable" | "true");
                         self.config.agent_auto_switch = enable;
                         self.save_config()?;
-                        if !enable && !self.dry_run {
+                        if !enable && !self.dry_run && !self.render_only {
                             let _ = agent_switch::leave_session(
                                 &self.platform,
                                 &self.paths,
@@ -2635,6 +2656,7 @@ impl App {
                     }
                 }
             }
+            AgentCommand::SessionPids => unreachable!("session-pids is dispatched before host detection"),
             AgentCommand::Enter { agent, pid } => {
                 let state = self.state_or_initial();
                 let agent_name = agent.as_deref().unwrap_or("agent");
@@ -2977,8 +2999,11 @@ impl App {
             }));
         } else {
             self.ui.compose(&report.state);
+            if report.has_blocking_targets() {
+                self.ui.partial_apply(&report);
+            }
         }
-        Ok(())
+        check_apply_results(&report, self.ui.lang())
     }
 
     fn profile_command(&mut self, profile: Option<String>) -> Result<()> {
@@ -3046,8 +3071,7 @@ impl App {
             Lang::Zh => format!("渲染档位：{}", ui::profile_label_for(profile, lang)),
             Lang::En => format!("Render profile: {}", ui::profile_label_for(profile, lang)),
         };
-        self.after_simple(&report, &label);
-        Ok(())
+        self.after_simple(&report, &label)
     }
 
     fn live(&mut self, action: Option<String>) -> Result<()> {
@@ -3116,8 +3140,7 @@ impl App {
                 Lang::En => format!("Live shader: on ({})", ui::profile_label_for(target, lang)),
             }
         };
-        self.after_simple(&report, &label);
-        Ok(())
+        self.after_simple(&report, &label)
     }
 
     fn bg(&mut self, value: String) -> Result<()> {
@@ -3159,8 +3182,7 @@ impl App {
         let profile = state.rendering.profile;
         let loaded = self.load_theme_for_profile(&id, profile)?;
         let report = self.apply(&loaded, state, profile, "bg", None, false)?;
-        self.after_simple(&report, &bg_label);
-        Ok(())
+        self.after_simple(&report, &bg_label)
     }
 
     fn font(&mut self, args: FontArgs) -> Result<()> {
@@ -3231,11 +3253,27 @@ impl App {
         let profile = state.rendering.profile;
         let loaded = self.load_theme_for_profile(&id, profile)?;
         let report = self.apply(&loaded, state, profile, "font", None, false)?;
-        self.after_simple(&report, &font_label);
-        Ok(())
+        self.after_simple(&report, &font_label)
     }
 
-    fn after_simple(&mut self, report: &TransactionReport, summary: &str) {
+    fn print_adapter_hints(&self, report: &TransactionReport) {
+        for diagnostic in report.diagnostics.iter() {
+            match diagnostic.code.as_str() {
+                "adapter.wt.ambiguous-channel" => self.ui.warn(self.ui.lang().pick(
+                    "无法识别当前 Windows Terminal 渠道。请将 KISEKI_WT_SETTINGS 设为目标 settings.json 的路径。",
+                    "Windows Terminal channel could not be identified. Set KISEKI_WT_SETTINGS to the desired settings.json path.",
+                )),
+                "adapter.lazygit.include" => {
+                    if let Some(hint) = &diagnostic.hint {
+                        self.ui.info(hint);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn after_simple(&mut self, report: &TransactionReport, summary: &str) -> Result<()> {
         if self.json {
             self.emit_json(transaction_json(report));
         } else if self.dry_run {
@@ -3253,10 +3291,19 @@ impl App {
             };
             self.ui.info(&msg);
         } else {
-            self.ui
-                .success(&format!("{summary} · {}", report.state.active_theme));
+            let summary = format!("{summary} · {}", report.state.active_theme);
+            if report.has_blocking_targets() {
+                self.ui.info(&summary);
+                self.ui.partial_apply(report);
+            } else {
+                self.ui.success(&summary);
+            }
             self.ui.print_reloads(report);
         }
+        if !self.json {
+            self.print_adapter_hints(report);
+        }
+        check_apply_results(report, self.ui.lang())
     }
 
     // ---------------------------------------------------------------- init
@@ -3434,8 +3481,9 @@ impl App {
                 current_exe.as_deref(),
                 &probes,
             );
+            self.print_adapter_hints(&report);
         }
-        Ok(())
+        check_apply_results(&report, self.ui.lang())
     }
 
     // -------------------------------------------------------------- doctor
@@ -4229,13 +4277,7 @@ impl App {
         let blocking: Vec<String> = report
             .targets
             .iter()
-            .filter(|target| match target.status {
-                TargetStatus::Failed | TargetStatus::RolledBack => true,
-                // In an intentional render-only transaction the host was never
-                // mounted, so its render-only downgrade is not a stale shader.
-                TargetStatus::RenderOnly => !report.render_only,
-                TargetStatus::Applied | TargetStatus::Skipped | TargetStatus::DryRun => false,
-            })
+            .filter(|target| target.status.blocks_recovery(report.render_only))
             .map(|target| format!("{} ({})", target.target.display(), target.status.as_str()))
             .collect();
         if self.json {
@@ -6101,6 +6143,30 @@ fn theme_json(theme: &ResolvedTheme) -> serde_json::Value {
         "foreground": theme.palette.text.primary.to_hex(),
         "accent": theme.palette.accents.primary.to_hex(),
     })
+}
+
+fn check_apply_results(report: &TransactionReport, lang: Lang) -> Result<()> {
+    let failures: Vec<_> = report
+        .targets
+        .iter()
+        .filter(|target| target.status.is_failure())
+        .map(|target| {
+            format!(
+                "{} ({}): {}",
+                target.target.display(),
+                target.status.as_str(),
+                target.notes.join(", ")
+            )
+        })
+        .collect();
+    if failures.is_empty() {
+        return Ok(());
+    }
+    Err(KisekiError::other(format!(
+        "{}: {}",
+        lang.pick("部分目标写入失败", "could not apply every target"),
+        failures.join("; ")
+    )))
 }
 
 fn transaction_json(report: &TransactionReport) -> serde_json::Value {

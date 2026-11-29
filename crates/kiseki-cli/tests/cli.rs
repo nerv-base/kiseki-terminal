@@ -11,6 +11,13 @@ use std::process::{Command, Output};
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "cli/agent_channels.rs"]
+mod agent_channels;
+
+#[cfg(unix)]
+#[path = "cli/shell_hooks.rs"]
+mod shell_hooks;
+
 struct Sandbox {
     dir: TempDir,
 }
@@ -21,6 +28,12 @@ impl Sandbox {
         let home = dir.path().join("home");
         fs::create_dir_all(&home).unwrap();
         fs::create_dir_all(home.join(".config")).unwrap();
+        #[cfg(unix)]
+        {
+            // A fixture reload must never signal the desktop or another test's Ghostty validator.
+            std::fs::create_dir_all(dir.path().join("bin")).unwrap();
+            std::os::unix::fs::symlink("/usr/bin/false", dir.path().join("bin/pkill")).unwrap();
+        }
         fs::write(home.join(".zshrc"), "# user zshrc\nalias ll='ls -l'\n").unwrap();
         fs::write(home.join("ghostty-config"), "# user ghostty\nfont-size = 12\n").unwrap();
         fs::write(
@@ -45,9 +58,14 @@ impl Sandbox {
 
     fn command(&self) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_kiseki"));
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        #[cfg(unix)]
+        let path = std::env::join_paths(
+            std::iter::once(self.dir.path().join("bin")).chain(std::env::split_paths(&path)),
+        ).unwrap();
         command
             .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .env("PATH", path)
             .env("HOME", self.home())
             .env("TEMP", self.dir.path())
             .env("TMP", self.dir.path())
@@ -91,6 +109,185 @@ impl Sandbox {
                 String::from_utf8_lossy(&output.stdout)
             )
         })
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apple_fixture(path: &Path, action: &str) -> Value {
+    let out = Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", include_str!("fixtures/apple-terminal.js")])
+        .arg(path).arg(action).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_terminal_profiles_survive_apply_user_edits_rollback_and_uninstall() {
+    let sandbox = Sandbox::new();
+    let prefs = sandbox.path("Library/Preferences/com.apple.Terminal.plist");
+    fs::create_dir_all(prefs.parent().unwrap()).unwrap();
+    let source = sandbox.path("terminal-profile-source.plist");
+    std::os::unix::fs::symlink(&source, &prefs).unwrap();
+    let fixture = |action| apple_fixture(&source, action);
+    fixture("seed");
+    let original = fixture("read");
+    for flag in ["--dry-run", "--render-only"] {
+        sandbox.run_ok(&["use", "nerv-eva", "--only", "apple-terminal", flag]);
+        assert_eq!(fixture("read"), original);
+    }
+    let active = sandbox.command().env("TERM_PROGRAM", "Apple_Terminal").args(["use", "nerv-eva"]).output().unwrap();
+    assert!(active.status.success(), "{}", String::from_utf8_lossy(&active.stderr));
+    let applied = fixture("read");
+    let palette: Value = serde_json::from_slice(&fs::read(sandbox.kiseki_home().join("generated/apple-terminal.json")).unwrap()).unwrap();
+    assert_eq!(applied["ansi"].as_array().unwrap().len(), 16);
+    assert_eq!(applied["ansi"].to_string().to_lowercase(), palette["ansi"].to_string().to_lowercase());
+    assert_eq!(applied["size"].as_f64(), palette["fontSize"].as_f64());
+    for key in ["tabs", "selected", "startup", "command", "buildKeys", "buildCommand"] {
+        assert_eq!(applied[key], original[key], "changed {key}");
+    }
+    fixture("edit");
+    sandbox.run_ok(&["rollback", "--quiet"]);
+    let edited = fixture("read");
+    assert_eq!(edited["background"], "original");
+    assert_eq!(edited["ansi"], original["ansi"]);
+    assert_eq!(edited["text"], "#0000ff");
+    assert_eq!(edited["command"], "echo changed later");
+    sandbox.run_ok(&["use", "nerv-eva", "--only", "apple-terminal"]);
+    fixture("edit");
+    sandbox.run_ok(&["use", "nerv-eva", "--only", "apple-terminal"]);
+    assert_eq!(fixture("read")["text"], "#0000ff");
+    fixture("switch");
+    sandbox.run_ok(&["use", "nerv-eva", "--only", "apple-terminal"]);
+    let uninstall = sandbox.json(&["uninstall", "--json"]);
+    assert_eq!(uninstall["incomplete"], false);
+    let mut expected = edited;
+    expected["selected"] = "Build SSH".into();
+    assert_eq!(fixture("read"), expected);
+    let receipt: Value = serde_json::from_slice(&fs::read(sandbox.kiseki_home().join("data/apple-terminal-profile.json")).unwrap()).unwrap();
+    assert!(receipt["profiles"].as_object().unwrap().is_empty());
+    sandbox.run_ok(&["rollback", "--quiet"]);
+    // This manual color equaled the original. Uninstall did not write it, so
+    // reversing the uninstall must also leave it alone.
+    assert_eq!(fixture("read")["text"], "#0000ff");
+    sandbox.run_ok(&["uninstall"]);
+    assert_eq!(fixture("read"), expected);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_terminal_releases_observed_user_changes_until_uninstall() {
+    let sandbox = Sandbox::new();
+    let prefs = sandbox.path("Library/Preferences/com.apple.Terminal.plist");
+    fs::create_dir_all(prefs.parent().unwrap()).unwrap();
+    apple_fixture(&prefs, "seed");
+    let apply = |theme| sandbox.run_ok(&["use", theme, "--only", "apple-terminal"]);
+    apply("nerv-eva");
+    let color = apple_fixture(&prefs, "read")["text"].as_str().unwrap().to_owned();
+    apple_fixture(&prefs, "edit");
+    apply("kyoto-sakura");
+    assert_eq!(apple_fixture(&prefs, "read")["text"], "#0000ff");
+    sandbox.run_ok(&["rollback", "--quiet"]);
+    apple_fixture(&prefs, &color);
+    apply("kyoto-sakura");
+    assert_eq!(apple_fixture(&prefs, "read")["text"], color);
+    sandbox.run_ok(&["uninstall"]);
+    assert_eq!(apple_fixture(&prefs, "read")["text"], color);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_terminal_stale_install_and_uninstall_journals_leave_reinstall_alone() {
+    let sandbox = Sandbox::new();
+    let prefs = sandbox.path("Library/Preferences/com.apple.Terminal.plist");
+    fs::create_dir_all(prefs.parent().unwrap()).unwrap();
+    apple_fixture(&prefs, "seed");
+    let original = apple_fixture(&prefs, "read");
+    let apply = || sandbox.json(&["use", "nerv-eva", "--only", "apple-terminal", "--json"]);
+    let uninstall = || sandbox.json(&["uninstall", "--json"]);
+    let install_tx = apply()["txId"].as_str().unwrap().to_owned();
+    let unhook_tx = uninstall()["transaction"]["txId"].as_str().unwrap().to_owned();
+    apply();
+    let applied = apple_fixture(&prefs, "read");
+    let receipt_path = sandbox.kiseki_home().join("data/apple-terminal-profile.json");
+    let receipt = fs::read(&receipt_path).unwrap();
+    sandbox.run_ok(&["rollback", &install_tx]);
+    assert_eq!(apple_fixture(&prefs, "read"), applied);
+    assert_eq!(fs::read(&receipt_path).unwrap(), receipt);
+    uninstall();
+    let inactive_receipt = fs::read(&receipt_path).ok();
+    sandbox.run_ok(&["rollback", &unhook_tx]);
+    assert_eq!(apple_fixture(&prefs, "read"), original);
+    assert_eq!(fs::read(&receipt_path).ok(), inactive_receipt);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_terminal_unhook_identifies_the_original_preference_source() {
+    let sandbox = Sandbox::new();
+    let prefs = sandbox.path("Library/Preferences/com.apple.Terminal.plist");
+    fs::create_dir_all(prefs.parent().unwrap()).unwrap();
+    let first = sandbox.path("first.plist");
+    let second = sandbox.path("second.plist");
+    apple_fixture(&first, "seed");
+    let original = apple_fixture(&first, "read");
+    std::os::unix::fs::symlink(&first, &prefs).unwrap();
+    sandbox.run_ok(&["use", "nerv-eva", "--only", "apple-terminal"]);
+    fs::copy(&first, &second).unwrap();
+    let applied = apple_fixture(&second, "read");
+    fs::remove_file(&prefs).unwrap();
+    std::os::unix::fs::symlink(&second, &prefs).unwrap();
+    assert_eq!(sandbox.json(&["uninstall", "--json"])["incomplete"], true);
+    assert_eq!(apple_fixture(&second, "read"), applied);
+    fs::remove_file(&prefs).unwrap();
+    std::os::unix::fs::symlink(&first, &prefs).unwrap();
+    assert_eq!(sandbox.json(&["uninstall", "--json"])["incomplete"], false);
+    assert_eq!(apple_fixture(&first, "read"), original);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn apple_terminal_invalid_preferences_preserve_recovery_and_other_targets() {
+    let sandbox = Sandbox::new();
+    let prefs = sandbox.path("Library/Preferences/com.apple.Terminal.plist");
+    fs::create_dir_all(prefs.parent().unwrap()).unwrap();
+    fs::write(&prefs, "not a plist").unwrap();
+    let report = sandbox.json(&["use", "nerv-eva", "--only", "apple-terminal,ghostty", "--json"]);
+    let targets = report["targets"].as_array().unwrap();
+    assert!(targets.iter().any(|t| t["adapter"] == "apple-terminal" && t["status"] == "render-only"));
+    assert!(targets.iter().any(|t| t["adapter"] == "ghostty" && t["status"] == "applied"));
+    assert_eq!(fs::read(&prefs).unwrap(), b"not a plist");
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_fix_keeps_live_lock_with_empty_path() {
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(sandbox.kiseki_home()).unwrap();
+    let lock = sandbox.kiseki_home().join(".lock");
+    fs::write(&lock, format!("pid={}\n", std::process::id())).unwrap();
+    let output = sandbox.command().env("PATH", "").args(["doctor", "--fix"]).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(lock.exists(), "doctor removed a lock held by this test process");
+}
+
+#[test]
+fn uninstall_restores_each_managed_windows_terminal_channel() {
+    let sandbox = Sandbox::new();
+    let stable = sandbox.path("stable.json");
+    let preview = sandbox.path("preview.json");
+    for (path, size) in [(&stable, 19), (&preview, 23)] {
+        fs::write(path, format!(r#"{{"profiles":{{"defaults":{{"font":{{"size":{size}}}}}}}}}"#)).unwrap();
+    }
+    for path in [&stable, &preview, &stable] {
+        let output = sandbox.command().env("KISEKI_WT_SETTINGS", path)
+            .args(["use", "nerv-eva", "--only", "windows-terminal"]).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    }
+    sandbox.run_ok(&["uninstall"]);
+    for (path, size) in [(&stable, 19), (&preview, 23)] {
+        let settings: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(settings["profiles"]["defaults"]["font"]["size"], size, "{}", path.display());
     }
 }
 
@@ -222,6 +419,39 @@ fn render_only_use_compiles_every_artifact_without_touching_hosts() {
     assert_eq!(status["state"]["activeTheme"], "nerv-eva");
     assert_eq!(status["theme"]["id"], "nerv-eva");
     assert!(status["artifacts"].as_array().unwrap().iter().any(|value| value == "shaders/active.glsl"));
+}
+
+#[test]
+fn configured_dpi_scale_reaches_terminal_and_agent_font_artifacts() {
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(sandbox.kiseki_home()).unwrap();
+    fs::write(sandbox.kiseki_home().join("config.toml"), "dpiScale = 1.5\n").unwrap();
+    sandbox.run_ok(&["use", "kyoto-sakura", "--render-only", "--quiet"]);
+    let generated = sandbox.kiseki_home().join("generated");
+    let expected = if cfg!(target_os = "macos") { 18 } else { 12 };
+    for (artifact, field) in [
+        ("ghostty.conf", "font-size = "),
+        ("agents/ghostty.conf", "font-size = "),
+        ("kitty.conf", "font_size "),
+        ("wezterm.lua", "config.font_size = "),
+        ("alacritty.toml", "size = "),
+    ] {
+        let content = fs::read_to_string(generated.join(artifact)).unwrap();
+        let size = content.lines().find_map(|line| line.trim().strip_prefix(field)).unwrap();
+        assert_eq!(size.parse::<f64>().unwrap(), f64::from(expected), "{artifact}");
+    }
+    let json = |name: &str| -> Value {
+        serde_json::from_slice(&fs::read(generated.join(name)).unwrap()).unwrap()
+    };
+    let iterm = json("iterm2-dynamic-profile.json");
+    assert!(iterm["Profiles"][0]["Normal Font"].as_str().unwrap().ends_with(&format!(" {expected}")));
+    assert_eq!(json("apple-terminal.json")["fontSize"], f64::from(expected));
+    let wt = json("wt-visual.json");
+    assert_eq!(wt["defaults"]["font"]["size"], 12.0);
+
+    sandbox.run_ok(&["font", "JetBrainsMono Nerd Font", "13", "--render-only", "--quiet"]);
+    let explicit = fs::read_to_string(generated.join("ghostty.conf")).unwrap();
+    assert!(explicit.contains("font-size = 13.00"));
 }
 
 #[test]
@@ -1132,6 +1362,155 @@ fn json_startup_errors_emit_an_error_document() {
     );
 }
 
+fn powershell_sandbox() -> Sandbox {
+    let sandbox = Sandbox::new();
+    fs::create_dir_all(sandbox.kiseki_home()).unwrap();
+    fs::write(sandbox.kiseki_home().join("config.toml"), "enabledAdapters = [\"pwsh\"]\n").unwrap();
+    sandbox
+}
+
+#[test]
+fn powershell_profile_round_trips_original_bytes() {
+    for (bom, original) in [
+        (&b"\xff\xfe"[..], "# 用户 🐈\r\n$hostName = '私用'\r\n\r\n"),
+        (&b"\xff\xfe"[..], "# 用户 🐈\r\n$hostName = '私用'"),
+        (&b"\xff\xfe"[..], ""),
+        (&b"\xfe\xff"[..], "# 私用\r# EOF\r"),
+        (&b"\xef\xbb\xbf"[..], ""),
+        (&b"\xef\xbb\xbf"[..], "# 私用\n\n\n"),
+        (&b""[..], "# 私用\n# EOF"),
+    ] {
+        let sandbox = powershell_sandbox();
+        let path = sandbox.path("profile.ps1");
+        let encode = |text: &str| {
+            let mut bytes = bom.to_vec();
+            match bom {
+                b"\xff\xfe" => bytes.extend(text.encode_utf16().flat_map(u16::to_le_bytes)),
+                b"\xfe\xff" => bytes.extend(text.encode_utf16().flat_map(u16::to_be_bytes)),
+                _ => bytes.extend_from_slice(text.as_bytes()),
+            }
+            bytes
+        };
+        let original_bytes = encode(original);
+        fs::write(&path, &original_bytes).unwrap();
+        let apply = || {
+            let report = sandbox.json(&["use", "nerv-eva", "--only", "pwsh", "--json"]);
+            let target = report["targets"].as_array().unwrap().iter()
+                .find(|target| target["target"] == path.to_str().unwrap()).unwrap();
+            assert_eq!(target["status"], "applied", "{target}");
+            fs::read(&path).unwrap()
+        };
+        sandbox.run_ok(&["init", "--non-interactive", "--quiet"]);
+        let installed = fs::read(&path).unwrap();
+        assert!(installed.starts_with(&original_bytes));
+        let bytes = &installed[bom.len()..];
+        let text = if matches!(bom, b"\xff\xfe" | b"\xfe\xff") {
+            let decode = if bom == b"\xff\xfe" { u16::from_le_bytes } else { u16::from_be_bytes };
+            let units: Vec<_> = bytes.chunks_exact(2)
+                .map(|pair| decode([pair[0], pair[1]])).collect();
+            String::from_utf16(&units).unwrap()
+        } else {
+            String::from_utf8(bytes.to_vec()).unwrap()
+        };
+        assert_eq!(text.matches("# >>> kiseki >>>").count(), 1);
+        if original.contains("\r\n") {
+            assert!(!text.replace("\r\n", "").contains('\n'));
+        } else if original.contains('\r') {
+            assert!(!text.contains('\n'));
+        }
+        sandbox.run_ok(&["rollback", "--quiet"]);
+        assert_eq!(fs::read(&path).unwrap(), original_bytes);
+        assert_eq!(apply(), installed, "reinstall must retain the original encoding");
+        assert_eq!(apply(), installed, "reapplying must be byte-idempotent");
+        sandbox.run_ok(&["uninstall", "--quiet"]);
+        assert_eq!(fs::read(path).unwrap(), original_bytes, "{original:?}");
+    }
+}
+
+#[test]
+fn powershell_profile_decode_failure_is_reported_by_apply_commands() {
+    let sandbox = powershell_sandbox();
+    let path = sandbox.path("profile.ps1");
+    let malformed = [0xff, 0xfe, 0x00, 0xd8]; // unpaired UTF-16 high surrogate
+    fs::write(&path, malformed).unwrap();
+    for args in [
+        vec!["init", "--non-interactive", "--json"],
+        vec!["use", "nerv-eva", "--only", "pwsh", "--json"],
+        vec!["profile", "static", "--json"],
+        vec!["live", "off", "--json"],
+        vec!["bg", "reset", "--json"],
+        vec!["font", "reset", "--json"],
+        vec!["compose", "--reset", "--json"],
+    ] {
+        let output = sandbox.run(&args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let json: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let report = json.get("transaction").unwrap_or(&json);
+        let target = report["targets"].as_array().unwrap().iter()
+            .find(|target| target["target"] == path.to_str().unwrap()).unwrap();
+        assert!(matches!(target["status"].as_str(), Some("failed" | "rolled-back")), "{target}");
+        assert!(target["notes"].to_string().contains("UTF-16"), "{target}");
+        assert_eq!(fs::read(&path).unwrap(), malformed);
+    }
+
+    let ambiguous = b"#\0p\0s\0"; // UTF-16-looking data without a BOM is also valid UTF-8.
+    fs::write(&path, ambiguous).unwrap();
+    let output = sandbox.run(&["use", "nerv-eva", "--only", "pwsh", "--json"]);
+    assert_eq!(output.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(report["targets"].as_array().unwrap().iter().any(|target| {
+        target["target"] == path.to_str().unwrap() && target["notes"].to_string().contains("BOM")
+    }));
+    assert_eq!(fs::read(&path).unwrap(), ambiguous);
+}
+
+#[test]
+fn powershell_profile_read_only_downgrade_and_safe_recovery_exit_codes() {
+    let sandbox = powershell_sandbox();
+    let path = sandbox.path("profile.ps1");
+    let original = b"# personal\r\n";
+    fs::write(&path, original).unwrap();
+    let writable = fs::metadata(&path).unwrap().permissions();
+    let mut read_only = writable.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&path, read_only).unwrap();
+
+    let init = sandbox.run_ok(&["init", "--non-interactive"]);
+    let summary = String::from_utf8(init.stdout).unwrap();
+    assert!(summary.contains("Setup Partially Complete"), "{summary}");
+    assert!(summary.contains("profile.ps1"), "{summary}");
+    let partial = sandbox.run_ok(&["profile", "static"]);
+    assert!(String::from_utf8_lossy(&partial.stderr).contains("Partially applied"));
+    assert!(String::from_utf8_lossy(&partial.stdout).contains("profile.ps1"));
+    let applied = sandbox.json(&["use", "nerv-eva", "--profile", "balanced", "--json"]);
+    let path_str = path.to_str().unwrap();
+    let hosts = applied["targets"].as_array().unwrap();
+    assert!(hosts.iter().any(|t| t["target"] == path_str && t["status"] == "render-only"));
+    let state = sandbox.kiseki_home().join("state.json");
+    let gen = sandbox.kiseki_home().join("state.gen");
+    let state_before = fs::read(&state).unwrap();
+    let gen_before = fs::read(&gen).unwrap();
+
+    let blocked = sandbox.run(&["recover", "--safe", "--json"]);
+    assert_eq!(blocked.status.code(), Some(1));
+    let json: Value = serde_json::from_slice(&blocked.stdout).unwrap();
+    assert_eq!(json["ok"], false);
+    assert_eq!(json["blockingTargets"], serde_json::json!([format!("{path_str} (render-only)")]));
+    assert!(json["transaction"]["reload"].as_array().unwrap().is_empty());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert_eq!(fs::read(state).unwrap(), state_before);
+    assert_eq!(fs::read(gen).unwrap(), gen_before);
+
+    let render_only = sandbox.json(&["recover", "--safe", "--render-only", "--json"]);
+    assert_eq!(render_only["ok"], true);
+    assert!(render_only["blockingTargets"].as_array().unwrap().is_empty());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    fs::set_permissions(&path, writable).unwrap();
+    let retried = sandbox.json(&["recover", "--safe", "--json"]);
+    assert_eq!(retried["ok"], true);
+    assert!(fs::read_to_string(path).unwrap().contains("# >>> kiseki >>>"));
+}
+
 #[test]
 fn powershell_completions_are_pure_ascii_for_ps51() {
     let sandbox = Sandbox::new();
@@ -1480,7 +1859,7 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
             "agents/wt-profile.json",
             "agents/wt-visual.json",
             "alacritty.toml",
-            "apple-terminal.applescript",
+            "apple-terminal.json",
             "bat/Kiseki.tmTheme",
             "btop/kiseki.theme",
             "delta.gitconfig",
@@ -2647,6 +3026,133 @@ fn coding_agent_phase2_pi_gemini_crush_agy_profile_and_phase3_import_end_to_end(
     assert_eq!(imported_cc["valid"], true, "{imported_cc}");
     assert_eq!(imported_cc["id"], "amber-dusk");
     assert_eq!(imported_cc["surfaceMode"], "transparent");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn iterm2_unreadable_files_block_recovery_and_purge_but_allow_retry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let sandbox = Sandbox::new();
+    let root = sandbox.kiseki_home();
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("config.toml"), "enabledAdapters = [\"iterm2\", \"pwsh\"]\n").unwrap();
+    fs::create_dir_all(sandbox.home().join("Library/Application Support/iTerm2")).unwrap();
+    // The explicit Active path can legitimately use the usual Agent filename.
+    let host = sandbox.path("kiseki-agent.json");
+    let cli = |args: &[&str]| sandbox.command().env("KISEKI_ITERM2_DYNAMIC_PROFILE", &host)
+        .args(args).arg("--json").output().unwrap();
+    let installed = cli(&["use", "kyoto-sakura", "--target", "terminal"]);
+    assert!(installed.status.success());
+    assert!(host.exists());
+    let receipt = root.join("data/iterm2-profiles").join(kiseki_tx::sha256_hex(host.as_os_str().as_encoded_bytes()));
+    let good_receipt = fs::read(&receipt).unwrap();
+    fs::write(&receipt, "{").unwrap();
+    let out = cli(&["use", "nerv-eva", "--only", "iterm2,pwsh"]);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let targets = report["targets"].as_array().unwrap();
+    assert!(targets.iter().any(|t| t["adapter"] == "pwsh" && t["status"] == "applied"));
+    assert!(targets.iter().any(|t| t["adapter"] == "iterm2" && t["status"] == "render-only"));
+    fs::write(&receipt, good_receipt).unwrap();
+
+    let pid = std::process::id().to_string();
+    assert!(cli(&["use", "starlight-8bit", "--target", "agent"]).status.success());
+    assert!(cli(&["agent", "enter", "--agent", "pi", "--pid", &pid]).status.success());
+    let leases = root.join("agent-sessions.json");
+    let backup = root.join("agent-switch-restore/iterm2-terminal.json");
+    let restore_data = fs::read(&backup).unwrap();
+    for path in [&host, &backup] {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o200)).unwrap();
+        if fs::read(path).is_err() {
+            assert!(!cli(&["agent", "leave", "--pid", &pid]).status.success());
+            assert!(leases.exists());
+            assert!(backup.exists());
+        }
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    assert!(cli(&["agent", "leave", "--pid", &pid]).status.success());
+    assert_eq!(fs::read(&host).unwrap(), restore_data);
+    assert!(!leases.exists());
+
+    fs::set_permissions(&host, fs::Permissions::from_mode(0o200)).unwrap();
+    if fs::read(&host).is_err() { // Root may read a write-only file.
+        assert!(!cli(&["recover", "--safe"]).status.success());
+        let out = cli(&["uninstall", "--purge"]);
+        let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["incomplete"], true);
+        assert_eq!(report["purged"], false);
+        assert!(root.join("generated").is_dir());
+        assert!(receipt.exists());
+    }
+    fs::set_permissions(&host, fs::Permissions::from_mode(0o600)).unwrap();
+    let out = cli(&["uninstall", "--purge"]);
+    let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["incomplete"], false);
+    assert!(!host.exists());
+}
+
+#[test]
+fn agent_leave_restores_filtered_terminal_apply_in_iterm2_and_wezterm() {
+    check_filtered_terminal_apply(false);
+}
+
+#[test]
+fn agent_prune_restores_filtered_terminal_apply_in_iterm2_and_wezterm() {
+    check_filtered_terminal_apply(true);
+}
+
+fn check_filtered_terminal_apply(prune: bool) {
+    let sandbox = Sandbox::new();
+    let config_dir = sandbox.kiseki_home();
+    fs::create_dir_all(&config_dir).unwrap();
+    fs::write(config_dir.join("config.toml"),
+        "enabledAdapters = [\"iterm2\", \"wezterm\", \"pwsh\"]\nagentTargets = []\n").unwrap();
+    let iterm_profile = sandbox.path("kiseki-terminal.json");
+    let wezterm_host = sandbox.path("wezterm.lua");
+    let wezterm_live = config_dir.join("generated/wezterm.lua");
+    fs::write(&wezterm_host, "local config = {}\nreturn config\n").unwrap();
+    let cli = |args: &[&str]| {
+        let output = sandbox.command()
+            .env("KISEKI_ITERM2_DYNAMIC_PROFILE", &iterm_profile)
+            .env("KISEKI_WEZTERM_CONFIG", &wezterm_host)
+            .args(args).arg("--json").output().unwrap();
+        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let profile = || serde_json::from_slice::<Value>(&fs::read(&iterm_profile).unwrap()).unwrap()["Profiles"][0].clone();
+    cli(&["use", "kyoto-sakura", "--target", "terminal", "--only", "wezterm,pwsh"]);
+    // Seed an existing managed host profile with its own parent on every test OS.
+    let raw = fs::read_to_string(config_dir.join("generated/iterm2-dynamic-profile.json")).unwrap();
+    let base = kiseki_compiler::iterm2::with_parent_name(&raw, "My Work Profile").unwrap();
+    let paths = kiseki_platform::KisekiPaths::new(&config_dir, config_dir.join("cache"), config_dir.join("data"));
+    let platform = kiseki_platform::SystemPlatform::new(paths);
+    kiseki_tx::iterm2::replace(&platform, &iterm_profile, None, base.as_bytes(), true).unwrap();
+    cli(&["use", "starlight-8bit", "--target", "agent"]);
+    let pid = if prune {
+        let mut child = sandbox.command().arg("--version").stdout(std::process::Stdio::null()).spawn().unwrap();
+        let pid = child.id();
+        assert!(child.wait().unwrap().success());
+        pid
+    } else {
+        std::process::id()
+    }.to_string();
+    cli(&["agent", "enter", "--agent", "pi", "--pid", &pid]);
+    assert_eq!(profile()["Tags"][1], "starlight-8bit");
+    assert!(fs::read_to_string(&wezterm_live).unwrap().contains("starlight-8bit"));
+
+    cli(&["use", "nerv-eva", "--target", "terminal", "--only", "pwsh"]);
+    assert_eq!(profile()["Tags"][1], "starlight-8bit");
+    let latest_wezterm = fs::read_to_string(&wezterm_live).unwrap();
+    assert!(latest_wezterm.contains("nerv-eva"));
+    let left = if prune {
+        cli(&["agent", "leave", "--prune"])
+    } else {
+        cli(&["agent", "leave", "--pid", &pid])
+    };
+    assert_eq!(left["themeId"], "nerv-eva");
+    assert_eq!(profile()["Tags"][1], "nerv-eva");
+    assert_eq!(profile()["Dynamic Profile Parent Name"], "My Work Profile");
+    assert_eq!(fs::read_to_string(&wezterm_live).unwrap(), latest_wezterm);
 }
 
 #[test]

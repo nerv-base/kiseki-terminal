@@ -13,6 +13,8 @@ pub mod ghostty;
 pub mod lock;
 pub mod paths;
 pub mod platform;
+#[cfg(any(windows, test))]
+mod windows_terminal;
 
 pub use env::{
     capture_env, detect, detect_current, detect_system_lang, detect_system_lang_explicit,

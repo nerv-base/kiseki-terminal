@@ -193,6 +193,11 @@ mod tests {
         for (id, manifest, tokens, glsl, hlsl) in fixtures {
             let theme = pack(manifest, tokens);
             let diagnostics = check_shader_parity(&theme, glsl, hlsl);
+            let live = crate::hlsl::compile_hlsl_for(&theme, hlsl);
+            assert!(
+                live.source.contains("imgUV = kiseki_wallpaper_uv(uv, texSize, imgSize,"),
+                "{id} bypasses the theme wallpaper geometry"
+            );
             assert!(
                 diagnostics.is_empty(),
                 "{id} has shader parity warnings: {diagnostics:#?}"

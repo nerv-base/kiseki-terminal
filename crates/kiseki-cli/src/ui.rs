@@ -245,16 +245,19 @@ impl Ui {
             return;
         }
         let swatch = swatch_from_resolved(theme);
+        let partial = report.has_blocking_targets();
         let verb = if dry_run {
             self.lang
                 .pick("预览变更（未写入）", "Dry-run preview (not written)")
+        } else if partial {
+            self.lang.pick("部分目标已应用", "Partially applied")
         } else {
             self.lang.pick("已切换至", "Switched to")
         };
         println!();
         println!(
             "{} {} {} {}  {}",
-            self.green("✓"),
+            if partial { self.yellow("!") } else { self.green("✓") },
             verb,
             self.paint_rgb(swatch.accent, &theme.name, true),
             self.dim(&format!(
@@ -1722,7 +1725,12 @@ impl Ui {
         let lang = self.lang;
         let swatch = theme.map(swatch_from_resolved);
         self.banner(swatch.as_ref());
-        self.header(lang.pick("初始化完成", "Setup Complete"));
+        let partial = report.is_some_and(TransactionReport::has_blocking_targets);
+        self.header(if partial {
+            lang.pick("初始化部分完成", "Setup Partially Complete")
+        } else {
+            lang.pick("初始化完成", "Setup Complete")
+        });
         self.kv(
             lang.pick("首发主题", "Starter Theme"),
             &theme
@@ -1772,37 +1780,23 @@ impl Ui {
         }
         println!();
         if !on_path {
-            if cfg!(windows) {
-                self.warn(lang.pick(
-                    "当前 `kiseki` 尚未加入 PATH（直接输入 `kiseki` 可能无法识别）",
-                    "`kiseki` is not on your PATH yet (typing `kiseki` may not be recognized)",
-                ));
-                if let Some(dir) = current_exe.and_then(|exe| exe.parent()) {
-                    println!(
-                        "    {}  {}",
-                        self.dim(lang.pick(
-                            "临时加入当前会话 PATH:",
-                            "Add to current session PATH:",
-                        )),
-                        self.accent(&format!("$env:Path += ';{}'", dir.display()))
-                    );
-                }
-            } else {
-                self.warn(lang.pick(
-                    "当前 `kiseki` 尚未加入 PATH（所以直接输入 `kiseki` 会提示 command not found）",
-                    "`kiseki` is not on your PATH yet (running `kiseki` directly will report command not found)",
-                ));
-                if let Some(exe) = current_exe {
-                    println!(
-                        "    {}  {}",
-                        self.dim(lang.pick("安装到 ~/.local/bin:", "Link into ~/.local/bin:")),
-                        self.accent(&format!("ln -sf \"{}\" ~/.local/bin/kiseki", exe.display()))
-                    );
-                }
+            self.warn(lang.pick(
+                "请新开终端以加载 PATH。如果仍找不到 `kiseki`，请将其安装目录加入 PATH。",
+                "Open a new terminal to load PATH. If `kiseki` is still unavailable, add its installation directory to PATH.",
+            ));
+            if let Some(dir) = current_exe.and_then(|exe| exe.parent()) {
+                self.kv(
+                    lang.pick("安装目录", "Installation directory"),
+                    &dir.display().to_string(),
+                );
             }
             println!();
         }
-        self.success(lang.pick("准备就绪！常用指令：", "Ready! Common commands:"));
+        if partial {
+            self.info(lang.pick("常用指令", "Common commands"));
+        } else {
+            self.success(lang.pick("准备就绪！常用指令：", "Ready! Common commands:"));
+        }
         println!(
             "    {}  {}",
             self.accent("kiseki pick"),
@@ -1821,19 +1815,14 @@ impl Ui {
             self.accent("kiseki rollback"),
             self.dim(lang.pick("一键回滚到上一次快照", "Roll back to the previous snapshot"))
         );
-        if !config.render_only {
-            let reload_hint = if cfg!(windows) {
-                lang.pick(
-                    "提示：当前终端执行 `. $PROFILE` 或新开标签页后，Prompt 与环境变量立即生效",
-                    "Tip: run `. $PROFILE` or open a new tab so Prompt and env vars take effect",
-                )
-            } else {
-                lang.pick(
-                    "提示：当前终端执行 `source ~/.zshrc` 或新开标签页后，Prompt 与环境变量立即生效",
-                    "Tip: run `source ~/.zshrc` or open a new tab so Prompt and env vars take effect",
-                )
-            };
-            println!("  {}", self.dim(reload_hint));
+        if on_path && !config.render_only && !partial {
+            println!(
+                "  {}",
+                self.dim(lang.pick(
+                    "请新开终端以加载 Shell 配置。",
+                    "Open a new terminal to load the shell configuration.",
+                ))
+            );
         }
         self.deps(deps);
     }
@@ -1860,6 +1849,13 @@ impl Ui {
                 (other, _) => other,
             };
             println!("  {} {:<16} {}", self.cyan("↻"), adapter, self.dim(pretty));
+        }
+    }
+
+    pub fn partial_apply(&self, report: &TransactionReport) {
+        if !self.quiet {
+            self.warn(self.lang.pick("部分目标已应用", "Partially applied"));
+            self.print_targets(report, None);
         }
     }
 

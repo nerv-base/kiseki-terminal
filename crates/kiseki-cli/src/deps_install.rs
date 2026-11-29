@@ -240,7 +240,20 @@ struct PlannedJob {
     /// True if already verified on disk and `!force`.
     up_to_date: bool,
     /// Existing verified files when `up_to_date` is true.
-    existing_files: Vec<PathBuf>,
+    existing_files: Vec<VerifiedFile>,
+}
+
+#[derive(Debug, Clone)]
+struct VerifiedFile {
+    path: PathBuf,
+    // A cached Windows font can live in a numbered slot after a locked-file update.
+    canonical_path: PathBuf,
+}
+
+impl PlannedJob {
+    fn existing_paths(&self) -> Vec<PathBuf> {
+        self.existing_files.iter().map(|f| f.path.clone()).collect()
+    }
 }
 
 /// Summary returned by [`auto_install_theme_fonts`] after installing a community theme.
@@ -592,7 +605,7 @@ pub fn install_dependencies(
                 },
                 bytes: 0,
                 mirror: None,
-                files: job.existing_files.clone(),
+                files: job.existing_paths(),
                 error: None,
             })
             .collect();
@@ -621,8 +634,16 @@ pub fn install_dependencies(
     // Best-effort deferred cleanup of previously locked font files superseded
     // via Windows side-by-side slots in earlier runs.
     if let Some(ref fdir) = font_dir {
-        let registered = query_windows_hkcu_font_paths(platform);
-        reconcile_stale_fonts(&receipts_dir, fdir, &[], &[], &registered);
+        if stale_fonts_manifest_path(&receipts_dir).is_file() {
+            if let Some(registered) = query_windows_hkcu_font_paths(platform) {
+                let active: Vec<_> = jobs
+                    .iter()
+                    .filter(|job| job.row.kind.is_font())
+                    .flat_map(PlannedJob::existing_paths)
+                    .collect();
+                reconcile_stale_fonts(&receipts_dir, fdir, &[], &active, &registered);
+            }
+        }
     }
 
     let concurrency = options.concurrency.clamp(1, MAX_CONCURRENCY);
@@ -683,7 +704,7 @@ pub fn install_dependencies(
                     status: "up-to-date".to_string(),
                     bytes: 0,
                     mirror: None,
-                    files: job.existing_files.clone(),
+                    files: job.existing_paths(),
                     error: None,
                 });
             }
@@ -842,7 +863,7 @@ pub fn install_dependencies(
         }
     });
 
-    let items: Vec<DepItemOutcome> = outcomes
+    let mut items: Vec<DepItemOutcome> = outcomes
         .lock()
         .unwrap()
         .iter_mut()
@@ -850,7 +871,11 @@ pub fn install_dependencies(
         .collect();
 
     // Post-parallel serialized finalization (OFL license, fc-cache, Windows registry).
-    let installed_font_files = newly_installed_fonts.lock().unwrap().clone();
+    let installed_font_files = fonts_for_finalization(
+        platform.os(),
+        &jobs,
+        newly_installed_fonts.lock().unwrap().clone(),
+    );
     let any_font_ready = wants_fonts
         && items
             .iter()
@@ -863,12 +888,26 @@ pub fn install_dependencies(
         }
     }
 
+    let mut fonts_changed = installed_font_files.iter().any(|file| file.written_on_disk);
     if !installed_font_files.is_empty() {
         if let Some(ref fdir) = font_dir {
-            if let Some(warn) =
-                finalize_platform_fonts(platform, fdir, &installed_font_files, options.force, lang)
-            {
-                warnings.push(warn);
+            match finalize_platform_fonts(
+                platform,
+                fdir,
+                &installed_font_files,
+                options.force,
+                lang,
+            ) {
+                Ok(result) => {
+                    fonts_changed |= result.changed;
+                    warnings.extend(record_font_failures(
+                        &mut items,
+                        &result.failures,
+                        &receipts_dir,
+                        lang,
+                    ));
+                }
+                Err(warning) => warnings.push(warning),
             }
             let newly_superseded: Vec<PathBuf> = installed_font_files
                 .iter()
@@ -879,14 +918,15 @@ pub fn install_dependencies(
                 .map(|f| f.path.clone())
                 .collect();
             if !newly_superseded.is_empty() {
-                let registered = query_windows_hkcu_font_paths(platform);
-                reconcile_stale_fonts(
-                    &receipts_dir,
-                    fdir,
-                    &newly_superseded,
-                    &active_installed,
-                    &registered,
-                );
+                if let Some(registered) = query_windows_hkcu_font_paths(platform) {
+                    reconcile_stale_fonts(
+                        &receipts_dir,
+                        fdir,
+                        &newly_superseded,
+                        &active_installed,
+                        &registered,
+                    );
+                }
             }
             let slot_used_names: Vec<String> = installed_font_files
                 .iter()
@@ -913,6 +953,8 @@ pub fn install_dependencies(
                 });
             }
         }
+    }
+    if fonts_changed {
         // Invalidate persisted font scan cache so subsequent `kiseki fonts status`
         // and `kiseki use` immediately see newly installed families.
         let _ = platform.remove_file(&paths.cache_dir().join("font-cache.json"));
@@ -1454,7 +1496,13 @@ fn plan_catalog_font_jobs(
                 candidates,
                 font_pattern: None,
                 up_to_date: ready,
-                existing_files: matched.into_iter().collect(),
+                existing_files: matched
+                    .map(|path| VerifiedFile {
+                        path,
+                        canonical_path: dest_file,
+                    })
+                    .into_iter()
+                    .collect(),
             });
         } else {
             let pattern = entry
@@ -1621,7 +1669,14 @@ fn plan_jobs(
                     is_executable_file(&dest)
                         && sha256_file(&dest).is_ok_and(|h| h == row.sha256)
                 };
-                let files = if ready { vec![dest] } else { Vec::new() };
+                let files = if ready {
+                    vec![VerifiedFile {
+                        path: dest.clone(),
+                        canonical_path: dest,
+                    }]
+                } else {
+                    Vec::new()
+                };
                 (None, ready, files)
             }
             DepKind::FontRaw => {
@@ -1636,7 +1691,13 @@ fn plan_jobs(
                     find_matching_font_slot(&dest, &[row.sha256.as_str()])
                 };
                 let ready = matched.is_some();
-                let files = matched.into_iter().collect();
+                let files = matched
+                    .map(|path| VerifiedFile {
+                        path,
+                        canonical_path: dest,
+                    })
+                    .into_iter()
+                    .collect();
                 (None, ready, files)
             }
             DepKind::FontZip => {
@@ -2272,7 +2333,6 @@ fn install_zip_font_asset(
         .map_err(|e| KisekiError::other(format!("invalid font zip for `{}`: {e}", job.id)))?;
 
     let mut installed_files = Vec::new();
-    let mut installed_names = Vec::new();
     let mut seen_names = BTreeSet::new();
     let mut total_extracted: u64 = 0;
 
@@ -2333,13 +2393,6 @@ fn install_zip_font_asset(
         let dest = font_dir.join(&base_name);
         let installed = install_font_file(&staged_face, &dest, lang)?;
         let _ = fs::remove_file(&staged_face);
-        let actual_name = installed
-            .path
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or(&base_name)
-            .to_string();
-        installed_names.push(actual_name);
         installed_files.push(installed);
     }
 
@@ -2350,7 +2403,13 @@ fn install_zip_font_asset(
         )));
     }
 
-    write_font_zip_receipt(receipts_dir, &job.id, verified_sha256, &installed_names, job_dir)?;
+    write_font_zip_receipt(
+        receipts_dir,
+        &job.id,
+        verified_sha256,
+        &installed_files,
+        job_dir,
+    )?;
     Ok(installed_files)
 }
 
@@ -2379,7 +2438,7 @@ fn check_font_zip_receipt(
     family_id: &str,
     expected_sha256: &str,
     font_dir: &Path,
-) -> (bool, Vec<PathBuf>) {
+) -> (bool, Vec<VerifiedFile>) {
     check_font_zip_receipt_any(receipts_dir, family_id, &[expected_sha256], font_dir)
 }
 
@@ -2388,13 +2447,14 @@ fn check_font_zip_receipt_any(
     family_id: &str,
     accepted_sha256s: &[&str],
     font_dir: &Path,
-) -> (bool, Vec<PathBuf>) {
+) -> (bool, Vec<VerifiedFile>) {
     let receipt_path = font_zip_receipt_path(receipts_dir, family_id);
     let Ok(raw) = fs::read_to_string(&receipt_path) else {
         return (false, Vec::new());
     };
     let mut matched_hash = false;
     let mut files = Vec::new();
+    let mut canonical_name = None;
     for line in raw.lines() {
         let trimmed = line.trim();
         if let Some(hash) = trimmed.strip_prefix("sha256:") {
@@ -2402,9 +2462,18 @@ fn check_font_zip_receipt_any(
             if accepted_sha256s.contains(&h) {
                 matched_hash = true;
             }
+        } else if let Some(name) = trimmed.strip_prefix("canonical:") {
+            canonical_name = Some(name);
         } else if let Some(fname) = trimmed.strip_prefix("file:") {
             let fname = fname.trim();
-            if !is_safe_font_filename(fname) {
+            // Older receipts have only the actual filename. Even a numbered slot can
+            // be registered by its real path without guessing another face's name.
+            let canonical = canonical_name.take().unwrap_or(fname);
+            if !is_safe_font_filename(fname)
+                || !is_font_extension(fname)
+                || !is_safe_font_filename(canonical)
+                || !is_font_extension(canonical)
+            {
                 return (false, Vec::new());
             }
             let p = font_dir.join(fname);
@@ -2414,7 +2483,14 @@ fn check_font_zip_receipt_any(
             if !exists_non_empty {
                 return (false, Vec::new());
             }
-            files.push(p);
+            let canonical_path = font_dir.join(canonical);
+            if p != canonical_path && !font_slot_candidates(&canonical_path).contains(&p) {
+                return (false, Vec::new());
+            }
+            files.push(VerifiedFile {
+                path: p,
+                canonical_path,
+            });
         }
     }
     if matched_hash && !files.is_empty() {
@@ -2428,14 +2504,25 @@ fn write_font_zip_receipt(
     receipts_dir: &Path,
     family_id: &str,
     sha256: &str,
-    file_names: &[String],
+    files: &[InstalledFontFile],
     job_dir: &Path,
 ) -> Result<()> {
     let mut body = format!("sha256:{sha256}\n");
-    for name in file_names {
-        body.push_str("file:");
-        body.push_str(name);
-        body.push('\n');
+    for file in files {
+        if file.path != file.canonical_path {
+            let canonical = file
+                .canonical_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .ok_or_else(|| KisekiError::other("invalid canonical font name"))?;
+            body.push_str(&format!("canonical:{canonical}\n"));
+        }
+        let name = file
+            .path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| KisekiError::other("invalid installed font name"))?;
+        body.push_str(&format!("file:{name}\n"));
     }
     let tmp = job_dir.join(format!("font-{family_id}.receipt"));
     fs::write(&tmp, body)
@@ -2464,19 +2551,94 @@ fn download_ofl_license(mirrors: &[String], dest: &Path, timeouts: IoTimeouts) -
     Err(KisekiError::other("OFL license unavailable"))
 }
 
+fn fonts_for_finalization(
+    os: OsKind,
+    jobs: &[PlannedJob],
+    mut installed: Vec<InstalledFontFile>,
+) -> Vec<InstalledFontFile> {
+    if os == OsKind::Windows {
+        for job in jobs.iter().filter(|j| j.up_to_date && j.row.kind.is_font()) {
+            installed.extend(job.existing_files.iter().map(|file| InstalledFontFile {
+                path: file.path.clone(),
+                canonical_path: file.canonical_path.clone(),
+                superseded_paths: Vec::new(),
+                written_on_disk: false,
+                used_side_by_side_slot: false,
+            }));
+        }
+    }
+    installed
+}
+
+#[derive(Default)]
+struct FontFinalization {
+    changed: bool,
+    failures: BTreeMap<PathBuf, FontRegistrationError>,
+}
+
+#[derive(Debug)]
+#[cfg_attr(not(windows), allow(dead_code))]
+enum FontRegistrationError {
+    Activation,
+    Registry(String),
+}
+
+fn record_font_failures(
+    items: &mut [DepItemOutcome],
+    failures: &BTreeMap<PathBuf, FontRegistrationError>,
+    receipts_dir: &Path,
+    lang: Lang,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for item in items {
+        let mut errors = Vec::new();
+        let mut retry_archive = false;
+        for path in &item.files {
+            let Some(error) = failures.get(path) else {
+                continue;
+            };
+            let detail = match error {
+                FontRegistrationError::Activation => {
+                    retry_archive = true;
+                    "AddFontResourceW returned 0"
+                }
+                FontRegistrationError::Registry(message) => message,
+            };
+            errors.push(format!("{} ({detail})", path.display()));
+        }
+        if errors.is_empty() {
+            continue;
+        }
+        // ZIP receipts verify the archive, but an extracted face may have been
+        // damaged afterwards. Re-extract only this family on the next attempt.
+        if retry_archive && item.kind == DepKind::FontZip.as_str() {
+            let _ = fs::remove_file(font_zip_receipt_path(receipts_dir, &item.id));
+        }
+        let message = format!(
+            "{} {}",
+            lang.pick("字体注册失败：", "Font registration failed:"),
+            errors.join(", ")
+        );
+        item.status = "failed".into();
+        item.error = Some(message.clone());
+        warnings.push(message);
+    }
+    warnings
+}
+
 fn finalize_platform_fonts(
     platform: &dyn Platform,
     font_dir: &Path,
     installed_files: &[InstalledFontFile],
     force_refresh: bool,
     lang: Lang,
-) -> Option<String> {
+) -> std::result::Result<FontFinalization, String> {
     match platform.os() {
-        OsKind::MacOs => None,
+        OsKind::MacOs => Ok(FontFinalization::default()),
         OsKind::Linux => {
             if platform.env_var("KISEKI_FONT_DIR").is_some() {
                 // Hermetic test override: avoid polluting host fontconfig cache.
-                return None;
+                return Ok(FontFinalization::default());
             }
             let status = std::process::Command::new("fc-cache")
                 .arg("-f")
@@ -2485,8 +2647,8 @@ fn finalize_platform_fonts(
                 .stderr(std::process::Stdio::null())
                 .status();
             match status {
-                Ok(s) if s.success() => None,
-                _ => Some(
+                Ok(s) if s.success() => Ok(FontFinalization { changed: true, ..Default::default() }),
+                _ => Err(
                     lang.pick(
                         "无法刷新字体缓存，可手动运行 `fc-cache -f`。",
                         "Could not refresh font cache; run `fc-cache -f` manually.",
@@ -2497,20 +2659,17 @@ fn finalize_platform_fonts(
         }
         OsKind::Windows => {
             if platform.env_var("KISEKI_FONT_DIR").is_some() {
-                return None;
+                return Ok(FontFinalization::default());
             }
             #[cfg(windows)]
             {
-                if let Err(err) = register_windows_fonts(installed_files, force_refresh) {
-                    return Some(match lang {
-                        Lang::Zh => format!("部分字体注册失败: {err}"),
-                        Lang::En => format!("Failed to register some fonts: {err}"),
-                    });
-                }
+                Ok(register_windows_fonts(installed_files, force_refresh))
             }
             #[cfg(not(windows))]
-            let _ = (installed_files, force_refresh, lang);
-            None
+            {
+                let _ = (installed_files, force_refresh);
+                Ok(FontFinalization::default())
+            }
         }
     }
 }
@@ -2701,16 +2860,15 @@ fn plan_windows_font_registry_ops(
 
         if entry.written_on_disk || force_refresh || has_stale_reg {
             for &(existing_name, existing_val) in &matched {
-                if seen_deletes.insert(existing_name.to_ascii_lowercase()) {
+                let old_name = existing_name.to_ascii_lowercase();
+                if old_name != norm_name && seen_deletes.insert(old_name) {
                     plan.delete_value_names.push(existing_name.to_string());
                 }
                 let val_low = existing_val.to_ascii_lowercase();
-                if !existing_val.is_empty() && seen_removes.insert(val_low) {
+                if !existing_val.is_empty() && val_low != norm_path && seen_removes.insert(val_low)
+                {
                     plan.remove_font_paths.push(PathBuf::from(existing_val));
                 }
-            }
-            if !matched.is_empty() && seen_removes.insert(norm_path.clone()) {
-                plan.remove_font_paths.push(path.clone());
             }
             for old_path in &entry.superseded_paths {
                 let old_low = old_path.to_string_lossy().to_ascii_lowercase();
@@ -2734,20 +2892,55 @@ fn plan_windows_font_registry_ops(
     plan
 }
 
-fn query_windows_hkcu_font_paths(platform: &dyn Platform) -> BTreeSet<String> {
+/// Apply a single face's plan. Keep previous HKCU values and resources until
+/// GDI accepts the replacement and its new registry value has been written.
+#[cfg(any(windows, test))]
+fn apply_windows_font_plan(
+    plan: &WindowsRegistryPlan,
+    mut activate: impl FnMut(&Path) -> i32,
+    mut set_value: impl FnMut(&str, &Path) -> std::result::Result<(), String>,
+    mut delete_value: impl FnMut(&str) -> std::result::Result<(), String>,
+    mut remove_resource: impl FnMut(&Path),
+) -> std::result::Result<bool, FontRegistrationError> {
+    for (name, path) in &plan.register_entries {
+        if activate(path) == 0 {
+            // AddFontResourceW documents no extended error information.
+            return Err(FontRegistrationError::Activation);
+        }
+        if let Err(err) = set_value(name, path) {
+            remove_resource(path);
+            return Err(FontRegistrationError::Registry(err));
+        }
+    }
+    for name in &plan.delete_value_names {
+        delete_value(name).map_err(FontRegistrationError::Registry)?;
+    }
+    for old_path in &plan.remove_font_paths {
+        remove_resource(old_path);
+    }
+    Ok(!plan.register_entries.is_empty()
+        || !plan.delete_value_names.is_empty()
+        || !plan.remove_font_paths.is_empty())
+}
+
+fn query_windows_hkcu_font_paths(platform: &dyn Platform) -> Option<BTreeSet<String>> {
     if platform.os() != OsKind::Windows || platform.env_var("KISEKI_FONT_DIR").is_some() {
-        return BTreeSet::new();
+        return Some(BTreeSet::new());
     }
     #[cfg(windows)]
     {
-        read_windows_hkcu_font_values()
-            .into_iter()
-            .map(|(_, v)| v.to_ascii_lowercase())
-            .collect()
+        // A registry read failure cannot prove that an old font is safe to delete.
+        let values = read_windows_hkcu_font_values().ok()?;
+        Some(
+            values
+                .into_iter()
+                .map(|(_, v)| v.to_ascii_lowercase())
+                .collect(),
+        )
     }
     #[cfg(not(windows))]
     {
-        BTreeSet::new()
+        None
     }
 }
 
@@ -2775,7 +2968,7 @@ fn unregister_windows_font_resource(path: &Path) {
 }
 
 #[cfg(windows)]
-fn enum_windows_hkcu_font_values(hkey: isize) -> Vec<(String, String)> {
+fn enum_windows_hkcu_font_values(hkey: isize) -> io::Result<Vec<(String, String)>> {
     const REG_SZ: u32 = 1;
     const REG_EXPAND_SZ: u32 = 2;
     const ERROR_MORE_DATA: i32 = 234;
@@ -2819,22 +3012,19 @@ fn enum_windows_hkcu_font_values(hkey: isize) -> Vec<(String, String)> {
             break;
         }
         if er == ERROR_MORE_DATA {
-            let need_name = (cch_name as usize).saturating_add(1);
-            let need_data = cb_data as usize;
-            if need_name <= 32768 && need_data <= 65536 {
-                if need_name > name_buf.len() {
-                    name_buf.resize(need_name, 0);
-                }
-                if need_data > data_buf.len() {
-                    data_buf.resize(need_data, 0);
-                }
-                continue;
+            let name_size = ((cch_name as usize).saturating_add(1))
+                .max(name_buf.len() * 2)
+                .min(32768);
+            let data_size = (cb_data as usize).max(data_buf.len() * 2).min(65536);
+            if name_size == name_buf.len() && data_size == data_buf.len() {
+                return Err(io::Error::from_raw_os_error(er));
             }
-            enum_idx += 1;
+            name_buf.resize(name_size, 0);
+            data_buf.resize(data_size, 0);
             continue;
         }
         if er != 0 {
-            break;
+            return Err(io::Error::from_raw_os_error(er));
         }
         if val_type == REG_SZ || val_type == REG_EXPAND_SZ {
             let name = String::from_utf16_lossy(&name_buf[..cch_name as usize]);
@@ -2851,15 +3041,15 @@ fn enum_windows_hkcu_font_values(hkey: isize) -> Vec<(String, String)> {
         }
         enum_idx += 1;
     }
-    existing
+    Ok(existing)
 }
 
 #[cfg(windows)]
-fn read_windows_hkcu_font_values() -> Vec<(String, String)> {
+fn read_windows_hkcu_font_values() -> io::Result<Vec<(String, String)>> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
 
-    const HKEY_CURRENT_USER: isize = 0x80000001u32 as isize;
+    const HKEY_CURRENT_USER: isize = 0x80000001u32 as i32 as isize;
     const KEY_QUERY_VALUE: u32 = 0x0001;
 
     #[link(name = "advapi32")]
@@ -2881,7 +3071,7 @@ fn read_windows_hkcu_font_values() -> Vec<(String, String)> {
     let mut hkey: isize = 0;
     let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_QUERY_VALUE, &mut hkey) };
     if rc != 0 {
-        return Vec::new();
+        return Err(io::Error::from_raw_os_error(rc));
     }
     let values = enum_windows_hkcu_font_values(hkey);
     unsafe {
@@ -2891,11 +3081,11 @@ fn read_windows_hkcu_font_values() -> Vec<(String, String)> {
 }
 
 #[cfg(windows)]
-fn register_windows_fonts(files: &[InstalledFontFile], force_refresh: bool) -> Result<()> {
+fn register_windows_fonts(files: &[InstalledFontFile], force_refresh: bool) -> FontFinalization {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
 
-    const HKEY_CURRENT_USER: isize = 0x80000001u32 as isize;
+    const HKEY_CURRENT_USER: isize = 0x80000001u32 as i32 as isize;
     const KEY_QUERY_VALUE: u32 = 0x0001;
     const KEY_SET_VALUE: u32 = 0x0002;
     const REG_SZ: u32 = 1;
@@ -2983,65 +3173,89 @@ fn register_windows_fonts(files: &[InstalledFontFile], force_refresh: bool) -> R
             &mut disp,
         )
     };
+    let mut result = FontFinalization::default();
     if rc != 0 {
-        return Err(KisekiError::other(format!(
-            "RegCreateKeyExW failed with error {rc}"
-        )));
-    }
-
-    // Snapshot existing HKCU Fonts entries so replaced/superseded fonts can be
-    // unregistered before re-registering (forcing Windows FontCache to invalidate
-    // stale entries instead of corrupting DirectWrite's system font collection).
-    let existing = enum_windows_hkcu_font_values(hkey);
-    let plan = plan_windows_font_registry_ops(&existing, files, force_refresh);
-
-    for existing_name in &plan.delete_value_names {
-        let w_existing = wide(OsStr::new(existing_name));
-        unsafe {
-            let _ = RegDeleteValueW(hkey, w_existing.as_ptr());
-        }
-    }
-    for old_path in &plan.remove_font_paths {
-        let w_old = wide(old_path.as_os_str());
-        unsafe {
-            let _ = RemoveFontResourceW(w_old.as_ptr());
-        }
-    }
-
-    let unregistered_any = !plan.delete_value_names.is_empty() || !plan.remove_font_paths.is_empty();
-    if unregistered_any {
-        // Give the Windows FontCache service a moment to observe the removal
-        // before re-adding the updated font files.
-        broadcast_font_change();
-        std::thread::sleep(Duration::from_millis(500));
-    }
-
-    let mut any_added = false;
-    for (display_name, path) in &plan.register_entries {
-        let w_name = wide(OsStr::new(display_name));
-        let w_path = wide(path.as_os_str());
-        unsafe {
-            let _ = AddFontResourceW(w_path.as_ptr());
-            let byte_len = (w_path.len() * 2) as u32;
-            let _ = RegSetValueExW(
-                hkey,
-                w_name.as_ptr(),
-                0,
-                REG_SZ,
-                w_path.as_ptr() as *const u8,
-                byte_len,
+        let error = format!("RegCreateKeyExW: {}", io::Error::from_raw_os_error(rc));
+        for file in files {
+            result.failures.insert(
+                file.path.clone(),
+                FontRegistrationError::Registry(error.clone()),
             );
         }
-        any_added = true;
+        return result;
     }
 
-    unsafe {
-        let _ = RegCloseKey(hkey);
+    let existing = match enum_windows_hkcu_font_values(hkey) {
+        Ok(entries) => entries,
+        Err(err) => {
+            unsafe {
+                RegCloseKey(hkey);
+            }
+            for file in files {
+                let error = FontRegistrationError::Registry(format!("RegEnumValueW: {err}"));
+                result.failures.insert(file.path.clone(), error);
+            }
+            return result;
+        }
+    };
+    for file in files {
+        let plan =
+            plan_windows_font_registry_ops(&existing, std::slice::from_ref(file), force_refresh);
+        let applied = apply_windows_font_plan(
+            &plan,
+            |path| unsafe { AddFontResourceW(wide(path.as_os_str()).as_ptr()) },
+            |name, path| {
+                let name = wide(OsStr::new(name));
+                let path = wide(path.as_os_str());
+                let rc = unsafe {
+                    RegSetValueExW(
+                        hkey,
+                        name.as_ptr(),
+                        0,
+                        REG_SZ,
+                        path.as_ptr().cast(),
+                        (path.len() * 2) as u32,
+                    )
+                };
+                if rc == 0 {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "RegSetValueExW: {}",
+                        io::Error::from_raw_os_error(rc)
+                    ))
+                }
+            },
+            |name| {
+                let rc = unsafe { RegDeleteValueW(hkey, wide(OsStr::new(name)).as_ptr()) };
+                // Another installer may already have removed this alias.
+                if rc == 0 || rc == 2 {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "RegDeleteValueW: {}",
+                        io::Error::from_raw_os_error(rc)
+                    ))
+                }
+            },
+            |path| unsafe {
+                RemoveFontResourceW(wide(path.as_os_str()).as_ptr());
+            },
+        );
+        match applied {
+            Ok(changed) => result.changed |= changed,
+            Err(error) => {
+                result.failures.insert(file.path.clone(), error);
+            }
+        }
     }
-    if any_added {
+    unsafe {
+        RegCloseKey(hkey);
+    }
+    if result.changed {
         broadcast_font_change();
     }
-    Ok(())
+    result
 }
 
 // ---------------------------------------------------------------------------
@@ -3610,7 +3824,13 @@ mod tests {
             &receipts_dir,
             "maple-mono-nf-cn",
             &sha,
-            &["Face-Regular.ttf".to_string()],
+            &[InstalledFontFile {
+                path: font_dir.join("Face-Regular.ttf"),
+                canonical_path: font_dir.join("Face-Regular.ttf"),
+                superseded_paths: vec![],
+                written_on_disk: true,
+                used_side_by_side_slot: false,
+            }],
             &job_dir,
         )
         .unwrap();
@@ -3778,13 +3998,107 @@ mod tests {
     }
 
     #[test]
+    fn receipt_hits_repair_missing_windows_registrations_without_downloading() {
+        let dir = tempfile::tempdir().unwrap();
+        let fonts = dir.path();
+        let raw = fonts.join("JetBrainsMonoNerdFont-Regular_1.ttf");
+        let zip = fonts.join("Departure-Regular_2.otf");
+        let bold = fonts.join("Departure-Bold.otf");
+        fs::write(&raw, b"verified raw font").unwrap();
+        fs::write(&zip, b"cached ZIP face").unwrap();
+        fs::write(&bold, b"another face").unwrap();
+        let raw_sha = sha256_file(&raw).unwrap();
+        let zip_sha = "e".repeat(64);
+        fs::write(
+            font_zip_receipt_path(fonts, "departure-mono-nf"),
+            format!("sha256:{zip_sha}\ncanonical:Departure-Regular.otf\nfile:Departure-Regular_2.otf\nfile:Departure-Bold.otf\n"),
+        )
+        .unwrap();
+        let manifest = parse_deps_tsv(&format!(
+            "# font\tdeparture-mono-nf\t\\.otf$\n\
+             font-raw\twindows-x64\thttps://example.test/raw\t{raw_sha}\tfonts/JetBrainsMonoNerdFont-Regular.ttf\t0644\n\
+             font\twindows-x64\thttps://example.test/zip\t{zip_sha}\tfonts/departure-mono-nf\t0644\n"
+        ))
+        .unwrap();
+        let jobs = plan_jobs(
+            &manifest.rows,
+            &manifest,
+            kiseki_platform::catalog(),
+            &[],
+            false,
+            fonts,
+            Some(fonts),
+            fonts,
+            false,
+        )
+        .unwrap();
+        assert!(jobs.iter().all(|job| job.up_to_date));
+        assert!(fonts_for_finalization(OsKind::Linux, &jobs, vec![]).is_empty());
+        let ready = fonts_for_finalization(OsKind::Windows, &jobs, vec![]);
+        let mut registry = vec![("Departure Bold".into(), bold.to_string_lossy().into_owned())];
+        let plan = plan_windows_font_registry_ops(&registry, &ready, false);
+        assert_eq!(
+            plan.register_entries,
+            vec![
+                ("JetBrainsMonoNerdFont-Regular (TrueType)".into(), raw),
+                ("Departure-Regular (OpenType)".into(), zip),
+            ]
+        );
+        assert!(plan.delete_value_names.is_empty());
+        assert!(plan.remove_font_paths.is_empty());
+        registry.extend(
+            plan.register_entries
+                .into_iter()
+                .map(|(n, p)| (n, p.to_string_lossy().into_owned())),
+        );
+        let noop = plan_windows_font_registry_ops(&registry, &ready, false);
+        assert_eq!(noop, WindowsRegistryPlan::default());
+        assert!(!apply_windows_font_plan(
+            &noop,
+            |_| panic!(),
+            |_, _| panic!(),
+            |_| panic!(),
+            |_| panic!()
+        )
+        .unwrap());
+
+        // A nonempty ZIP face can have been damaged after extraction. GDI failure
+        // must fail the item and make its archive eligible for a verified retry.
+        let mut items: Vec<_> = jobs
+            .iter()
+            .map(|job| DepItemOutcome {
+                id: job.id.clone(),
+                kind: job.row.kind.as_str().into(),
+                dest: job.row.dest.clone(),
+                status: "up-to-date".into(),
+                bytes: 0,
+                mirror: None,
+                files: job.existing_paths(),
+                error: None,
+            })
+            .collect();
+        let failed_face = fonts.join("Departure-Regular_2.otf");
+        let permission = BTreeMap::from([(
+            failed_face.clone(),
+            FontRegistrationError::Registry("access denied".into()),
+        )]);
+        let warnings = record_font_failures(&mut items, &permission, fonts, Lang::En);
+        assert!(warnings[0].contains("access denied"));
+        assert!(font_zip_receipt_path(fonts, "departure-mono-nf").is_file());
+        let corrupt = BTreeMap::from([(failed_face, FontRegistrationError::Activation)]);
+        let warnings = record_font_failures(&mut items, &corrupt, fonts, Lang::En);
+        assert!(warnings[0].contains("AddFontResourceW returned 0"));
+        assert_eq!(items[0].status, "up-to-date");
+        assert_eq!(items[1].status, "failed");
+        assert!(!font_zip_receipt_path(fonts, "departure-mono-nf").exists());
+        assert!(bold.is_file());
+    }
+
+    #[test]
     fn plan_windows_font_registry_ops_switches_cleanly_from_locked_canonical_to_slot() {
-        let canonical = PathBuf::from(
-            r"C:\Users\alice\AppData\Local\Microsoft\Windows\Fonts\DepartureMonoNerdFont-Regular.otf",
-        );
-        let slot1 = PathBuf::from(
-            r"C:\Users\alice\AppData\Local\Microsoft\Windows\Fonts\DepartureMonoNerdFont-Regular_1.otf",
-        );
+        let font_dir = Path::new("Fonts");
+        let canonical = font_dir.join("DepartureMonoNerdFont-Regular.otf");
+        let slot1 = font_dir.join("DepartureMonoNerdFont-Regular_1.otf");
 
         let existing = vec![
             (
@@ -3797,7 +4111,10 @@ mod tests {
             ),
             (
                 "OtherFont (TrueType)".to_string(),
-                r"C:\Users\alice\AppData\Local\Microsoft\Windows\Fonts\OtherFont.ttf".to_string(),
+                font_dir
+                    .join("OtherFont.ttf")
+                    .to_string_lossy()
+                    .into_owned(),
             ),
         ];
 
@@ -3810,14 +4127,31 @@ mod tests {
         }];
 
         let plan = plan_windows_font_registry_ops(&existing, &installed, false);
+        // The target name is overwritten atomically. Only retired aliases and paths are removed.
         assert_eq!(
             plan.delete_value_names,
-            vec![
-                "DepartureMono Nerd Font (OpenType)".to_string(),
-                "DepartureMonoNerdFont-Regular (OpenType)".to_string(),
-            ]
+            vec!["DepartureMono Nerd Font (OpenType)"]
         );
-        assert_eq!(plan.remove_font_paths, vec![canonical.clone(), slot1.clone()]);
+        assert_eq!(plan.remove_font_paths, vec![canonical.clone()]);
+        let err = apply_windows_font_plan(
+            &plan,
+            |path| {
+                assert_eq!(path, slot1);
+                0
+            },
+            |_, _| panic!("failed activation must not be recorded in HKCU"),
+            |_| panic!("must retain working aliases on activation failure"),
+            |_| panic!("must retain working resources on activation failure"),
+        );
+        assert!(matches!(err, Err(FontRegistrationError::Activation)));
+        let err = apply_windows_font_plan(
+            &plan,
+            |_| 1,
+            |_, _| Err("registry write denied".into()),
+            |_| panic!("must retain existing registry values after a write failure"),
+            |path| assert_eq!(path, slot1, "undo only the new GDI activation"),
+        );
+        assert!(matches!(err, Err(FontRegistrationError::Registry(_))));
         assert_eq!(
             plan.register_entries,
             vec![(
@@ -3855,14 +4189,8 @@ mod tests {
         }];
         let restore_plan =
             plan_windows_font_registry_ops(&updated_existing, &back_to_canonical, false);
-        assert_eq!(
-            restore_plan.delete_value_names,
-            vec!["DepartureMonoNerdFont-Regular (OpenType)".to_string()]
-        );
-        assert_eq!(
-            restore_plan.remove_font_paths,
-            vec![slot1, canonical.clone()]
-        );
+        assert!(restore_plan.delete_value_names.is_empty());
+        assert_eq!(restore_plan.remove_font_paths, vec![slot1]);
         assert_eq!(
             restore_plan.register_entries,
             vec![(

@@ -24,7 +24,7 @@
 - **单二进制离线开箱即用**：内置全部 4 套官方主题包（壁纸 / TrueColor Logo / GLSL+HLSL Shader / 5 层 Token），无需 Python 或外部运行时。
 - **零侵入挂载 & 事务可回滚**：宿主配置仅通过外部 `include` / 标记块 / 无损 JSONC 叶子补丁 / Parent Profile 继承挂载，每次变更写入事务日志，支持 `kiseki rollback` 一键还原与 `kiseki recover --safe` 紧急逃生。
 - **绝不劫持终端行为**：只接管视觉层（配色 / 字体 / 壁纸 / Shader / Prompt / Fastfetch / 命令行语法高亮色板），绝不篡改 `ls`/`cat`/`cd` 别名、键位绑定或用户 Shell 行为；提供 `--render-only` 纯产物模式适配 Nix / Home Manager / Dotfiles。
-- **零 fork 热同步**：Zsh / Bash / Fish / PowerShell 钩子在无变更热路径仅读取 `state.gen` 整数比较，零子进程开销；切换主题后终端（Ghostty `SIGUSR2` / Kitty `SIGUSR1` / WT·WezTerm·iTerm2·Alacritty 自动监听）、Oh My Posh Prompt、Fastfetch 与命令语法高亮即时联动。
+- **零 fork 热同步**：Zsh / Bash / Fish / PowerShell 用内建命令比较 `state.gen`。有活跃 Agent 会话时，macOS Fish 还会在每次提示符刷新时调用一次 `ps`。切换主题后终端（Ghostty `SIGUSR2` / Kitty `SIGUSR1` / WT·WezTerm·iTerm2·Alacritty 自动监听）、Oh My Posh Prompt、Fastfetch 与命令语法高亮即时联动。
 - **强安全社区主题包**：纯声明式 JSON + `naga` Shader 静态编译与 TDR 复杂度预算 + WCAG 2.1 对比度门禁 + 白名单扩展名 / 拒绝符号链接与任何可执行脚本；内置 `kiseki theme init` 一键生成过检脚手架，并支持 `kiseki theme import` 一键导入外部 Claude Code / OpenCode / `.tmTheme` 主题。
 - **Coding Agent 双槽位主题体系**：面向终端与 Coding Agent TUI（Claude Code、OpenCode、Codex CLI、Pi、Gemini CLI、Charm Crush、Antigravity CLI `agy`）提供独立双槽位状态、空格多选目标、透底合成（`surfaceMode` 保留终端壁纸与动态 Shader）与可选同屏 `Kiseki Agent` 终端 Profile。
 - **原生中英双语体验（`zh` / `en`）**：安装脚本、CLI、TUI 与 `--help` 自动探测系统语言，随时可通过 `--lang zh|en|auto`、`KISEKI_LANG` 或 `config.toml` 切换；社区市场支持双语简介与跨语言搜索。
@@ -61,26 +61,38 @@
 
 ## 安装与快速开始
 
-### 通过包管理器安装（正式版可用）
+### 独立安装脚本（推荐）
 
-```bash
-# Homebrew（macOS / Linux，v2.0.0 正式版发布后自动推送至 Tap）
-brew install nerv-base/tap/kiseki
-
-# Cargo Binstall（Rust）
-cargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli
-```
-
-### 独立一键安装脚本（含 SHA-256 校验，支持中英自动探测与手动切换，测试版 & 正式版均可用）
+各平台脚本都校验 SHA-256，默认使用同一 stable 渠道，并安装该版本的工具与四族核心字体。首个 v2 正式版发布前，默认安装最新的 v2 测试版。
 
 ```bash
 # macOS / Linux（自动探测系统语言；可用 --lang zh|en 或 KISEKI_LANG=zh|en 指定）
 curl -fsSL https://kisekiterm.dev/install.sh | sh
+"$HOME/.local/bin/kiseki" init
 ```
 
 ```powershell
 # Windows PowerShell（自动探测系统语言；可用 $env:KISEKI_LANG='zh'|'en' 或 -Lang 指定）
 irm https://kisekiterm.dev/install.ps1 | iex
+kiseki init
+```
+
+macOS / Linux 如使用自定义安装目录，可复制脚本最后打印的可执行文件路径，在当前终端启动向导。新开的 Zsh、Bash 和 Fish 终端会从启动文件加载更新后的 PATH。
+
+### 通过包管理器安装
+
+Homebrew 安装 tap 中的 CLI 版本与四项外部工具。tap 通常随正式版更新，可能晚于独立脚本。安装后请用同一版 CLI 为当前用户补齐四族核心字体。
+
+```bash
+brew install nerv-base/tap/kiseki
+kiseki deps install --only-fonts
+kiseki init
+```
+
+```bash
+# Cargo Binstall（Rust）
+cargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli
+kiseki deps install
 ```
 
 ### 从源码构建（需要 Rust 1.85+）
@@ -95,10 +107,11 @@ mkdir -p ~/.local/bin
 ln -sf "$PWD/target/release/kiseki" ~/.local/bin/kiseki
 
 # 一键初始化向导（自动探测环境、兼容 v1 迁移并安全挂载）
-kiseki init
+"$HOME/.local/bin/kiseki" deps install
+"$HOME/.local/bin/kiseki" init
 ```
 
-> **依赖与字体**：一键安装脚本与 Homebrew 会自动配齐 Oh My Posh、Fastfetch、Zsh 插件与 4 套核心精简开源字体（跳过字体可加 `--skip-fonts` / `-SkipFonts`）；从源码或 `cargo binstall` 安装后可运行 `kiseki deps install` 一键补齐。安装任意社区主题时也会自动并行补齐其声明的 16+ 开源目录字体。详细说明与字体目录见 [01 · 快速开始与安装](./docs/guides/quickstart.md#3-依赖工具与-16-开源字体目录)。
+> 独立脚本可传 `--skip-fonts` / `-SkipFonts` 跳过字体下载。应用社区主题时，CLI 还可自动补齐主题声明的目录字体。[快速开始与字体目录](./docs/guides/quickstart.md#3-依赖工具与-16-开源字体目录)。
 
 ---
 

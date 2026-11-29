@@ -9,7 +9,8 @@
 use std::path::PathBuf;
 
 use kiseki_compiler::wezterm::{
-    can_patch_wezterm_lua, lint, manual_hint, LUA_MARKER_BEGIN, LUA_MARKER_END,
+    can_patch_wezterm_lua, lint, manual_hint, LUA_MARKER_BEGIN, LUA_MARKER_END, MACOS_BLUR_SINCE,
+    WIN32_BACKDROP_SINCE,
 };
 use kiseki_platform::{PathKind, Platform, ReloadOutcome};
 use kiseki_types::{CapabilityFlags, Diagnostic, EnvContext, OsKind, Result};
@@ -26,6 +27,16 @@ const ACTION_REQUIRED_NOTE: &str =
 pub struct WezTermAdapter;
 
 impl WezTermAdapter {
+    fn release_version(raw: &str) -> Option<String> {
+        let raw = raw.trim();
+        let release = raw.strip_prefix("wezterm ").unwrap_or(raw).split_whitespace().next()?;
+        let mut fields = release.split('-');
+        let (date, time, hash) = (fields.next()?, fields.next()?, fields.next()?);
+        let digits = |s: &str, len| s.len() == len && s.bytes().all(|b| b.is_ascii_digit());
+        let valid_hash = !hash.is_empty() && hash.bytes().all(|b| b.is_ascii_hexdigit());
+        (digits(date, 8) && digits(time, 6) && valid_hash).then(|| release.to_owned())
+    }
+
     fn config_path(platform: &dyn Platform) -> Option<PathBuf> {
         if let Some(explicit) = platform
             .env_var("KISEKI_WEZTERM_CONFIG")
@@ -98,9 +109,22 @@ impl Adapter for WezTermAdapter {
             .as_deref()
             .map(|path| platform.inspect(path))
             .unwrap_or(PathKind::Missing);
-        let installed = Self::find_binary(platform).is_some()
-            || path_kind != PathKind::Missing
-            || env.terminal_is("wezterm");
+        let binary = Self::find_binary(platform);
+        let active_in_session = env.terminal_is("wezterm");
+        let installed = binary.is_some() || path_kind != PathKind::Missing || active_in_session;
+        let session_version = if active_in_session {
+            platform.env_var("TERM_PROGRAM_VERSION").and_then(|v| Self::release_version(&v))
+        } else {
+            None
+        };
+        let version = session_version.or_else(|| {
+            let output = platform.run(binary.as_ref()?.to_str()?, &["-V"]).ok()?;
+            if output.status == 0 {
+                Self::release_version(&output.stdout)
+            } else {
+                None
+            }
+        });
 
         let mut notes = Vec::new();
         if installed && path_kind == PathKind::Missing {
@@ -116,25 +140,32 @@ impl Adapter for WezTermAdapter {
         }
         Ok(DetectionReport {
             installed,
-            version: None,
+            version,
             config_path,
             path_kind,
             extra_config_paths: Vec::new(),
-            active_in_session: env.terminal_is("wezterm"),
+            active_in_session,
             notes,
         })
     }
 
-    fn capabilities(&self, _detection: &DetectionReport, env: &EnvContext) -> CapabilityFlags {
+    fn capabilities(&self, detection: &DetectionReport, env: &EnvContext) -> CapabilityFlags {
         let mut flags = CapabilityFlags::PALETTE_16
             | CapabilityFlags::TRUECOLOR
             | CapabilityFlags::WINDOW_OPACITY
-            | CapabilityFlags::WINDOW_BLUR
             | CapabilityFlags::WALLPAPER_STATIC
             | CapabilityFlags::FONT_STACK_FALLBACK
             | CapabilityFlags::UI_CHROME
             | CapabilityFlags::HOT_RELOAD_WATCH
             | CapabilityFlags::SUPPORTS_INCLUDE;
+        let blur_since = match env.os {
+            OsKind::Windows => Some(WIN32_BACKDROP_SINCE),
+            OsKind::MacOs => Some(MACOS_BLUR_SINCE),
+            OsKind::Linux => None,
+        };
+        if detection.version.as_deref().zip(blur_since).is_some_and(|(v, since)| v >= since) {
+            flags.insert(CapabilityFlags::WINDOW_BLUR);
+        }
         if env.is_ssh {
             flags.remove(CapabilityFlags::HOT_RELOAD_WATCH);
         }
@@ -277,6 +308,29 @@ mod tests {
                 .unwrap(),
         };
         ResolvedTheme::from_pack(&pack, RenderingProfile::Static)
+    }
+
+    #[test]
+    fn blur_capability_matches_os_and_wezterm_release() {
+        for (os, version, supported) in [
+            (OsKind::Windows, "20230712-072601-f4abf8fd", true),
+            (OsKind::Windows, "20230408-112425-69ae8472", false),
+            (OsKind::Windows, "", false),
+            (OsKind::MacOs, "20230408-112425-69ae8472", true),
+            (OsKind::Linux, "20240203-110809-5046fc22", false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let platform = MockPlatform::new(dir.path());
+            platform.set_os(os).set_env("KISEKI_WHICH_wezterm", "wezterm");
+            platform.set_command_output(
+                "wezterm",
+                kiseki_platform::CommandOutput::new(0, format!("wezterm {version}"), ""),
+            );
+            let env = EnvContext { os, ..EnvContext::local() };
+            let detected = WezTermAdapter.detect(&env, &platform).unwrap();
+            let caps = WezTermAdapter.capabilities(&detected, &env);
+            assert_eq!(caps.contains(CapabilityFlags::WINDOW_BLUR), supported, "{os:?} {version}");
+        }
     }
 
     #[test]

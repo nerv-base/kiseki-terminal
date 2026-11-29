@@ -26,7 +26,7 @@ pub fn render_with_scale(
     theme: &ResolvedTheme,
     font_families: &[String],
     wallpaper: Option<&Path>,
-    macos_font_scale: bool,
+    macos_font_scale: impl Into<crate::MacOsFontScale>,
 ) -> Result<String> {
     let palette = &theme.palette;
     let ui = &theme.ui;
@@ -95,11 +95,7 @@ pub fn render_with_scale(
         out.push_str("bold_italic_font auto\n");
     }
     if let Some(size) = theme.typography.size_pt {
-        let effective = if macos_font_scale {
-            (size * 1.25 * 2.0).round() / 2.0
-        } else {
-            size
-        };
+        let effective = macos_font_scale.into().points(size);
         out.push_str(&format!("font_size {effective:.2}\n"));
     }
     if let Some(line_height) = theme.typography.line_height {

@@ -65,8 +65,8 @@ export const WORLD_META: Record<ThemeId, WorldMeta> = {
 };
 
 export const INSTALL_SNIPPETS: Record<InstallTab, string> = {
-  brew: `brew install nerv-base/tap/kiseki\nkiseki init`,
-  curl: `curl -fsSL https://kisekiterm.dev/install.sh | sh\nkiseki init`,
+  brew: `brew install nerv-base/tap/kiseki && kiseki deps install --only-fonts\nkiseki init`,
+  curl: `curl -fsSL https://kisekiterm.dev/install.sh | sh\n"$HOME/.local/bin/kiseki" init`,
   ps1: `irm https://kisekiterm.dev/install.ps1 | iex\nkiseki init`,
 };
 
@@ -81,9 +81,7 @@ export function detectOS(): DetectedOS {
 }
 
 export function defaultInstallTabForOS(os: DetectedOS): InstallTab {
-  if (os === 'windows') return 'ps1';
-  if (os === 'linux') return 'curl';
-  return 'brew';
+  return os === 'windows' ? 'ps1' : 'curl';
 }
 
 export const I18N: Record<
@@ -116,8 +114,8 @@ export const I18N: Record<
     m_bin: string;
     act3_title: string;
     dl_cli_hdr: string;
-    dl_init_tip_pre: string;
-    dl_init_tip_post: string;
+    dl_script_tip: string;
+    dl_brew_tip: string;
     dl_docs_link: string;
     docs_title: string;
     docs_search_placeholder: string;
@@ -153,8 +151,8 @@ export const I18N: Record<
     m_bin: '单文件',
     act3_title: '「 下载 & 安装 」',
     dl_cli_hdr: '命令行一键安装',
-    dl_init_tip_pre: '安装后运行 ',
-    dl_init_tip_post: ' 完成向导挂载',
+    dl_script_tip: '各平台脚本默认安装同一发布渠道的 CLI、工具与四族核心字体。',
+    dl_brew_tip: 'Homebrew 使用 tap 中的版本，可能晚于脚本。第二条安装命令补齐四族核心字体。',
     dl_docs_link: '查看完整安装文档 →',
     docs_title: '奇蹟端末 使用文档',
     docs_search_placeholder: '搜索文档或命令...',
@@ -189,8 +187,8 @@ export const I18N: Record<
     m_bin: 'Binary',
     act3_title: '「 Download & Install 」',
     dl_cli_hdr: 'One-Line CLI Install',
-    dl_init_tip_pre: 'Run ',
-    dl_init_tip_post: ' after installing',
+    dl_script_tip: 'Both installers use the same release channel and include tools and four core font families.',
+    dl_brew_tip: 'The tap version can lag behind the scripts. The second install command adds the four core font families.',
     dl_docs_link: 'Full Installation Guide →',
     docs_title: 'Kiseki Documentation',
     docs_search_placeholder: 'Search docs or commands...',

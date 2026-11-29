@@ -62,21 +62,49 @@ impl WtBaseline {
     /// Loads a baseline, returning `None` when it is missing or from an
     /// incompatible layout (which silently forces a fresh capture).
     pub fn load(path: &Path, platform: &dyn Platform) -> Result<Option<Self>> {
-        let Some(raw) = platform.read_to_string(path)? else {
-            return Ok(None);
-        };
-        let baseline: Self = serde_json::from_str(&raw)
-            .map_err(|error| KisekiError::State(format!("wt-baseline.json: {error}")))?;
-        if baseline.schema_version != WT_BASELINE_SCHEMA_VERSION {
-            return Ok(None);
+        Ok(Self::load_all(path, platform)?.pop())
+    }
+
+    /// Earlier releases recorded a single object. A multi-channel installation stores a list.
+    pub fn load_all(path: &Path, platform: &dyn Platform) -> Result<Vec<Self>> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            One(Box<WtBaseline>),
+            Many(Vec<WtBaseline>),
         }
-        Ok(Some(baseline))
+
+        let Some(raw) = platform.read_to_string(path)? else {
+            return Ok(Vec::new());
+        };
+        let stored: Stored = serde_json::from_str(&raw)
+            .map_err(|error| KisekiError::State(format!("{}: {error}", path.display())))?;
+        let mut baselines = match stored {
+            Stored::One(baseline) => vec![*baseline],
+            Stored::Many(entries) => entries,
+        };
+        baselines.retain(|entry| entry.schema_version == WT_BASELINE_SCHEMA_VERSION);
+        Ok(baselines)
     }
 
     pub fn save(&self, path: &Path, platform: &dyn Platform) -> Result<()> {
-        let encoded = serde_json::to_string_pretty(self)
-            .map_err(|error| KisekiError::Json(error.to_string()))?;
-        platform.write_preserving_symlinks(path, format!("{encoded}\n").as_bytes())?;
+        Self::save_all(std::slice::from_ref(self), path, platform)
+    }
+
+    pub fn save_all(entries: &[Self], path: &Path, platform: &dyn Platform) -> Result<()> {
+        let encoded = match entries {
+            [] => return platform.remove_file(path),
+            [single] => serde_json::to_string_pretty(single),
+            multiple => serde_json::to_string_pretty(multiple),
+        }
+        .map_err(|error| KisekiError::Json(error.to_string()))?;
+        let outcome = platform.write_preserving_symlinks(path, format!("{encoded}\n").as_bytes())?;
+        if !outcome.is_written() {
+            return Err(KisekiError::State(format!(
+                "cannot save Windows Terminal baseline at {}",
+                path.display()
+            )));
+        }
         Ok(())
     }
 }
@@ -109,8 +137,40 @@ impl ProfileConflict {
 pub struct WindowsTerminalAdapter;
 
 impl WindowsTerminalAdapter {
-    fn baseline_path(paths: &kiseki_platform::KisekiPaths) -> PathBuf {
+    pub fn baseline_path(paths: &kiseki_platform::KisekiPaths) -> PathBuf {
         paths.journal_dir().join("wt-baseline.json")
+    }
+
+    /// Capture each channel once, including when an Agent session is the first writer.
+    pub fn ensure_baseline(
+        platform: &dyn Platform,
+        baseline: &Path,
+        target: &Path,
+        original: &str,
+    ) -> Result<()> {
+        let source = std::fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        let mut entries = WtBaseline::load_all(baseline, platform)?;
+        if entries
+            .iter()
+            .all(|entry| entry.source != source && entry.source != target)
+        {
+            entries.push(capture_baseline(original, &source, &platform.now_rfc3339()));
+            WtBaseline::save_all(&entries, baseline, platform)?;
+        }
+        Ok(())
+    }
+
+    /// Uninstall owns all settings previously patched, including channels not active in this shell.
+    pub fn plan_restore_all(platform: &dyn Platform) -> Result<AdapterPlan> {
+        let baseline = Self::baseline_path(platform.paths());
+        let mut plan = AdapterPlan::new("windows-terminal");
+        for entry in WtBaseline::load_all(&baseline, platform)? {
+            plan.push(FileOperation::RestoreWindowsTerminal {
+                target: entry.source,
+                baseline: baseline.clone(),
+            });
+        }
+        Ok(plan)
     }
 }
 
@@ -132,7 +192,9 @@ impl Adapter for WindowsTerminalAdapter {
     }
 
     fn detect(&self, env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
-        let config_path = wt_settings_path(platform);
+        let selected = resolve_wt_settings(platform);
+        let ambiguous = selected.is_err();
+        let config_path = selected.ok().flatten();
         let path_kind = config_path
             .as_deref()
             .map(|path| platform.inspect(path))
@@ -147,11 +209,13 @@ impl Adapter for WindowsTerminalAdapter {
                     ));
                 }
             }
+        } else if ambiguous {
+            notes.push(AMBIGUOUS_CHANNEL.to_string());
         } else {
             notes.push("no Windows Terminal settings.json found".to_string());
         }
         Ok(DetectionReport {
-            installed: path_kind != PathKind::Missing || env.terminal_is("windows-terminal"),
+            installed: ambiguous || path_kind != PathKind::Missing || env.terminal_is("windows-terminal"),
             version: None,
             config_path,
             path_kind,
@@ -184,6 +248,19 @@ impl Adapter for WindowsTerminalAdapter {
         let mut plan = AdapterPlan::new(self.id());
         plan.add_generated(ctx.artifacts, kiseki_compiler::artifact_names::WT_VISUAL);
 
+        let Some(config_path) = detection.config_path.as_ref() else {
+            plan.render_only = true;
+            for note in &detection.notes {
+                let code = if note == AMBIGUOUS_CHANNEL {
+                    plan.unresolved_host = Some(AMBIGUOUS_CHANNEL);
+                    "adapter.wt.ambiguous-channel"
+                } else {
+                    "adapter.wt.no-settings"
+                };
+                plan.diagnostic(Diagnostic::warning(code, note.clone()));
+            }
+            return Ok(plan);
+        };
         for note in &detection.notes {
             plan.diagnostic(
                 Diagnostic::warning("adapter.wt.subprofile-override", note.clone())
@@ -209,9 +286,6 @@ impl Adapter for WindowsTerminalAdapter {
         plan.diagnostics.extend(payload.lint());
 
         let host_writes = ctx.options.host_writes_allowed(ctx.env);
-        let Some(config_path) = detection.config_path.as_ref() else {
-            return Ok(plan);
-        };
         if !host_writes {
             plan.render_only = true;
             plan.diagnostic(Diagnostic::info(
@@ -328,39 +402,51 @@ impl Adapter for WindowsTerminalAdapter {
     }
 }
 
-/// Resolves `settings.json` for the host, honouring the test/env override.
-pub fn wt_settings_path(platform: &dyn Platform) -> Option<PathBuf> {
-    if let Some(explicit) = platform.env_var("KISEKI_WT_SETTINGS") {
-        return Some(PathBuf::from(explicit));
+const AMBIGUOUS_CHANNEL: &str = "cannot identify the Windows Terminal channel; set KISEKI_WT_SETTINGS to the intended settings.json";
+
+/// `Err` means the current session cannot be matched to a settings file.
+pub fn resolve_wt_settings(platform: &dyn Platform) -> std::result::Result<Option<PathBuf>, &'static str> {
+    if let Some(path) = platform.env_var("KISEKI_WT_SETTINGS").filter(|v| !v.is_empty()) {
+        return Ok(Some(path.into()));
     }
     if platform.os() != OsKind::Windows {
-        return None;
+        return Ok(None);
     }
-    let local = platform.env_var("LOCALAPPDATA").map(PathBuf::from)?;
-    let packaged = local
-        .join("Packages")
-        .join("Microsoft.WindowsTerminal_8wekyb3d8bbwe")
-        .join("LocalState")
-        .join("settings.json");
-    if packaged.exists() {
-        return Some(packaged);
+    if let Some(dir) = platform.env_var("WT_SETTINGS_DIR").filter(|v| !v.is_empty()) {
+        return Ok(Some(PathBuf::from(dir).join("settings.json")));
     }
-    let preview = local
-        .join("Packages")
-        .join("Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe")
-        .join("LocalState")
-        .join("settings.json");
-    if preview.exists() {
-        return Some(preview);
+    let local = platform.env_var("LOCALAPPDATA").filter(|dir| !dir.is_empty()).map(PathBuf::from);
+    let active = platform.env_var("WT_SESSION").is_some();
+    let Some(local) = local else {
+        return if active { Err(AMBIGUOUS_CHANNEL) } else { Ok(None) };
+    };
+    let package_settings = |family: &str| {
+        local.join("Packages").join(family).join("LocalState").join("settings.json")
+    };
+    if let Some(family) = platform.windows_terminal_package_family() {
+        return Ok(Some(package_settings(&family)));
     }
-    let unpackaged = local
-        .join("Microsoft")
-        .join("Windows Terminal")
-        .join("settings.json");
-    if unpackaged.exists() {
-        return Some(unpackaged);
+    if active {
+        // A portable/Canary session can coexist with just one known Store installation.
+        return Err(AMBIGUOUS_CHANNEL);
     }
-    Some(packaged)
+    let stable = package_settings("Microsoft.WindowsTerminal_8wekyb3d8bbwe");
+    let candidates = [
+        stable.clone(),
+        package_settings("Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe"),
+        local.join("Microsoft/Windows Terminal/settings.json"),
+    ];
+    let existing: Vec<_> = candidates.into_iter().filter(|path| platform.exists(path)).collect();
+    match existing.as_slice() {
+        [] => Ok(Some(stable)),
+        [only] => Ok(Some(only.clone())),
+        _ => Err(AMBIGUOUS_CHANNEL),
+    }
+}
+
+/// Returns the selected channel, or `None` if a host write would be ambiguous.
+pub fn wt_settings_path(platform: &dyn Platform) -> Option<PathBuf> {
+    resolve_wt_settings(platform).ok().flatten()
 }
 
 fn parse_options() -> ParseOptions {
@@ -370,6 +456,12 @@ fn parse_options() -> ParseOptions {
 fn parse_value(settings: &str) -> Result<Value> {
     jsonc_parser::parse_to_serde_value(settings, &parse_options())
         .map_err(|error| KisekiError::Json(error.to_string()))
+}
+
+/// Checks the active defaults, independently of installed schemes or per-profile overrides.
+pub fn uses_default_scheme(settings: &str, scheme: &str) -> Result<bool> {
+    let value = parse_value(settings)?;
+    Ok(value.pointer("/profiles/defaults/colorScheme").and_then(Value::as_str) == Some(scheme))
 }
 
 fn to_cst(value: &Value) -> CstInputValue {
@@ -1340,6 +1432,29 @@ mod tests {
         assert!(detection.installed);
         assert_eq!(detection.path_kind, PathKind::Regular);
         assert!(detection.notes.iter().any(|note| note.contains("PowerShell")));
+    }
+
+    #[test]
+    fn windows_terminal_uses_active_channel_or_requires_a_choice() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = kiseki_platform::MockPlatform::new(dir.path());
+        platform.set_os(OsKind::Windows).set_env("LOCALAPPDATA", dir.path().to_str().unwrap());
+        let stable = dir.path().join("Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json");
+        let preview = dir.path().join("Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json");
+        platform.write_preserving_symlinks(&stable, b"{}").unwrap();
+        assert_eq!(wt_settings_path(&platform).as_deref(), Some(stable.as_path()));
+        platform.set_env("WT_SESSION", "test-session");
+        assert_eq!(wt_settings_path(&platform), None, "a portable session must not modify the sole installed Store channel");
+        platform.write_preserving_symlinks(&preview, b"{}").unwrap();
+        assert_eq!(wt_settings_path(&platform), None, "ambiguous hosts need an explicit path");
+        let report = WindowsTerminalAdapter.detect(&EnvContext::local(), &platform).unwrap();
+        assert!(report.installed && report.notes.iter().any(|note| note.contains("KISEKI_WT_SETTINGS")));
+        platform.set_env("WT_TEST_PACKAGE_FAMILY", "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe");
+        assert_eq!(wt_settings_path(&platform).as_deref(), Some(preview.as_path()));
+        platform.set_env("WT_SETTINGS_DIR", stable.parent().unwrap().to_str().unwrap());
+        assert_eq!(wt_settings_path(&platform).as_deref(), Some(stable.as_path()));
+        platform.set_env("KISEKI_WT_SETTINGS", preview.to_str().unwrap());
+        assert_eq!(wt_settings_path(&platform).as_deref(), Some(preview.as_path()));
     }
 
     #[test]

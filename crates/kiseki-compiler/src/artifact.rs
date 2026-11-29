@@ -127,7 +127,7 @@ pub mod names {
     pub const WEZTERM_LUA: &str = "wezterm.lua";
     pub const ITERM2_DYNAMIC_PROFILE: &str = "iterm2-dynamic-profile.json";
     pub const ALACRITTY_TOML: &str = "alacritty.toml";
-    pub const APPLE_TERMINAL_SCRIPT: &str = "apple-terminal.applescript";
+    pub const APPLE_TERMINAL_VISUAL: &str = "apple-terminal.json";
     pub const ENV_ZSH: &str = "env.zsh";
     pub const ENV_PS1: &str = "env.ps1";
     pub const ENV_BASH: &str = "env.bash";

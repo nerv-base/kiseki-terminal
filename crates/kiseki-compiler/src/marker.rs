@@ -21,7 +21,9 @@ pub fn find_marker_block(text: &str, begin: &str, end: &str) -> Option<MarkerSpa
     let mut search_from = 0;
     while let Some(relative) = text[search_from..].find(begin) {
         let index = search_from + relative;
-        let line_start = text[..index].rfind('\n').map(|offset| offset + 1).unwrap_or(0);
+        let line_start = text[..index]
+            .rfind(['\r', '\n'])
+            .map_or(0, |offset| offset + 1);
         // Only accept the needle when it is the first non-space token on its
         // line, so a comment inside a string literal cannot be mistaken for a
         // marker.
@@ -32,10 +34,17 @@ pub fn find_marker_block(text: &str, begin: &str, end: &str) -> Option<MarkerSpa
         let after_begin = index + begin.len();
         let end_relative = text[after_begin..].find(end)?;
         let end_marker_start = after_begin + end_relative;
-        let end_of_line = text[end_marker_start..]
-            .find('\n')
-            .map(|offset| end_marker_start + offset + 1)
-            .unwrap_or(text.len());
+        let end_of_line =
+            text[end_marker_start..]
+                .find(['\r', '\n'])
+                .map_or(text.len(), |offset| {
+                    let newline = end_marker_start + offset;
+                    if text[newline..].starts_with("\r\n") {
+                        newline + 2
+                    } else {
+                        newline + 1
+                    }
+                });
         return Some(MarkerSpan {
             start: line_start,
             end: end_of_line,
@@ -46,10 +55,10 @@ pub fn find_marker_block(text: &str, begin: &str, end: &str) -> Option<MarkerSpa
 
 /// Detects the newline style used by a document.
 fn newline_of(text: &str) -> &'static str {
-    if text.contains("\r\n") {
-        "\r\n"
-    } else {
-        "\n"
+    match text.rfind(['\r', '\n']) {
+        Some(index) if text.as_bytes()[index] == b'\r' => "\r",
+        Some(index) if text[..index].ends_with('\r') => "\r\n",
+        _ => "\n",
     }
 }
 
@@ -75,44 +84,35 @@ fn render_block(begin: &str, end: &str, body: &str, newline: &str) -> String {
 ///
 /// Idempotent: feeding the output back in produces the same document.
 pub fn upsert_marker_block(text: &str, begin: &str, end: &str, body: &str) -> String {
-    let newline = newline_of(text);
-    let block = render_block(begin, end, body, newline);
-    if let Some(span) = find_marker_block(text, begin, end) {
-        let mut out = String::with_capacity(text.len() + block.len());
-        out.push_str(&text[..span.start]);
-        out.push_str(&block);
-        out.push_str(&text[span.end..]);
-        return out;
+    let span = find_marker_block(text, begin, end);
+    let original = span.map_or(text, |s| &text[s.start..s.end]);
+    let newline = newline_of(original);
+    let mut block = render_block(begin, end, body, newline);
+    // Mirror the original EOF convention so unhook can remove the separator
+    // even when the user line before the block was originally unterminated.
+    if !original.is_empty() && !original.ends_with(['\r', '\n']) {
+        block.truncate(block.len() - newline.len());
     }
-
-    let mut out = String::with_capacity(text.len() + block.len() + 2);
-    out.push_str(text);
-    if !out.is_empty() {
-        if !out.ends_with('\n') {
-            out.push_str(newline);
-        }
-        if !out.ends_with(&format!("{newline}{newline}")) {
-            out.push_str(newline);
-        }
+    match span {
+        Some(span) => format!("{}{}{}", &text[..span.start], block, &text[span.end..]),
+        None if text.is_empty() => block,
+        None => format!("{text}{newline}{block}"),
     }
-    out.push_str(&block);
-    out
 }
 
-/// Removes the marker block and the blank separator line we may have added.
+/// Removes the marker block and its separator, preserving surrounding text.
 pub fn remove_marker_block(text: &str, begin: &str, end: &str) -> String {
     let Some(span) = find_marker_block(text, begin, end) else {
         return text.to_string();
     };
-    let mut out = String::with_capacity(text.len());
-    out.push_str(&text[..span.start]);
-    out.push_str(&text[span.end..]);
-    // Collapse the trailing blank line left behind when the block was appended.
-    let newline = newline_of(&out);
-    while out.ends_with(&format!("{newline}{newline}")) {
-        out.truncate(out.len() - newline.len());
+    let mut prefix = &text[..span.start];
+    let block = &text[span.start..span.end];
+    if let Some(before_separator) = prefix.strip_suffix(newline_of(block)) {
+        if before_separator.ends_with(['\r', '\n']) || !block.ends_with(['\r', '\n']) {
+            prefix = before_separator;
+        }
     }
-    out
+    format!("{prefix}{}", &text[span.end..])
 }
 
 /// True when the document already contains our marker block.
@@ -151,6 +151,21 @@ mod tests {
         assert!(updated.contains("new body"));
         assert!(!updated.contains("old body"));
         assert_eq!(updated.matches(MARKER_BEGIN).count(), 1);
+    }
+
+    #[test]
+    fn reapply_preserves_user_lines_added_with_different_newlines() {
+        let original = "# before\r\n\r\n";
+        let added = "# after\n\n";
+        let installed = upsert_marker_block(original, MARKER_BEGIN, MARKER_END, "old body");
+        let updated = upsert_marker_block(
+            &format!("{installed}{added}"),
+            MARKER_BEGIN,
+            MARKER_END,
+            "new body",
+        );
+        let removed = remove_marker_block(&updated, MARKER_BEGIN, MARKER_END);
+        assert_eq!(removed, format!("{original}{added}"));
     }
 
     #[test]

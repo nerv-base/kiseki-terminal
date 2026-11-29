@@ -22,13 +22,13 @@ pub fn render(
 }
 
 /// Renders the generated Ghostty config, optionally scaling DirectWrite point
-/// sizes to macOS CoreText (1.25x rounded to 0.5pt, matching v1).
+/// sizes to macOS CoreText with the configured factor, rounded to 0.5pt.
 pub fn render_with_scale(
     theme: &ResolvedTheme,
     font_families: &[String],
     wallpaper: Option<&Path>,
     shader: Option<&Path>,
-    macos_font_scale: bool,
+    macos_font_scale: impl Into<crate::MacOsFontScale>,
 ) -> Result<String> {
     let palette = &theme.palette;
     let mut out = String::with_capacity(2048);
@@ -97,11 +97,7 @@ pub fn render_with_scale(
         }
     }
     if let Some(size) = theme.typography.size_pt {
-        let effective = if macos_font_scale {
-            (size * 1.25 * 2.0).round() / 2.0
-        } else {
-            size
-        };
+        let effective = macos_font_scale.into().points(size);
         out.push_str(&format!("font-size = {effective:.2}\n"));
     }
     if let Some(line_height) = theme.typography.line_height {

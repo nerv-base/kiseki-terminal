@@ -137,6 +137,9 @@ fn localize_root_zh(cmd: Command) -> Command {
                         .mut_arg("pid", |a| a.help("退出的宿主 Shell 进程 PID"))
                         .mut_arg("prune", |a| a.help("仅清理已失效的残留 PID 租约"))
                 })
+                .mut_subcommand("session-pids", |c| {
+                    c.about("从标准输入读取会话租约并逐行输出进程 PID，供 Shell 检查会话状态")
+                })
         })
         .mut_subcommand("status", |sc| sc.about("查看当前主题、环境与适配器状态"))
         .mut_subcommand("compose", |sc| {

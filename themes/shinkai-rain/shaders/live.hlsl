@@ -22,20 +22,6 @@ float kiseki_hash21(float2 p) {
     return frac(p.x * p.y);
 }
 
-float2 kiseki_cover_uv(float2 uv, float2 screenSize, float2 imgSize, float anchorY) {
-    float screenAspect = screenSize.x / max(screenSize.y, 1.0);
-    float imgAspect = imgSize.x / max(imgSize.y, 1.0);
-    float2 outUV = uv;
-    if (screenAspect > imgAspect) {
-        float visH = imgAspect / max(screenAspect, 0.0001);
-        outUV.y = (1.0 - visH) * anchorY + uv.y * visH;
-    } else {
-        float visW = screenAspect / max(imgAspect, 0.0001);
-        outUV.x = (1.0 - visW) + uv.x * visW;
-    }
-    return saturate(outUV);
-}
-
 float3 kiseki_sample_wall(float2 sampleUV, float2 imgSize, float texelPerPx) {
     float3 result;
 #if KISEKI_QUALITY_LEVEL >= 2
@@ -88,14 +74,14 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
     float imgW, imgH;
     imageTexture.GetDimensions(imgW, imgH);
     float2 imgSize = max(float2(imgW, imgH), float2(1.0, 1.0));
-    float2 imgUV = kiseki_cover_uv(uv, texSize, imgSize, 0.32);
+    float coverage, texelPerPx;
+    float2 imgUV = kiseki_wallpaper_uv(uv, texSize, imgSize, coverage, texelPerPx);
 
     float narrow = kiseki_narrow_factor(texSize);
-    float bgOpacity = KISEKI_BG_OPACITY * lerp(0.28, 1.0, narrow);
-    float texelPerPx = min(imgSize.x / max(texSize.x, 1.0), imgSize.y / max(texSize.y, 1.0));
+    float bgOpacity = KISEKI_BG_OPACITY * lerp(0.28, 1.0, narrow) * coverage;
 
     // --- 1. Subtle wet pavement & puddle ripple refraction ------------------
-    float puddleMask = smoothstep(0.79, 0.86, imgUV.x) * smoothstep(0.72, 0.82, imgUV.y) * narrow;
+    float puddleMask = smoothstep(0.79, 0.86, imgUV.x) * smoothstep(0.72, 0.82, imgUV.y) * narrow * coverage;
 #if KISEKI_QUALITY_LEVEL >= 2
     float rip1 = sin(imgUV.y * 140.0 - Time * 3.2 + imgUV.x * 35.0);
     float rip2 = cos(imgUV.x * 95.0 + Time * 2.4 - imgUV.y * 60.0);
