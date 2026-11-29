@@ -15,7 +15,7 @@ Kiseki v2 落地了完整的 **双槽位 + 多 Agent 原生编译** 架构（[RF
 | **Claude Code** | `claude-code` | `agents/claude-code.json` | `~/.claude/themes/kiseki.json`（原生热重载） | 在 Claude Code 内执行 `/theme` 选择 `Kiseki` |
 | **OpenCode** | `opencode` | `agents/opencode.json` | `~/.config/opencode/themes/kiseki.json` | 在 OpenCode 设置中选择 `kiseki` |
 | **Codex CLI** | `codex` | `agents/codex.tmTheme` | `~/.codex/themes/kiseki.tmTheme`（尊重 `$CODEX_HOME`） | 在 Codex CLI 执行 `/theme` 选 `kiseki`（或在 `config.toml` 设 `[tui] theme = "kiseki"`） |
-| **Pi Coding Agent** | `pi` | `agents/pi.json` | `~/.pi/agent/themes/kiseki.json`（尊重 `$PI_CODING_AGENT_DIR`） | 在 Pi 内执行 `/theme` 选择 `kiseki-*` |
+| **Pi Coding Agent** | `pi` | `agents/pi.json` | `~/.pi/agent/themes/kiseki.json`（尊重 `$PI_CODING_AGENT_DIR`，原生热重载） | 在 Pi 内打开 `/settings` → Theme 选择 `kiseki`（或 `pi --use-theme kiseki`） |
 | **Gemini CLI** | `gemini-cli` | `agents/gemini-cli.json` | 无损 JSONC CST 补丁 `~/.gemini/settings.json`（写入 `ui.customThemes.Kiseki`） | 自动设置 `ui.theme = "Kiseki"`，完整保留原注释与其他配置 |
 | **Charm Crush** | `crush` | `agents/crush.json` | `~/.config/crush/themes/kiseki.json` | 在 Crush 主题设置中选择 `kiseki` |
 | **Antigravity CLI (`agy`)** | `agy` | 终端色板 / `Kiseki Agent` Profile | Tier 3 终端色板透传（探测 `~/.gemini/antigravity-cli/settings.json`，绝不擅改） | 设为 `"colorScheme": "terminal"` 即可继承 Kiseki 色板与 Shader |

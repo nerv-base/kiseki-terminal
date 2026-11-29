@@ -15,7 +15,7 @@ Kiseki v2 implements a **dual-slot + native multi-agent compilation** system ([R
 | **Claude Code** | `claude-code` | `agents/claude-code.json` | `~/.claude/themes/kiseki.json` (native hot-reload) | Run `/theme` in Claude Code and select `Kiseki` |
 | **OpenCode** | `opencode` | `agents/opencode.json` | `~/.config/opencode/themes/kiseki.json` | Pick `kiseki` in OpenCode theme settings |
 | **Codex CLI** | `codex` | `agents/codex.tmTheme` | `~/.codex/themes/kiseki.tmTheme` (honors `$CODEX_HOME`) | Run `/theme` and select `kiseki` (or `[tui] theme = "kiseki"` in `config.toml`) |
-| **Pi Coding Agent** | `pi` | `agents/pi.json` | `~/.pi/agent/themes/kiseki.json` (honors `$PI_CODING_AGENT_DIR`) | Run `/theme` in Pi and pick `kiseki-*` |
+| **Pi Coding Agent** | `pi` | `agents/pi.json` | `~/.pi/agent/themes/kiseki.json` (honors `$PI_CODING_AGENT_DIR`, native hot-reload) | Open `/settings` → Theme in Pi and select `kiseki` (or `pi --use-theme kiseki`) |
 | **Gemini CLI** | `gemini-cli` | `agents/gemini-cli.json` | Lossless JSONC CST patch to `~/.gemini/settings.json` (`ui.customThemes.Kiseki`) | Automatically sets `ui.theme = "Kiseki"` while preserving comments & other keys |
 | **Charm Crush** | `crush` | `agents/crush.json` | `~/.config/crush/themes/kiseki.json` | Pick `kiseki` in Crush theme settings |
 | **Antigravity CLI (`agy`)** | `agy` | Terminal palette / `Kiseki Agent` profile | Tier 3 ANSI passthrough (detects `~/.gemini/antigravity-cli/settings.json`, never overwrites) | Set `"colorScheme": "terminal"` to inherit Kiseki's palette & shaders |

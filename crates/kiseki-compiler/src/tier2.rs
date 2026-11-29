@@ -504,8 +504,11 @@ pub fn render_claude_code(theme: &ResolvedTheme) -> String {
 /// Renders `generated/agents/pi.json` (`~/.pi/agent/themes/kiseki.json`,
 /// Pi Coding Agent theme, RFC-0007 §4.2 & §7).
 ///
-/// In `transparent` surface mode, canvas/message/tool background slots emit `""`
-/// so Pi falls back cleanly to the host terminal backdrop (wallpaper & shaders).
+/// Uses `"name": "kiseki"` so the name matches `~/.pi/agent/themes/kiseki.json`,
+/// which Pi requires for startup loading and `fs.watch` hot-reload. In
+/// `transparent` surface mode, message and tool card backgrounds emit `""` so
+/// Pi lets the host terminal wallpaper and live shaders shine through, while
+/// keeping `selectedBg` and `searchMatchBg` tinted for legible menus/search.
 pub fn render_pi(theme: &ResolvedTheme) -> String {
     let p = &theme.palette;
     let s = &theme.syntax;
@@ -518,6 +521,10 @@ pub fn render_pi(theme: &ResolvedTheme) -> String {
         .as_ref()
         .and_then(|overrides| overrides.pi.as_ref());
     let transparent = theme.effective_agent_surface.is_transparent();
+    let appearance = match theme.appearance {
+        Appearance::Dark => "dark",
+        Appearance::Light => "light",
+    };
 
     let custom_msg_bg = ov
         .and_then(|o| o.custom_message_bg)
@@ -525,9 +532,14 @@ pub fn render_pi(theme: &ResolvedTheme) -> String {
     let custom_msg_label = ov
         .and_then(|o| o.custom_message_label)
         .unwrap_or(p.accents.tertiary);
-    let thinking_border = ov
+    let thinking_xhigh = ov
         .and_then(|o| o.thinking_border)
-        .unwrap_or(ag.thinking_fg);
+        .unwrap_or(p.accents.secondary);
+    let thinking_max = if thinking_xhigh == p.semantic.warning {
+        p.semantic.error
+    } else {
+        p.semantic.warning
+    };
 
     let mut vars = serde_json::Map::new();
     for (key, value) in [
@@ -535,10 +547,14 @@ pub fn render_pi(theme: &ResolvedTheme) -> String {
         ("mantle", p.surfaces.mantle.to_hex()),
         ("surface0", p.surfaces.surface0.to_hex()),
         ("surface1", p.surfaces.surface1.to_hex()),
+        ("overlay1", p.surfaces.overlay1.to_hex()),
         ("selectionBg", p.interaction.selection_bg.to_hex()),
+        ("matchBg", p.interaction.match_bg.to_hex()),
+        ("matchFg", p.interaction.match_fg.to_hex()),
         ("text", p.text.primary.to_hex()),
         ("textSecondary", p.text.secondary.to_hex()),
-        ("muted", p.text.muted.to_hex()),
+        ("muted", p.surfaces.overlay1.to_hex()),
+        ("dim", p.text.muted.to_hex()),
         ("accent", ag.assistant_accent.to_hex()),
         ("secondary", p.accents.secondary.to_hex()),
         ("tertiary", p.accents.tertiary.to_hex()),
@@ -550,7 +566,8 @@ pub fn render_pi(theme: &ResolvedTheme) -> String {
         ("promptBorder", ag.prompt_border.to_hex()),
         ("shellBorder", ag.shell_border.to_hex()),
         ("thinking", ag.thinking_fg.to_hex()),
-        ("thinkingBorder", thinking_border.to_hex()),
+        ("thinkingBorder", thinking_xhigh.to_hex()),
+        ("thinkingMax", thinking_max.to_hex()),
         ("userMessageBg", ag.user_message_bg.to_hex()),
         ("userMessageText", ag.user_message_fg.to_hex()),
         ("customMessageBg", custom_msg_bg.to_hex()),
@@ -592,10 +609,14 @@ pub fn render_pi(theme: &ResolvedTheme) -> String {
         ("error", "error"),
         ("warning", "warning"),
         ("muted", "muted"),
-        ("dim", "thinking"),
+        ("dim", "dim"),
         ("text", "text"),
         ("thinkingText", "thinking"),
-        ("selectedBg", bg_or_empty("selectionBg")),
+        ("scrollbarTrack", "surface1"),
+        ("scrollbarThumb", "overlay1"),
+        ("selectedBg", "selectionBg"),
+        ("searchMatchBg", "matchBg"),
+        ("searchMatchText", "matchFg"),
         ("userMessageBg", bg_or_empty("userMessageBg")),
         ("userMessageText", "userMessageText"),
         ("customMessageBg", bg_or_empty("customMessageBg")),
@@ -608,14 +629,14 @@ pub fn render_pi(theme: &ResolvedTheme) -> String {
         ("toolOutput", "textSecondary"),
         ("mdHeading", "mdHeading"),
         ("mdLink", "mdLink"),
-        ("mdLinkUrl", "muted"),
+        ("mdLinkUrl", "dim"),
         ("mdCode", "mdCode"),
         ("mdCodeBlock", "mdCodeBlock"),
-        ("mdCodeBlockBorder", "border"),
+        ("mdCodeBlockBorder", "mdHr"),
         ("mdQuote", "mdQuote"),
-        ("mdQuoteBorder", "mdHeading"),
+        ("mdQuoteBorder", "tertiary"),
         ("mdHr", "mdHr"),
-        ("mdListBullet", "accent"),
+        ("mdListBullet", "secondary"),
         ("toolDiffAdded", "diffAdded"),
         ("toolDiffRemoved", "diffRemoved"),
         ("toolDiffContext", "diffContext"),
@@ -629,21 +650,28 @@ pub fn render_pi(theme: &ResolvedTheme) -> String {
         ("syntaxOperator", "syntaxOperator"),
         ("syntaxPunctuation", "syntaxPunctuation"),
         ("thinkingOff", "border"),
-        ("thinkingMinimal", "muted"),
+        ("thinkingMinimal", "dim"),
         ("thinkingLow", "info"),
         ("thinkingMedium", "accent"),
-        ("thinkingHigh", "secondary"),
+        ("thinkingHigh", "tertiary"),
         ("thinkingXhigh", "thinkingBorder"),
+        ("thinkingMax", "thinkingMax"),
         ("bashMode", "shellBorder"),
     ] {
         colors.insert(key.to_string(), serde_json::Value::String(value.to_string()));
     }
 
     let doc = serde_json::json!({
-        "$schema": "https://raw.githubusercontent.com/badlogic/pi-mono/main/packages/coding-agent/src/modes/interactive/theme/theme-schema.json",
-        "name": format!("kiseki-{}", theme.id),
+        "$schema": "https://pi.dev/schemas/theme.schema.json",
+        "name": "kiseki",
+        "appearance": appearance,
         "vars": vars,
         "colors": colors,
+        "export": {
+            "pageBg": "base",
+            "cardBg": "surface0",
+            "infoBg": "userMessageBg",
+        },
     });
     serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".to_string()) + "\n"
 }
@@ -1092,11 +1120,20 @@ mod tests {
 
         // Pi Coding Agent solid vs transparent (`""`)
         let pi_solid: serde_json::Value = serde_json::from_str(&render_pi(&solid)).unwrap();
+        assert_eq!(pi_solid["name"], "kiseki");
+        assert_eq!(pi_solid["appearance"], "dark");
+        assert_eq!(pi_solid["$schema"], "https://pi.dev/schemas/theme.schema.json");
         assert_eq!(pi_solid["colors"]["userMessageBg"], "userMessageBg");
         assert_eq!(pi_solid["colors"]["toolPendingBg"], "toolPendingBg");
+        assert_eq!(pi_solid["colors"]["selectedBg"], "selectionBg");
+        assert_eq!(pi_solid["colors"]["thinkingMax"], "thinkingMax");
+        assert_eq!(pi_solid["export"]["pageBg"], "base");
         let pi_trans: serde_json::Value = serde_json::from_str(&render_pi(&transparent)).unwrap();
+        assert_eq!(pi_trans["name"], "kiseki");
         assert_eq!(pi_trans["colors"]["userMessageBg"], "");
         assert_eq!(pi_trans["colors"]["toolPendingBg"], "");
+        assert_eq!(pi_trans["colors"]["selectedBg"], "selectionBg");
+        assert_eq!(pi_trans["colors"]["searchMatchBg"], "matchBg");
 
         // Gemini CLI solid vs transparent
         let gem_solid: serde_json::Value =

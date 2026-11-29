@@ -247,8 +247,8 @@ export const CODING_AGENT_ROWS: CodingAgentRow[] = [
     target: '~/.pi/agent/themes/kiseki.json',
     transparentZh: '背景槽位输出 ""，全透底体验最佳',
     transparentEn: 'Emits "" for bg slots (full transparency)',
-    activateZh: '运行 /theme 选择 kiseki-*',
-    activateEn: 'Run /theme -> pick kiseki-*',
+    activateZh: '打开 /settings → Theme 选择 kiseki',
+    activateEn: 'Open /settings -> Theme -> kiseki',
   },
   {
     name: 'Gemini CLI',
