@@ -1,0 +1,10 @@
+{
+  "runs": 2000,
+  "total_ms": 544.1128,
+  "empty_loop_ms": 12.1364,
+  "per_prompt_us": 265.9882,
+  "state_gen_bytes": 3,
+  "readalltext_us": 57.782300000000006,
+  "testpath_us": 158.51245,
+  "fileexists_us": 34.1747
+}

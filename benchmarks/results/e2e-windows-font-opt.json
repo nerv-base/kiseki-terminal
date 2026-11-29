@@ -1,0 +1,223 @@
+{
+  "meta": {
+    "date": "2026-11-28T19:03:00Z",
+    "machine": "Intel(R) Core(TM) Ultra 9 275HX",
+    "v2_version": "kiseki 2.0.0-beta.4",
+    "cpu_cores": 24,
+    "memory_gb": 15.4,
+    "os": "Windows-10-10.0.26300-SP0",
+    "python": "3.10.11",
+    "pwsh": "7.6.10",
+    "rustc": "rustc 1.95.0 (59807616e 2026-04-14)",
+    "v2_commit": "FONT-OPT",
+    "v1_commit": "746ccc6",
+    "v1_version": "1.1.0",
+    "v2_binary_bytes": 12618240,
+    "v1_payload_bytes": 7180503
+  },
+  "results": [
+    {
+      "label": "first switch after fresh install (all adapters)",
+      "n": 3,
+      "median_ms": 237.70710000098916,
+      "mean_ms": 243.56763333344134,
+      "min_ms": 235.9338999958709,
+      "p90_ms": 237.70710000098916,
+      "max_ms": 257.06190000346396,
+      "rss_mb": 15.8828125
+    },
+    {
+      "label": "version / startup floor",
+      "n": 10,
+      "median_ms": 49.36135000025388,
+      "mean_ms": 49.472180000157095,
+      "min_ms": 46.10259999753907,
+      "p90_ms": 52.32109999633394,
+      "max_ms": 52.634400002716575,
+      "rss_mb": 2.4453125
+    },
+    {
+      "label": "list themes",
+      "n": 10,
+      "median_ms": 51.334900002984796,
+      "mean_ms": 51.354320000245934,
+      "min_ms": 49.08859999704873,
+      "p90_ms": 53.17859999922803,
+      "max_ms": 53.197099994577,
+      "rss_mb": 6.71875
+    },
+    {
+      "label": "read active theme",
+      "n": 10,
+      "median_ms": 70.57474999965052,
+      "mean_ms": 72.95296000011149,
+      "min_ms": 67.69290000374895,
+      "p90_ms": 76.27269999647979,
+      "max_ms": 87.10300000529969,
+      "rss_mb": 11.40234375
+    },
+    {
+      "label": "shell init payload (pwsh)",
+      "n": 10,
+      "median_ms": 45.224950001284014,
+      "mean_ms": 44.98905000000377,
+      "min_ms": 43.570900001213886,
+      "p90_ms": 46.09760000312235,
+      "max_ms": 46.17119999602437,
+      "rss_mb": 2.4453125
+    },
+    {
+      "label": "switch theme (all adapters)",
+      "n": 10,
+      "median_ms": 119.24099999669124,
+      "mean_ms": 118.49014999825158,
+      "min_ms": 112.03479999676347,
+      "p90_ms": 122.65179999667453,
+      "max_ms": 127.2635999994236,
+      "rss_mb": 14.8125
+    },
+    {
+      "label": "switch theme (Windows Terminal only)",
+      "n": 10,
+      "median_ms": 97.69824999602861,
+      "mean_ms": 98.61891999898944,
+      "min_ms": 96.33990000293124,
+      "p90_ms": 100.21409999899333,
+      "max_ms": 104.3336000002455,
+      "rss_mb": 11.2578125,
+      "v1": {
+        "n": 10,
+        "median_ms": 289.9361,
+        "mean_ms": 289.10222,
+        "min_ms": 242.5508,
+        "p90_ms": 314.1798,
+        "max_ms": 325.636
+      },
+      "v1_note": "both write Windows Terminal; v1 also re-applies shell env in-process",
+      "speedup": 2.967669328895715
+    },
+    {
+      "label": "switch theme (Ghostty only)",
+      "n": 10,
+      "median_ms": 110.45539999759058,
+      "mean_ms": 111.50957999925595,
+      "min_ms": 105.55480000039097,
+      "p90_ms": 113.59249999804888,
+      "max_ms": 126.19280000217259,
+      "rss_mb": 12.984375
+    },
+    {
+      "label": "background opacity",
+      "n": 10,
+      "median_ms": 106.60185000233469,
+      "mean_ms": 106.2933700013673,
+      "min_ms": 104.40899999957765,
+      "p90_ms": 107.44179999892367,
+      "max_ms": 108.16480000357842,
+      "rss_mb": 15.41015625,
+      "v1": {
+        "n": 10,
+        "median_ms": 10.7014,
+        "mean_ms": 12.10183,
+        "min_ms": 9.6578,
+        "p90_ms": 13.723,
+        "max_ms": 20.6826
+      },
+      "v1_note": "v1 `termbg` writes Windows Terminal only; v2 `bg` applies all detected adapters",
+      "speedup": 0.10038662555823964
+    },
+    {
+      "label": "live shader toggle",
+      "n": 10,
+      "median_ms": 113.24674999923445,
+      "mean_ms": 112.6394300001266,
+      "min_ms": 106.33850000158418,
+      "p90_ms": 115.33739999867976,
+      "max_ms": 117.9374999992433,
+      "rss_mb": 14.85546875,
+      "v1": {
+        "n": 10,
+        "median_ms": 12.7384,
+        "mean_ms": 12.90407,
+        "min_ms": 11.8918,
+        "p90_ms": 13.3336,
+        "max_ms": 15.0362
+      },
+      "v1_note": "v1 `live` writes Windows Terminal only; v2 `live` applies all detected adapters",
+      "speedup": 0.11248358120728508
+    }
+  ],
+  "v1_powershell": {
+    "load_ms": 276.6427,
+    "switch_ms": [
+      325.636,
+      272.7016,
+      242.5508,
+      295.7088,
+      264.6559,
+      286.28,
+      314.1798,
+      313.1622,
+      293.5922,
+      282.5549
+    ],
+    "bg_ms": [
+      13.5175,
+      13.723,
+      10.4699,
+      10.6717,
+      10.7311,
+      10.1355,
+      20.6826,
+      9.6578,
+      9.9398,
+      11.4894
+    ],
+    "live_ms": [
+      12.5228,
+      13.2197,
+      13.2693,
+      15.0362,
+      11.8918,
+      12.954,
+      13.3336,
+      12.3702,
+      12.0734,
+      12.3697
+    ],
+    "switch_stats": {
+      "n": 10,
+      "median_ms": 289.9361,
+      "mean_ms": 289.10222,
+      "min_ms": 242.5508,
+      "p90_ms": 314.1798,
+      "max_ms": 325.636
+    },
+    "bg_stats": {
+      "n": 10,
+      "median_ms": 10.7014,
+      "mean_ms": 12.10183,
+      "min_ms": 9.6578,
+      "p90_ms": 13.723,
+      "max_ms": 20.6826
+    },
+    "live_stats": {
+      "n": 10,
+      "median_ms": 12.7384,
+      "mean_ms": 12.90407,
+      "min_ms": 11.8918,
+      "p90_ms": 13.3336,
+      "max_ms": 15.0362
+    }
+  },
+  "prompt_hook": {
+    "runs": 2000,
+    "total_ms": 554.25,
+    "empty_loop_ms": 10.7484,
+    "per_prompt_us": 271.7508,
+    "state_gen_bytes": 3,
+    "readalltext_us": 60.7466,
+    "testpath_us": 164.86325,
+    "fileexists_us": 32.1991
+  }
+}

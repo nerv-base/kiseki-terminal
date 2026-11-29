@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><title>Kiseki v2 Windows Benchmark</title>
+<style>
+:root { color-scheme: light dark; --bg:#0b0e14; --panel:#121722; --fg:#e6edf3; --muted:#8b949e;
+        --b1:#8b949e; --b4:#4ba3ff; --v1:#f59f00; --grid:rgba(127,127,127,.16); }
+@media (prefers-color-scheme: light) { :root { --bg:#f6f8fa; --panel:#fff; --fg:#1f2328; --muted:#656d76; --grid:rgba(0,0,0,.08); } }
+* { box-sizing: border-box; }
+body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 ui-sans-serif,system-ui,"Segoe UI",sans-serif; }
+main { max-width: 980px; margin: 0 auto; padding: 36px 28px 60px; }
+h1 { font-size: 26px; margin: 0 0 6px; letter-spacing:-.02em; }
+h2 { font-size: 16px; margin: 34px 0 6px; }
+p { margin: 0 0 16px; color: var(--muted); font-size: 12.5px; }
+.panel { background:var(--panel); border:1px solid var(--grid); border-radius:12px; padding:18px 20px; }
+.legend { display:flex; gap:18px; font-size:12px; margin:12px 0 16px; color:var(--muted); }
+.dot { width:9px; height:9px; border-radius:3px; display:inline-block; margin-right:6px; }
+.row { display:grid; grid-template-columns: 210px 1fr 1fr 1fr; grid-template-rows: 14px 14px 14px;
+        row-gap:3px; align-items:center; margin-bottom:13px; }
+.row.micro { grid-template-columns: 230px 1fr 1fr; grid-template-rows: 14px 14px; }
+.name { grid-row:1 / span 3; font-size:11.5px; line-height:1.3; padding-right:12px; color:var(--fg); }
+.row.micro .name { grid-row:1 / span 2; }
+.track { background:var(--grid); border-radius:5px; height:14px; overflow:hidden; }
+.bar { height:100%; border-radius:5px; position:relative; min-width:2px; }
+.bar span { position:absolute; right:6px; top:0; font-size:9.5px; line-height:14px; color:#fff;
+             text-shadow:0 0 3px rgba(0,0,0,.55); white-space:nowrap; }
+.b1 { background:var(--b1); } .b4 { background:var(--b4); } .v1 { background:var(--v1); }
+.empty { visibility:hidden; }
+.note { font-size:12px; color:var(--muted); margin-top:12px; }
+</style></head><body><main>
+<h1>Kiseki Terminal v2 · Windows 基准</h1>
+<p>同一台机器、同一隔离配置；beta4 (15fd932) vs beta1 (4606377) vs v1.1.0 PowerShell。单位：毫秒。</p>
+
+<h2>端到端 CLI 命令</h2>
+<div class="panel">
+<div class="legend"><span><i class="dot b1"></i>beta1</span><span><i class="dot b4"></i>beta4</span><span><i class="dot v1"></i>v1.1.0 PowerShell</span></div>
+<div class="row"><div class="name">进程启动（--version）</div><div class="track"><div class="bar b1" style="width:15.1%"><span>45.4</span></div></div><div class="track"><div class="bar b4" style="width:18.7%"><span>56.2</span></div></div><div class="track empty"></div></div><div class="row"><div class="name">列出主题（theme list --json）</div><div class="track"><div class="bar b1" style="width:14.4%"><span>43.1</span></div></div><div class="track"><div class="bar b4" style="width:19.0%"><span>56.9</span></div></div><div class="track empty"></div></div><div class="row"><div class="name">读取当前主题（status --json）</div><div class="track"><div class="bar b1" style="width:47.6%"><span>142.9</span></div></div><div class="track"><div class="bar b4" style="width:62.7%"><span>188.1</span></div></div><div class="track empty"></div></div><div class="row"><div class="name">切换主题（仅 Windows Terminal）</div><div class="track"><div class="bar b1" style="width:30.1%"><span>90.3</span></div></div><div class="track"><div class="bar b4" style="width:40.2%"><span>120.7</span></div></div><div class="track"><div class="bar v1" style="width:100.0%"><span>300.0</span></div></div></div><div class="row"><div class="name">切换主题（全适配器）</div><div class="track"><div class="bar b1" style="width:54.7%"><span>164.2</span></div></div><div class="track"><div class="bar b4" style="width:75.0%"><span>224.9</span></div></div><div class="track empty"></div></div><div class="row"><div class="name">背景透明度（bg）</div><div class="track"><div class="bar b1" style="width:54.9%"><span>164.8</span></div></div><div class="track"><div class="bar b4" style="width:72.3%"><span>216.8</span></div></div><div class="track"><div class="bar v1" style="width:4.6%"><span>13.8</span></div></div></div><div class="row"><div class="name">实时着色器开关（live）</div><div class="track"><div class="bar b1" style="width:57.2%"><span>171.5</span></div></div><div class="track"><div class="bar b4" style="width:72.0%"><span>216.0</span></div></div><div class="track"><div class="bar v1" style="width:4.9%"><span>14.7</span></div></div></div>
+<p class="note">v1.1.0 的 termbg / live 只写 Windows Terminal；v2 的 bg / live 会应用到所有检测到的适配器，因此这两行不是同等工作量。</p>
+</div>
+
+<h2>进程内微基准（热点路径）</h2>
+<div class="panel">
+<div class="legend"><span><i class="dot b1"></i>beta1</span><span><i class="dot b4"></i>beta4</span></div>
+<div class="rows"><div class="row"><div class="name">ThemeLibrary::open</div><div class="track"><div class="bar b1" style="width:0.0%"><span>369 ns</span></div></div><div class="track"><div class="bar b4" style="width:0.0%"><span>398 ns</span></div></div></div><div class="row"><div class="name">library list (4 official)</div><div class="track"><div class="bar b1" style="width:0.1%"><span>48.2 µs</span></div></div><div class="track"><div class="bar b4" style="width:0.2%"><span>75.7 µs</span></div></div></div><div class="row"><div class="name">load_readonly (dry-run) · nerv-eva</div><div class="track"><div class="bar b1" style="width:0.1%"><span>53.5 µs</span></div></div><div class="track"><div class="bar b4" style="width:0.1%"><span>58.6 µs</span></div></div></div><div class="row"><div class="name">load (materialised) · nerv-eva</div><div class="track"><div class="bar b1" style="width:3.5%"><span>1.60 ms</span></div></div><div class="track"><div class="bar b4" style="width:4.1%"><span>1.83 ms</span></div></div></div><div class="row"><div class="name">L1→L2 balanced · nerv-eva</div><div class="track"><div class="bar b1" style="width:0.0%"><span>3.3 µs</span></div></div><div class="track"><div class="bar b4" style="width:0.0%"><span>4.4 µs</span></div></div></div><div class="row"><div class="name">GLSL naga validate · nerv-eva</div><div class="track"><div class="bar b1" style="width:2.9%"><span>1.30 ms</span></div></div><div class="track"><div class="bar b4" style="width:2.9%"><span>1.31 ms</span></div></div></div><div class="row"><div class="name">HLSL naga validate · nerv-eva</div><div class="track"><div class="bar b1" style="width:1.3%"><span>600.5 µs</span></div></div><div class="track"><div class="bar b4" style="width:1.4%"><span>619.8 µs</span></div></div></div><div class="row"><div class="name">artifacts balanced · nerv-eva</div><div class="track"><div class="bar b1" style="width:5.3%"><span>2.39 ms</span></div></div><div class="track"><div class="bar b4" style="width:6.6%"><span>2.95 ms</span></div></div></div><div class="row"><div class="name">State::load</div><div class="track"><div class="bar b1" style="width:0.1%"><span>41.6 µs</span></div></div><div class="track"><div class="bar b4" style="width:0.1%"><span>54.0 µs</span></div></div></div><div class="row"><div class="name">tx apply (generated only)</div><div class="track"><div class="bar b1" style="width:82.0%"><span>36.85 ms</span></div></div><div class="track"><div class="bar b4" style="width:100.0%"><span>44.95 ms</span></div></div></div></div>
+<p class="note">每个场景 9 轮，自适应批处理，每轮约 120ms；数值为中位数。所有微基准使用全新 KISEKI_BENCH_HOME。</p>
+</div>
+</main></body></html>
