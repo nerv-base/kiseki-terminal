@@ -207,7 +207,7 @@ const STARLIGHT_8BIT_FILES: &[BundledFile] = &[
 
 const STARLIGHT_8BIT: BundledTheme = BundledTheme {
     id: "starlight-8bit",
-    version: "2.0.3",
+    version: "2.1.1",
     name: "Starlight 8-Bit",
     tagline: "星屑 8-Bit · 复古二次元像素夜空",
     tagline_en: "Starlight 8-Bit · Retro anime pixel night sky & shooting stars",

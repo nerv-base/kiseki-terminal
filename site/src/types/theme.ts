@@ -226,6 +226,8 @@ export interface ThemePack {
     subtitle: string;
     subtitleI18n?: LocalizedText;
     version: string;
+    category?: ThemeCategory;
+    tunedFor?: string[];
   };
   tokens: ThemeTokens;
   shaderGlsl: string;
