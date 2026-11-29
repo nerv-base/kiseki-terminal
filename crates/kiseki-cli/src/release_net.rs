@@ -1172,10 +1172,22 @@ pub fn has_unsafe_zip_path(path: &str) -> bool {
 }
 
 pub fn atomic_install_file(src: &Path, dest: &Path, executable: bool) -> Result<()> {
+    atomic_install_file_io(src, dest, executable)
+        .map_err(|(action, e)| KisekiError::other(format!("{action}: {e}")))
+}
+
+/// Same as [`atomic_install_file`], but preserves the underlying [`io::Error`]
+/// (paired with a context label such as ``replace `...` ``) so callers can
+/// reliably detect platform-specific lock errors like Windows `ERROR_ACCESS_DENIED`
+/// (5) or `ERROR_SHARING_VIOLATION` (32) independent of OS locale.
+pub fn atomic_install_file_io(
+    src: &Path,
+    dest: &Path,
+    executable: bool,
+) -> std::result::Result<(), (String, io::Error)> {
     if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent).map_err(|e| {
-            KisekiError::other(format!("create directory `{}`: {e}", parent.display()))
-        })?;
+        fs::create_dir_all(parent)
+            .map_err(|e| (format!("create directory `{}`", parent.display()), e))?;
     }
     let parent = dest.parent().unwrap_or_else(|| Path::new("."));
     let file_name = dest
@@ -1188,26 +1200,29 @@ pub fn atomic_install_file(src: &Path, dest: &Path, executable: bool) -> Result<
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
     let staged = parent.join(format!(".{file_name}.tmp.{pid}.{nanos}"));
-    let copy_res = fs::copy(src, &staged)
-        .map_err(|e| KisekiError::other(format!("stage `{}`: {e}", dest.display())));
-    if let Err(err) = copy_res {
+    if let Err(err) = fs::copy(src, &staged) {
         let _ = fs::remove_file(&staged);
-        return Err(err);
+        return Err((format!("stage `{}`", dest.display()), err));
     }
     if executable {
-        if let Err(err) = set_executable(&staged) {
+        if let Err(err) = set_executable_io(&staged) {
             let _ = fs::remove_file(&staged);
-            return Err(err);
+            return Err((format!("chmod +x `{}`", staged.display()), err));
         }
     }
-    if let Err(err) = replace_file(&staged, dest) {
+    if let Err(err) = replace_file_io(&staged, dest) {
         let _ = fs::remove_file(&staged);
-        return Err(err);
+        return Err((format!("replace `{}`", dest.display()), err));
     }
     Ok(())
 }
 
 pub fn replace_file(staged: &Path, dest: &Path) -> Result<()> {
+    replace_file_io(staged, dest)
+        .map_err(|e| KisekiError::other(format!("replace `{}`: {e}", dest.display())))
+}
+
+pub fn replace_file_io(staged: &Path, dest: &Path) -> io::Result<()> {
     match fs::rename(staged, dest) {
         Ok(()) => Ok(()),
         #[cfg(windows)]
@@ -1216,20 +1231,26 @@ pub fn replace_file(staged: &Path, dest: &Path) -> Result<()> {
                 let _ = fs::remove_file(dest);
             }
             fs::rename(staged, dest)
-                .map_err(|e| KisekiError::other(format!("replace `{}`: {e}", dest.display())))
         }
         #[cfg(not(windows))]
-        Err(e) => Err(KisekiError::other(format!(
-            "replace `{}`: {e}",
-            dest.display()
-        ))),
+        Err(e) => Err(e),
     }
 }
 
 #[cfg(unix)]
-pub fn set_executable(path: &Path) -> Result<()> {
+fn set_executable_io(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(0o755))
+}
+
+#[cfg(not(unix))]
+fn set_executable_io(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+pub fn set_executable(path: &Path) -> Result<()> {
+    set_executable_io(path)
         .map_err(|e| KisekiError::other(format!("chmod +x `{}`: {e}", path.display())))
 }
 

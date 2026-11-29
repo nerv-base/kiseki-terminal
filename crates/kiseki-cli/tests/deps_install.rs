@@ -1557,6 +1557,138 @@ fn trimmed_font_pack_preferred_over_full_upstream_and_auto_installs_for_communit
     assert!(font_ids.contains(&"fantasque-sans-nf"));
 }
 
+#[cfg(windows)]
+#[test]
+fn deps_install_windows_locked_fonts_use_side_by_side_slot_and_cleanup() {
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let env = TestEnv::new();
+    let tag = "v2.0.0-beta.4";
+    let upstream = MockHttpServer::start(HashMap::new());
+    let assets = MockAssets::build(&upstream.base_url);
+    let mirror = MockHttpServer::start(assets.routes(tag, 0));
+
+    // Pre-populate older versions of both a ZIP font face and a raw font face.
+    fs::create_dir_all(&env.font_dir).unwrap();
+    let locked_zip_face = env.font_dir.join("DepartureMonoNerdFont-Regular.otf");
+    let locked_raw_face = env.font_dir.join("JetBrainsMonoNerdFont-Regular.ttf");
+    fs::write(&locked_zip_face, b"OLD-LOCKED-DEPARTURE").unwrap();
+    fs::write(&locked_raw_face, b"OLD-LOCKED-JETBRAINS").unwrap();
+
+    // Hold real exclusive Windows OS handles (share_mode(0)) to reproduce
+    // ERROR_SHARING_VIOLATION / ERROR_ACCESS_DENIED on replace.
+    let lock_zip = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&locked_zip_face)
+        .expect("lock zip font face");
+    let lock_raw = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&locked_raw_face)
+        .expect("lock raw font face");
+
+    // 1) First install succeeds via `_1` side-by-side slots and emits a helpful warning.
+    let (ok1, rep1) = env.run_json(
+        &[
+            "deps",
+            "install",
+            "--version",
+            tag,
+            "--dl-base",
+            &mirror.base_url,
+            "--only-fonts",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(ok1, "locked-font install should succeed via slots: {rep1:#}");
+    assert_eq!(rep1["summary"]["failed"], 0);
+    assert_eq!(rep1["summary"]["installed"], 3);
+
+    let slot_zip_face = env.font_dir.join("DepartureMonoNerdFont-Regular_1.otf");
+    let slot_raw_face = env.font_dir.join("JetBrainsMonoNerdFont-Regular_1.ttf");
+    assert_eq!(fs::read(&slot_zip_face).unwrap(), b"FAKE-OTF-DEPARTURE");
+    assert_eq!(fs::read(&slot_raw_face).unwrap(), assets.jb_bytes);
+
+    let warnings: Vec<&str> = rep1["warnings"]
+        .as_array()
+        .expect("warnings array")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert!(
+        warnings.iter().any(|w| {
+            w.contains("DepartureMonoNerdFont-Regular.otf")
+                && w.contains("JetBrainsMonoNerdFont-Regular.ttf")
+        }),
+        "expected side-by-side slot warning mentioning both locked fonts, got: {warnings:#?}"
+    );
+
+    let stale_manifest = env.install_dir.join("vendor/receipts/stale-fonts.txt");
+    let stale_body = fs::read_to_string(&stale_manifest)
+        .expect("locked superseded fonts should be recorded in stale-fonts.txt");
+    assert!(stale_body.contains("DepartureMonoNerdFont-Regular.otf"));
+    assert!(stale_body.contains("JetBrainsMonoNerdFont-Regular.ttf"));
+
+    // 2) Re-running while locks are STILL held treats both ZIP and raw fonts as up-to-date
+    //    (zero redundant downloads, no `_2` slots created).
+    let (ok2, rep2) = env.run_json(
+        &[
+            "deps",
+            "install",
+            "--version",
+            tag,
+            "--dl-base",
+            &mirror.base_url,
+            "--only-fonts",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(ok2, "idempotent rerun failed: {rep2:#}");
+    assert_eq!(rep2["summary"]["installed"], 0);
+    assert_eq!(rep2["summary"]["upToDate"], 3);
+    assert!(!env.font_dir.join("DepartureMonoNerdFont-Regular_2.otf").exists());
+    assert!(!env.font_dir.join("JetBrainsMonoNerdFont-Regular_2.ttf").exists());
+
+    // 3) Release the OS locks and re-run: deferred cleanup deletes both old files
+    //    and removes stale-fonts.txt automatically.
+    drop(lock_zip);
+    drop(lock_raw);
+
+    let (ok3, rep3) = env.run_json(
+        &[
+            "deps",
+            "install",
+            "--version",
+            tag,
+            "--dl-base",
+            &mirror.base_url,
+            "--only-fonts",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(ok3, "post-unlock rerun failed: {rep3:#}");
+    assert_eq!(rep3["summary"]["installed"], 0);
+    assert_eq!(rep3["summary"]["upToDate"], 3);
+    assert!(
+        !locked_zip_face.exists(),
+        "unlocked old zip font should be cleaned up automatically"
+    );
+    assert!(
+        !locked_raw_face.exists(),
+        "unlocked old raw font should be cleaned up automatically"
+    );
+    assert!(
+        !stale_manifest.exists(),
+        "stale-fonts.txt should be removed once all stale files are cleaned"
+    );
+    assert!(slot_zip_face.is_file());
+    assert!(slot_raw_face.is_file());
+}
+
 // Keep unused imports check clean across platforms.
 #[allow(dead_code)]
 fn _assert_path_helper(_p: &Path, _r: &mut dyn Read) {}

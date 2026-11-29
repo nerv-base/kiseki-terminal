@@ -29,9 +29,9 @@ pub use crate::release_net::{
     sha256_file, CN_ORIGIN, DEFAULT_REPO, GLOBAL_ORIGIN,
 };
 use crate::release_net::{
-    atomic_install_file, copy_bounded_entry, fetch_release_asset, fetch_small_bytes,
-    is_executable_file, is_loopback_only, paint, render_bar, render_indeterminate_bar,
-    replace_file, resolve_latest_tag, set_executable, short_host,
+    atomic_install_file, atomic_install_file_io, copy_bounded_entry, fetch_release_asset,
+    fetch_small_bytes, is_executable_file, is_loopback_only, paint, render_bar,
+    render_indeterminate_bar, replace_file, resolve_latest_tag, set_executable, short_host,
     stream_download_chunked_or_resume, strip_scheme, validate_https_or_loopback, DownloadEvent,
     IoTimeouts, DEFAULT_RANGE_CHUNK_SIZE, SPINNER,
 };
@@ -195,12 +195,23 @@ pub struct DepManifest {
     pub rows: Vec<DepRow>,
 }
 
-/// One installed font file and whether its bytes were actually written/replaced on disk.
+/// One installed font file and metadata for Windows font registration and
+/// deferred cleanup when replacing locked in-use fonts.
 #[derive(Debug, Clone)]
 struct InstalledFontFile {
+    /// Actual file path on disk (normally `canonical_path`, or `<stem>_<N>.<ext>`
+    /// when a Windows side-by-side slot was allocated because the canonical path
+    /// was locked by another process or the Windows FontCache service).
     path: PathBuf,
+    /// Canonical destination path requested by the manifest or font archive.
+    canonical_path: PathBuf,
+    /// Superseded font paths (e.g. a locked canonical file or older `_<N>` slots)
+    /// that should be unregistered from `HKCU\...\Fonts` and cleaned up once unlocked.
+    superseded_paths: Vec<PathBuf>,
     #[cfg_attr(not(windows), allow(dead_code))]
     written_on_disk: bool,
+    /// True when a Windows side-by-side slot had to be allocated during this run.
+    used_side_by_side_slot: bool,
 }
 
 /// One download candidate URL paired with its expected SHA-256 digest.
@@ -607,6 +618,13 @@ pub fn install_dependencies(
         });
     }
 
+    // Best-effort deferred cleanup of previously locked font files superseded
+    // via Windows side-by-side slots in earlier runs.
+    if let Some(ref fdir) = font_dir {
+        let registered = query_windows_hkcu_font_paths(platform);
+        reconcile_stale_fonts(&receipts_dir, fdir, &[], &[], &registered);
+    }
+
     let concurrency = options.concurrency.clamp(1, MAX_CONCURRENCY);
     let show_ui = !options.json && !options.quiet;
     let is_tty = show_ui
@@ -774,6 +792,7 @@ pub fn install_dependencies(
                         font_dir_ref,
                         receipts_ref,
                         &job_dir,
+                        lang,
                         &progress_ref,
                     );
                     let _ = fs::remove_dir_all(&job_dir);
@@ -850,6 +869,48 @@ pub fn install_dependencies(
                 finalize_platform_fonts(platform, fdir, &installed_font_files, options.force, lang)
             {
                 warnings.push(warn);
+            }
+            let newly_superseded: Vec<PathBuf> = installed_font_files
+                .iter()
+                .flat_map(|f| f.superseded_paths.iter().cloned())
+                .collect();
+            let active_installed: Vec<PathBuf> = installed_font_files
+                .iter()
+                .map(|f| f.path.clone())
+                .collect();
+            if !newly_superseded.is_empty() {
+                let registered = query_windows_hkcu_font_paths(platform);
+                reconcile_stale_fonts(
+                    &receipts_dir,
+                    fdir,
+                    &newly_superseded,
+                    &active_installed,
+                    &registered,
+                );
+            }
+            let slot_used_names: Vec<String> = installed_font_files
+                .iter()
+                .filter(|f| f.used_side_by_side_slot)
+                .filter_map(|f| {
+                    f.canonical_path
+                        .file_name()
+                        .and_then(|s| s.to_str())
+                        .map(str::to_string)
+                })
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            if !slot_used_names.is_empty() {
+                warnings.push(match lang {
+                    Lang::Zh => format!(
+                        "以下字体正被其他程序占用，已通过安全槽位完成更新（重启相关浏览器/终端后生效，旧文件将在解锁后自动清理）: {}",
+                        slot_used_names.join(", ")
+                    ),
+                    Lang::En => format!(
+                        "Updated in-use font(s) via side-by-side slot (restart apps/terminals using them to load the update; locked old files will be cleaned up automatically): {}",
+                        slot_used_names.join(", ")
+                    ),
+                });
             }
         }
         // Invalidate persisted font scan cache so subsequent `kiseki fonts status`
@@ -1372,10 +1433,12 @@ fn plan_catalog_font_jobs(
                 )));
             }
             let dest_file = fdir.join(file_name);
-            let ready = !force
-                && dest_file.is_file()
-                && sha256_file(&dest_file)
-                    .is_ok_and(|h| accepted_hashes.iter().any(|exp| *exp == h));
+            let matched = if force {
+                None
+            } else {
+                find_matching_font_slot(&dest_file, &accepted_hashes)
+            };
+            let ready = matched.is_some();
             let row = DepRow {
                 kind: DepKind::FontRaw,
                 platform: dep_platform.to_string(),
@@ -1391,7 +1454,7 @@ fn plan_catalog_font_jobs(
                 candidates,
                 font_pattern: None,
                 up_to_date: ready,
-                existing_files: if ready { vec![dest_file] } else { Vec::new() },
+                existing_files: matched.into_iter().collect(),
             });
         } else {
             let pattern = entry
@@ -1567,10 +1630,13 @@ fn plan_jobs(
                 })?;
                 let file_name = row.dest.strip_prefix("fonts/").unwrap_or(&row.dest);
                 let dest = fdir.join(file_name);
-                let ready = !force
-                    && dest.is_file()
-                    && sha256_file(&dest).is_ok_and(|h| h == row.sha256);
-                let files = if ready { vec![dest] } else { Vec::new() };
+                let matched = if force {
+                    None
+                } else {
+                    find_matching_font_slot(&dest, &[row.sha256.as_str()])
+                };
+                let ready = matched.is_some();
+                let files = matched.into_iter().collect();
                 (None, ready, files)
             }
             DepKind::FontZip => {
@@ -1676,6 +1742,7 @@ fn execute_job(
     font_dir: Option<&Path>,
     receipts_dir: &Path,
     job_dir: &Path,
+    lang: Lang,
     progress: &Arc<Mutex<ProgressState>>,
 ) -> (DepItemOutcome, Vec<InstalledFontFile>) {
     let asset_path = job_dir.join("asset.part");
@@ -1750,7 +1817,7 @@ fn execute_job(
             .map(|files| (files, Vec::new())),
         DepKind::FontRaw => {
             let fdir = font_dir.expect("validated during planning");
-            install_raw_font_asset(job, &asset_path, fdir).map(|records| {
+            install_raw_font_asset(job, &asset_path, fdir, lang).map(|records| {
                 let files = records.iter().map(|r| r.path.clone()).collect();
                 (files, records)
             })
@@ -1767,6 +1834,7 @@ fn execute_job(
                 receipts_dir,
                 vendor_root,
                 job_dir,
+                lang,
             )
             .map(|records| {
                 let files = records.iter().map(|r| r.path.clone()).collect();
@@ -1964,34 +2032,208 @@ fn extract_fastfetch_from_zip(zip_path: &Path, out_path: &Path, bin_name: &str) 
     )))
 }
 
+const MAX_FONT_SLOTS: usize = 32;
+const STALE_FONTS_RECEIPT: &str = "stale-fonts.txt";
+
+/// Returns the `slot`-th side-by-side sibling path for `canonical_dest` (1-indexed):
+/// `.../DepartureMonoNerdFont-Regular.otf` -> `.../DepartureMonoNerdFont-Regular_1.otf`.
+fn font_slot_path(canonical_dest: &Path, slot: usize) -> Option<PathBuf> {
+    let parent = canonical_dest.parent()?;
+    let stem = canonical_dest.file_stem()?.to_str()?;
+    let ext = canonical_dest.extension()?.to_str()?;
+    Some(parent.join(format!("{stem}_{slot}.{ext}")))
+}
+
+/// Lists candidate paths for a canonical font destination: `canonical_dest` first,
+/// followed by side-by-side slots `<stem>_1.<ext>` .. `<stem>_N.<ext>`.
+fn font_slot_candidates(canonical_dest: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::with_capacity(MAX_FONT_SLOTS + 1);
+    out.push(canonical_dest.to_path_buf());
+    for slot in 1..=MAX_FONT_SLOTS {
+        if let Some(p) = font_slot_path(canonical_dest, slot) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Returns the first existing canonical or side-by-side slot file whose SHA-256
+/// matches one of `accepted_hashes`.
+fn find_matching_font_slot(canonical_dest: &Path, accepted_hashes: &[&str]) -> Option<PathBuf> {
+    font_slot_candidates(canonical_dest).into_iter().find(|candidate| {
+        candidate.is_file()
+            && sha256_file(candidate).is_ok_and(|h| accepted_hashes.iter().any(|exp| *exp == h))
+    })
+}
+
+fn collect_other_existing_slots(candidates: &[PathBuf], chosen: &Path) -> Vec<PathBuf> {
+    candidates
+        .iter()
+        .filter(|cand| cand.as_path() != chosen && cand.is_file())
+        .cloned()
+        .collect()
+}
+
+/// Returns `true` when `err` indicates an OS-level in-use file lock on Windows
+/// (`ERROR_ACCESS_DENIED` = 5, `ERROR_SHARING_VIOLATION` = 32,
+/// `ERROR_LOCK_VIOLATION` = 33, or generic `PermissionDenied`).
+fn is_font_lock_error(err: &io::Error) -> bool {
+    err.kind() == io::ErrorKind::PermissionDenied
+        || matches!(err.raw_os_error(), Some(5 | 32 | 33))
+}
+
+fn format_font_install_error(dest: &Path, action: &str, err: &io::Error, lang: Lang) -> KisekiError {
+    if is_font_lock_error(err) {
+        return KisekiError::other(match lang {
+            Lang::Zh => format!(
+                "无法写入字体 `{}`: {err}（文件或字体目录可能被浏览器、终端或 Windows 字体缓存占用，请关闭相关程序后重试 `kiseki deps install`）",
+                dest.display()
+            ),
+            Lang::En => format!(
+                "failed to write font `{}`: {err} (file or font directory may be locked by a browser, terminal, or Windows FontCache; close apps using this font and retry `kiseki deps install`)",
+                dest.display()
+            ),
+        });
+    }
+    KisekiError::other(format!("{action}: {err}"))
+}
+
 /// Installs a font file to `dest`, skipping in-place replacement when `dest`
-/// already exists with identical bytes.
+/// (or an existing Windows side-by-side slot) already holds identical bytes.
 ///
 /// Avoiding needless delete+rename churn on unchanged fonts prevents corrupting
-/// the Windows `FontCache` service when a font file is already active. Returns
-/// `true` if `dest` was written/replaced on disk, `false` if already identical.
-fn install_font_file(src: &Path, dest: &Path) -> Result<bool> {
-    if dest.is_file() {
-        if let (Ok(src_meta), Ok(dest_meta)) = (fs::metadata(src), fs::metadata(dest)) {
-            if src_meta.len() == dest_meta.len() {
-                if let (Ok(src_hash), Ok(dest_hash)) = (sha256_file(src), sha256_file(dest)) {
-                    if src_hash == dest_hash {
-                        return Ok(false);
-                    }
-                }
+/// the Windows `FontCache` service when a font file is already active. When
+/// replacing an in-use font on Windows fails with `ERROR_ACCESS_DENIED` (5) or
+/// `ERROR_SHARING_VIOLATION` (32), transparently allocates a sibling slot file
+/// (`<stem>_<N>.<ext>`, matching Windows Settings' native font replacement
+/// behavior) and records the locked old file for registry switchover and
+/// deferred cleanup.
+fn install_font_file(src: &Path, dest: &Path, lang: Lang) -> Result<InstalledFontFile> {
+    install_font_file_with(src, dest, cfg!(windows), lang, |s, d| {
+        atomic_install_file_io(s, d, false)
+    })
+}
+
+fn install_font_file_with<F>(
+    src: &Path,
+    canonical_dest: &Path,
+    allow_side_by_side: bool,
+    lang: Lang,
+    mut try_install: F,
+) -> Result<InstalledFontFile>
+where
+    F: FnMut(&Path, &Path) -> std::result::Result<(), (String, io::Error)>,
+{
+    let candidates = font_slot_candidates(canonical_dest);
+    let src_len = fs::metadata(src).ok().map(|m| m.len());
+    let mut cached_src_hash: Option<String> = None;
+
+    // 1. Idempotency check: reuse canonical_dest or any existing side-by-side slot
+    // with byte-identical content to avoid needless disk/FontCache churn.
+    if let Some(expected_len) = src_len {
+        for cand in &candidates {
+            if !cand.is_file() {
+                continue;
+            }
+            let Ok(meta) = fs::metadata(cand) else {
+                continue;
+            };
+            if meta.len() != expected_len {
+                continue;
+            }
+            let src_hash = match cached_src_hash.as_deref() {
+                Some(h) => h,
+                None => match sha256_file(src) {
+                    Ok(h) => cached_src_hash.insert(h).as_str(),
+                    Err(_) => break,
+                },
+            };
+            if sha256_file(cand).is_ok_and(|h| h == src_hash) {
+                let superseded = collect_other_existing_slots(&candidates, cand);
+                return Ok(InstalledFontFile {
+                    path: cand.clone(),
+                    canonical_path: canonical_dest.to_path_buf(),
+                    superseded_paths: superseded,
+                    written_on_disk: false,
+                    used_side_by_side_slot: false,
+                });
             }
         }
-        #[cfg(windows)]
-        unregister_windows_font_resource(dest);
     }
-    atomic_install_file(src, dest, false)?;
-    Ok(true)
+
+    // 2. Primary path: unregister any active GDI resource and replace canonical_dest.
+    if canonical_dest.is_file() {
+        #[cfg(windows)]
+        unregister_windows_font_resource(canonical_dest);
+    }
+    match try_install(src, canonical_dest) {
+        Ok(()) => {
+            let superseded = collect_other_existing_slots(&candidates, canonical_dest);
+            Ok(InstalledFontFile {
+                path: canonical_dest.to_path_buf(),
+                canonical_path: canonical_dest.to_path_buf(),
+                superseded_paths: superseded,
+                written_on_disk: true,
+                used_side_by_side_slot: false,
+            })
+        }
+        Err((action, io_err)) => {
+            // 3. Windows side-by-side fallback: leave the locked file intact so
+            // running apps/FontCache keep their memory-mapped pages uncorrupted,
+            // and install the updated bytes into the next free `<stem>_<N>.<ext>` slot.
+            if allow_side_by_side && canonical_dest.is_file() && is_font_lock_error(&io_err) {
+                let mut last_err = (action, io_err);
+                for slot in 1..=MAX_FONT_SLOTS {
+                    let Some(slot_path) = font_slot_path(canonical_dest, slot) else {
+                        break;
+                    };
+                    let slot_existed = slot_path.is_file();
+                    if slot_existed {
+                        #[cfg(windows)]
+                        unregister_windows_font_resource(&slot_path);
+                    }
+                    match try_install(src, &slot_path) {
+                        Ok(()) => {
+                            let superseded = collect_other_existing_slots(&candidates, &slot_path);
+                            return Ok(InstalledFontFile {
+                                path: slot_path,
+                                canonical_path: canonical_dest.to_path_buf(),
+                                superseded_paths: superseded,
+                                written_on_disk: true,
+                                used_side_by_side_slot: true,
+                            });
+                        }
+                        Err((slot_action, slot_err)) => {
+                            let keep_trying = slot_existed && is_font_lock_error(&slot_err);
+                            last_err = (slot_action, slot_err);
+                            if !keep_trying {
+                                break;
+                            }
+                        }
+                    }
+                }
+                return Err(format_font_install_error(
+                    canonical_dest,
+                    &last_err.0,
+                    &last_err.1,
+                    lang,
+                ));
+            }
+            Err(format_font_install_error(
+                canonical_dest,
+                &action,
+                &io_err,
+                lang,
+            ))
+        }
+    }
 }
 
 fn install_raw_font_asset(
     job: &PlannedJob,
     asset_path: &Path,
     font_dir: &Path,
+    lang: Lang,
 ) -> Result<Vec<InstalledFontFile>> {
     let name = job
         .row
@@ -2002,11 +2244,8 @@ fn install_raw_font_asset(
         return Err(KisekiError::other(format!("unsafe font filename `{name}`")));
     }
     let dest = font_dir.join(name);
-    let written_on_disk = install_font_file(asset_path, &dest)?;
-    Ok(vec![InstalledFontFile {
-        path: dest,
-        written_on_disk,
-    }])
+    let installed = install_font_file(asset_path, &dest, lang)?;
+    Ok(vec![installed])
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2019,6 +2258,7 @@ fn install_zip_font_asset(
     receipts_dir: &Path,
     vendor_root: &Path,
     job_dir: &Path,
+    lang: Lang,
 ) -> Result<Vec<InstalledFontFile>> {
     let regex = Regex::new(pattern_str).map_err(|e| {
         KisekiError::other(format!(
@@ -2091,13 +2331,16 @@ fn install_zip_font_asset(
         }
 
         let dest = font_dir.join(&base_name);
-        let written_on_disk = install_font_file(&staged_face, &dest)?;
+        let installed = install_font_file(&staged_face, &dest, lang)?;
         let _ = fs::remove_file(&staged_face);
-        installed_names.push(base_name);
-        installed_files.push(InstalledFontFile {
-            path: dest,
-            written_on_disk,
-        });
+        let actual_name = installed
+            .path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&base_name)
+            .to_string();
+        installed_names.push(actual_name);
+        installed_files.push(installed);
     }
 
     if installed_files.is_empty() {
@@ -2272,6 +2515,242 @@ fn finalize_platform_fonts(
     }
 }
 
+fn stale_fonts_manifest_path(receipts_dir: &Path) -> PathBuf {
+    receipts_dir.join(STALE_FONTS_RECEIPT)
+}
+
+fn is_font_extension(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".ttf") || lower.ends_with(".otf")
+}
+
+/// Attempts best-effort deletion of previously superseded font files inside
+/// `font_dir` that are neither active in this run nor referenced by Windows
+/// `HKCU\...\Fonts`. Files still locked by running processes remain recorded in
+/// `receipts/stale-fonts.txt` for automatic cleanup on a future run.
+fn reconcile_stale_fonts(
+    receipts_dir: &Path,
+    font_dir: &Path,
+    newly_superseded: &[PathBuf],
+    active_paths: &[PathBuf],
+    registered_paths_lower: &BTreeSet<String>,
+) {
+    let manifest_path = stale_fonts_manifest_path(receipts_dir);
+    let existing_body = fs::read_to_string(&manifest_path).ok();
+    let active_names_lower: BTreeSet<String> = active_paths
+        .iter()
+        .filter_map(|p| p.file_name().and_then(|s| s.to_str()))
+        .map(|s| s.to_ascii_lowercase())
+        .collect();
+
+    let mut seen_lower: BTreeSet<String> = BTreeSet::new();
+    let mut candidates: Vec<String> = Vec::new();
+    let mut push_name = |raw: &str| {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() || !is_safe_font_filename(trimmed) || !is_font_extension(trimmed) {
+            return;
+        }
+        let low = trimmed.to_ascii_lowercase();
+        if seen_lower.insert(low) {
+            candidates.push(trimmed.to_string());
+        }
+    };
+
+    if let Some(ref existing) = existing_body {
+        for line in existing.lines() {
+            push_name(line);
+        }
+    }
+    for path in newly_superseded {
+        if path.parent() == Some(font_dir) {
+            if let Some(name) = path.file_name().and_then(|s| s.to_str()) {
+                push_name(name);
+            }
+        }
+    }
+
+    if candidates.is_empty() {
+        if existing_body.is_some() {
+            let _ = fs::remove_file(&manifest_path);
+        }
+        return;
+    }
+
+    let mut remaining: Vec<String> = Vec::new();
+    for name in candidates {
+        let name_low = name.to_ascii_lowercase();
+        if active_names_lower.contains(&name_low) {
+            continue;
+        }
+        let full_path = font_dir.join(&name);
+        let full_low = full_path.to_string_lossy().to_ascii_lowercase();
+        if registered_paths_lower.contains(&full_low) {
+            // Still actively referenced by HKCU\...\Fonts — never delete!
+            continue;
+        }
+        match fs::remove_file(&full_path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => {
+                // Still locked in use (e.g. browser/FontCache); keep for next run.
+                remaining.push(name);
+            }
+        }
+    }
+
+    if remaining.is_empty() {
+        if existing_body.is_some() {
+            let _ = fs::remove_file(&manifest_path);
+        }
+        return;
+    }
+
+    let mut new_body = String::new();
+    for name in &remaining {
+        new_body.push_str(name);
+        new_body.push('\n');
+    }
+    if existing_body.as_deref() == Some(new_body.as_str()) {
+        return;
+    }
+    if fs::create_dir_all(receipts_dir).is_err() {
+        return;
+    }
+    let tmp = receipts_dir.join(format!(".{STALE_FONTS_RECEIPT}.tmp.{}", std::process::id()));
+    if fs::write(&tmp, &new_body).is_ok() && replace_file(&tmp, &manifest_path).is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+}
+
+/// Pure, platform-independent plan for updating `HKCU\...\Fonts` and GDI font
+/// resources without leaving duplicate registry entries or causing FontCache churn.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Default, PartialEq, Eq)]
+struct WindowsRegistryPlan {
+    delete_value_names: Vec<String>,
+    remove_font_paths: Vec<PathBuf>,
+    register_entries: Vec<(String, PathBuf)>,
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+fn plan_windows_font_registry_ops(
+    existing: &[(String, String)],
+    files: &[InstalledFontFile],
+    force_refresh: bool,
+) -> WindowsRegistryPlan {
+    let mut plan = WindowsRegistryPlan::default();
+    let mut seen_deletes: BTreeSet<String> = BTreeSet::new();
+    let mut seen_removes: BTreeSet<String> = BTreeSet::new();
+
+    for entry in files {
+        let path = &entry.path;
+        let canonical_path = &entry.canonical_path;
+        let Some(canonical_name) = canonical_path.file_name().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        let canonical_stem = canonical_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(canonical_name);
+        let format_label = if canonical_name.to_ascii_lowercase().ends_with(".otf") {
+            "OpenType"
+        } else {
+            "TrueType"
+        };
+        let display_name = format!("{canonical_stem} ({format_label})");
+        let norm_path = path.to_string_lossy().to_ascii_lowercase();
+        let norm_name = display_name.to_ascii_lowercase();
+
+        let slot_norm_name = if path != canonical_path {
+            path.file_stem()
+                .and_then(|s| s.to_str())
+                .map(|s| format!("{s} ({format_label})").to_ascii_lowercase())
+        } else {
+            None
+        };
+
+        let mut superseded_norm: BTreeSet<String> = entry
+            .superseded_paths
+            .iter()
+            .map(|p| p.to_string_lossy().to_ascii_lowercase())
+            .collect();
+        if canonical_path != path {
+            superseded_norm.insert(canonical_path.to_string_lossy().to_ascii_lowercase());
+        }
+        superseded_norm.remove(&norm_path);
+
+        let matched: Vec<(&str, &str)> = existing
+            .iter()
+            .filter(|(n, v)| {
+                let v_low = v.to_ascii_lowercase();
+                let n_low = n.to_ascii_lowercase();
+                v_low == norm_path
+                    || superseded_norm.contains(&v_low)
+                    || n_low == norm_name
+                    || slot_norm_name.as_deref() == Some(n_low.as_str())
+            })
+            .map(|(n, v)| (n.as_str(), v.as_str()))
+            .collect();
+
+        let has_stale_reg = matched
+            .iter()
+            .any(|(_, v)| v.to_ascii_lowercase() != norm_path);
+        let already_registered_at_path = matched
+            .iter()
+            .any(|(_, v)| v.to_ascii_lowercase() == norm_path);
+
+        if entry.written_on_disk || force_refresh || has_stale_reg {
+            for &(existing_name, existing_val) in &matched {
+                if seen_deletes.insert(existing_name.to_ascii_lowercase()) {
+                    plan.delete_value_names.push(existing_name.to_string());
+                }
+                let val_low = existing_val.to_ascii_lowercase();
+                if !existing_val.is_empty() && seen_removes.insert(val_low) {
+                    plan.remove_font_paths.push(PathBuf::from(existing_val));
+                }
+            }
+            if !matched.is_empty() && seen_removes.insert(norm_path.clone()) {
+                plan.remove_font_paths.push(path.clone());
+            }
+            for old_path in &entry.superseded_paths {
+                let old_low = old_path.to_string_lossy().to_ascii_lowercase();
+                if old_low != norm_path && seen_removes.insert(old_low) {
+                    plan.remove_font_paths.push(old_path.clone());
+                }
+            }
+            if canonical_path != path {
+                let can_low = canonical_path.to_string_lossy().to_ascii_lowercase();
+                if seen_removes.insert(can_low) {
+                    plan.remove_font_paths.push(canonical_path.clone());
+                }
+            }
+            plan.register_entries.push((display_name, path.clone()));
+        } else if !already_registered_at_path {
+            // File was already byte-identical on disk but missing from HKCU Fonts.
+            plan.register_entries.push((display_name, path.clone()));
+        }
+    }
+
+    plan
+}
+
+fn query_windows_hkcu_font_paths(platform: &dyn Platform) -> BTreeSet<String> {
+    if platform.os() != OsKind::Windows || platform.env_var("KISEKI_FONT_DIR").is_some() {
+        return BTreeSet::new();
+    }
+    #[cfg(windows)]
+    {
+        read_windows_hkcu_font_values()
+            .into_iter()
+            .map(|(_, v)| v.to_ascii_lowercase())
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        BTreeSet::new()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Windows native font registration & timezone helper (zero extra crates)
 // ---------------------------------------------------------------------------
@@ -2296,6 +2775,122 @@ fn unregister_windows_font_resource(path: &Path) {
 }
 
 #[cfg(windows)]
+fn enum_windows_hkcu_font_values(hkey: isize) -> Vec<(String, String)> {
+    const REG_SZ: u32 = 1;
+    const REG_EXPAND_SZ: u32 = 2;
+    const ERROR_MORE_DATA: i32 = 234;
+    const ERROR_NO_MORE_ITEMS: i32 = 259;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegEnumValueW(
+            hkey: isize,
+            index: u32,
+            value_name: *mut u16,
+            cch_value_name: *mut u32,
+            reserved: *const u32,
+            value_type: *mut u32,
+            data: *mut u8,
+            cb_data: *mut u32,
+        ) -> i32;
+    }
+
+    let mut existing: Vec<(String, String)> = Vec::new();
+    let mut name_buf = vec![0u16; 512];
+    let mut data_buf = vec![0u8; 2048];
+    let mut enum_idx: u32 = 0;
+    loop {
+        let mut cch_name = name_buf.len() as u32;
+        let mut cb_data = data_buf.len() as u32;
+        let mut val_type: u32 = 0;
+        let er = unsafe {
+            RegEnumValueW(
+                hkey,
+                enum_idx,
+                name_buf.as_mut_ptr(),
+                &mut cch_name,
+                std::ptr::null(),
+                &mut val_type,
+                data_buf.as_mut_ptr(),
+                &mut cb_data,
+            )
+        };
+        if er == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        if er == ERROR_MORE_DATA {
+            let need_name = (cch_name as usize).saturating_add(1);
+            let need_data = cb_data as usize;
+            if need_name <= 32768 && need_data <= 65536 {
+                if need_name > name_buf.len() {
+                    name_buf.resize(need_name, 0);
+                }
+                if need_data > data_buf.len() {
+                    data_buf.resize(need_data, 0);
+                }
+                continue;
+            }
+            enum_idx += 1;
+            continue;
+        }
+        if er != 0 {
+            break;
+        }
+        if val_type == REG_SZ || val_type == REG_EXPAND_SZ {
+            let name = String::from_utf16_lossy(&name_buf[..cch_name as usize]);
+            let units: Vec<u16> = data_buf[..cb_data as usize]
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .collect();
+            let trimmed_len = units
+                .iter()
+                .rposition(|&u| u != 0)
+                .map_or(0, |i| i + 1);
+            let value = String::from_utf16_lossy(&units[..trimmed_len]);
+            existing.push((name, value));
+        }
+        enum_idx += 1;
+    }
+    existing
+}
+
+#[cfg(windows)]
+fn read_windows_hkcu_font_values() -> Vec<(String, String)> {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+
+    const HKEY_CURRENT_USER: isize = 0x80000001u32 as isize;
+    const KEY_QUERY_VALUE: u32 = 0x0001;
+
+    #[link(name = "advapi32")]
+    extern "system" {
+        fn RegOpenKeyExW(
+            hkey: isize,
+            subkey: *const u16,
+            options: u32,
+            sam: u32,
+            result: *mut isize,
+        ) -> i32;
+        fn RegCloseKey(hkey: isize) -> i32;
+    }
+
+    let subkey: Vec<u16> = OsStr::new(r"Software\Microsoft\Windows NT\CurrentVersion\Fonts")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut hkey: isize = 0;
+    let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_QUERY_VALUE, &mut hkey) };
+    if rc != 0 {
+        return Vec::new();
+    }
+    let values = enum_windows_hkcu_font_values(hkey);
+    unsafe {
+        let _ = RegCloseKey(hkey);
+    }
+    values
+}
+
+#[cfg(windows)]
 fn register_windows_fonts(files: &[InstalledFontFile], force_refresh: bool) -> Result<()> {
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
@@ -2304,9 +2899,6 @@ fn register_windows_fonts(files: &[InstalledFontFile], force_refresh: bool) -> R
     const KEY_QUERY_VALUE: u32 = 0x0001;
     const KEY_SET_VALUE: u32 = 0x0002;
     const REG_SZ: u32 = 1;
-    const REG_EXPAND_SZ: u32 = 2;
-    const ERROR_MORE_DATA: i32 = 234;
-    const ERROR_NO_MORE_ITEMS: i32 = 259;
     const HWND_BROADCAST: isize = 0xffff;
     const WM_FONTCHANGE: u32 = 0x001D;
     const SMTO_ABORTIFHUNG: u32 = 0x0002;
@@ -2340,16 +2932,6 @@ fn register_windows_fonts(files: &[InstalledFontFile], force_refresh: bool) -> R
             sec: *const std::ffi::c_void,
             result: *mut isize,
             disposition: *mut u32,
-        ) -> i32;
-        fn RegEnumValueW(
-            hkey: isize,
-            index: u32,
-            value_name: *mut u16,
-            cch_value_name: *mut u32,
-            reserved: *const u32,
-            value_type: *mut u32,
-            data: *mut u8,
-            cb_data: *mut u32,
         ) -> i32;
         fn RegDeleteValueW(hkey: isize, value_name: *const u16) -> i32;
         fn RegSetValueExW(
@@ -2407,128 +2989,37 @@ fn register_windows_fonts(files: &[InstalledFontFile], force_refresh: bool) -> R
         )));
     }
 
-    // Snapshot existing HKCU Fonts entries so replaced fonts can be unregistered
-    // before re-registering (forcing Windows FontCache to invalidate stale entries
-    // instead of corrupting DirectWrite's system font collection).
-    let mut existing: Vec<(String, String)> = Vec::new();
-    let mut name_buf = vec![0u16; 512];
-    let mut data_buf = vec![0u8; 2048];
-    let mut enum_idx: u32 = 0;
-    loop {
-        let mut cch_name = name_buf.len() as u32;
-        let mut cb_data = data_buf.len() as u32;
-        let mut val_type: u32 = 0;
-        let er = unsafe {
-            RegEnumValueW(
-                hkey,
-                enum_idx,
-                name_buf.as_mut_ptr(),
-                &mut cch_name,
-                std::ptr::null(),
-                &mut val_type,
-                data_buf.as_mut_ptr(),
-                &mut cb_data,
-            )
-        };
-        if er == ERROR_NO_MORE_ITEMS {
-            break;
+    // Snapshot existing HKCU Fonts entries so replaced/superseded fonts can be
+    // unregistered before re-registering (forcing Windows FontCache to invalidate
+    // stale entries instead of corrupting DirectWrite's system font collection).
+    let existing = enum_windows_hkcu_font_values(hkey);
+    let plan = plan_windows_font_registry_ops(&existing, files, force_refresh);
+
+    for existing_name in &plan.delete_value_names {
+        let w_existing = wide(OsStr::new(existing_name));
+        unsafe {
+            let _ = RegDeleteValueW(hkey, w_existing.as_ptr());
         }
-        if er == ERROR_MORE_DATA {
-            let need_name = (cch_name as usize).saturating_add(1);
-            let need_data = cb_data as usize;
-            if need_name <= 32768 && need_data <= 65536 {
-                if need_name > name_buf.len() {
-                    name_buf.resize(need_name, 0);
-                }
-                if need_data > data_buf.len() {
-                    data_buf.resize(need_data, 0);
-                }
-                continue;
-            }
-            enum_idx += 1;
-            continue;
-        }
-        if er != 0 {
-            break;
-        }
-        if val_type == REG_SZ || val_type == REG_EXPAND_SZ {
-            let name = String::from_utf16_lossy(&name_buf[..cch_name as usize]);
-            let units: Vec<u16> = data_buf[..cb_data as usize]
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]))
-                .collect();
-            let trimmed_len = units
-                .iter()
-                .rposition(|&u| u != 0)
-                .map_or(0, |i| i + 1);
-            let value = String::from_utf16_lossy(&units[..trimmed_len]);
-            existing.push((name, value));
-        }
-        enum_idx += 1;
     }
-
-    let mut to_register: Vec<(Vec<u16>, Vec<u16>)> = Vec::new();
-    let mut unregistered_any = false;
-
-    for entry in files {
-        let path = &entry.path;
-        let written_on_disk = entry.written_on_disk;
-        let Some(file_name) = path.file_name().and_then(|s| s.to_str()) else {
-            continue;
-        };
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or(file_name);
-        let format_label = if file_name.to_ascii_lowercase().ends_with(".otf") {
-            "OpenType"
-        } else {
-            "TrueType"
-        };
-        let display_name = format!("{stem} ({format_label})");
-        let norm_path = path.to_string_lossy().to_ascii_lowercase();
-        let norm_name = display_name.to_ascii_lowercase();
-
-        let matched_names: Vec<&str> = existing
-            .iter()
-            .filter(|(n, v)| {
-                v.to_ascii_lowercase() == norm_path || n.to_ascii_lowercase() == norm_name
-            })
-            .map(|(n, _)| n.as_str())
-            .collect();
-
-        let w_path = wide(path.as_os_str());
-        let w_name = wide(OsStr::new(&display_name));
-
-        if written_on_disk || force_refresh {
-            if !matched_names.is_empty() {
-                for existing_name in matched_names {
-                    let w_existing = wide(OsStr::new(existing_name));
-                    unsafe {
-                        let _ = RegDeleteValueW(hkey, w_existing.as_ptr());
-                    }
-                }
-                unsafe {
-                    let _ = RemoveFontResourceW(w_path.as_ptr());
-                }
-                unregistered_any = true;
-            }
-            to_register.push((w_name, w_path));
-        } else if matched_names.is_empty() {
-            // File was already byte-identical on disk but missing from HKCU Fonts.
-            to_register.push((w_name, w_path));
+    for old_path in &plan.remove_font_paths {
+        let w_old = wide(old_path.as_os_str());
+        unsafe {
+            let _ = RemoveFontResourceW(w_old.as_ptr());
         }
     }
 
+    let unregistered_any = !plan.delete_value_names.is_empty() || !plan.remove_font_paths.is_empty();
     if unregistered_any {
         // Give the Windows FontCache service a moment to observe the removal
-        // before re-adding the updated font files at the same path.
+        // before re-adding the updated font files.
         broadcast_font_change();
         std::thread::sleep(Duration::from_millis(500));
     }
 
     let mut any_added = false;
-    for (w_name, w_path) in to_register {
+    for (display_name, path) in &plan.register_entries {
+        let w_name = wide(OsStr::new(display_name));
+        let w_path = wide(path.as_os_str());
         unsafe {
             let _ = AddFontResourceW(w_path.as_ptr());
             let byte_len = (w_path.len() * 2) as u32;
@@ -3145,15 +3636,287 @@ mod tests {
         let dest = dir.path().join("fonts").join("Face-Regular.ttf");
 
         fs::write(&src, b"font-bytes-v1").unwrap();
-        assert!(install_font_file(&src, &dest).unwrap());
+        let r1 = install_font_file(&src, &dest, Lang::En).unwrap();
+        assert!(r1.written_on_disk);
+        assert_eq!(r1.path, dest);
+        assert_eq!(r1.canonical_path, dest);
+        assert!(!r1.used_side_by_side_slot);
         assert_eq!(fs::read(&dest).unwrap(), b"font-bytes-v1");
 
         // Re-installing byte-identical content skips the overwrite.
-        assert!(!install_font_file(&src, &dest).unwrap());
+        let r2 = install_font_file(&src, &dest, Lang::En).unwrap();
+        assert!(!r2.written_on_disk);
+        assert_eq!(r2.path, dest);
 
         // Updated font bytes replace the destination cleanly.
         fs::write(&src, b"font-bytes-v2-updated").unwrap();
-        assert!(install_font_file(&src, &dest).unwrap());
+        let r3 = install_font_file(&src, &dest, Lang::En).unwrap();
+        assert!(r3.written_on_disk);
+        assert_eq!(r3.path, dest);
+        assert!(!r3.used_side_by_side_slot);
         assert_eq!(fs::read(&dest).unwrap(), b"font-bytes-v2-updated");
+    }
+
+    #[test]
+    fn install_font_file_falls_back_to_side_by_side_slot_when_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let font_dir = dir.path().join("fonts");
+        fs::create_dir_all(&font_dir).unwrap();
+        let canonical = font_dir.join("DepartureMonoNerdFont-Regular.otf");
+        let slot1 = font_dir.join("DepartureMonoNerdFont-Regular_1.otf");
+        let slot2 = font_dir.join("DepartureMonoNerdFont-Regular_2.otf");
+        let src = dir.path().join("src.otf");
+
+        // Pre-existing v1 font on disk.
+        fs::write(&canonical, b"OLD-DEPARTURE-V1").unwrap();
+
+        // Simulate Windows os error 5 (ERROR_ACCESS_DENIED) locking `canonical`.
+        fs::write(&src, b"NEW-DEPARTURE-V2").unwrap();
+        let r_v2 = install_font_file_with(&src, &canonical, true, Lang::Zh, |s, d| {
+            if d == canonical {
+                return Err((
+                    format!("replace `{}`", d.display()),
+                    io::Error::new(io::ErrorKind::PermissionDenied, "access denied"),
+                ));
+            }
+            atomic_install_file_io(s, d, false)
+        })
+        .unwrap();
+        assert!(r_v2.written_on_disk);
+        assert!(r_v2.used_side_by_side_slot);
+        assert_eq!(r_v2.path, slot1);
+        assert_eq!(r_v2.canonical_path, canonical);
+        assert_eq!(r_v2.superseded_paths, vec![canonical.clone()]);
+        assert_eq!(fs::read(&canonical).unwrap(), b"OLD-DEPARTURE-V1");
+        assert_eq!(fs::read(&slot1).unwrap(), b"NEW-DEPARTURE-V2");
+
+        // Re-running with v2 while `canonical` is still locked reuses `_1.otf` without
+        // rewriting or allocating `_2.otf`.
+        let r_v2_repeat = install_font_file_with(&src, &canonical, true, Lang::Zh, |_, _| {
+            panic!("byte-identical side-by-side slot should skip writing");
+        })
+        .unwrap();
+        assert!(!r_v2_repeat.written_on_disk);
+        assert!(!r_v2_repeat.used_side_by_side_slot);
+        assert_eq!(r_v2_repeat.path, slot1);
+        assert_eq!(r_v2_repeat.superseded_paths, vec![canonical.clone()]);
+        assert!(!slot2.exists());
+
+        // Upgrading to v3 while BOTH `canonical` and `_1.otf` are locked allocates `_2.otf`.
+        fs::write(&src, b"NEW-DEPARTURE-V3").unwrap();
+        let r_v3 = install_font_file_with(&src, &canonical, true, Lang::En, |s, d| {
+            if d == canonical || d == slot1 {
+                return Err((
+                    format!("replace `{}`", d.display()),
+                    io::Error::from_raw_os_error(32),
+                ));
+            }
+            atomic_install_file_io(s, d, false)
+        })
+        .unwrap();
+        assert!(r_v3.written_on_disk);
+        assert!(r_v3.used_side_by_side_slot);
+        assert_eq!(r_v3.path, slot2);
+        assert_eq!(r_v3.superseded_paths, vec![canonical.clone(), slot1.clone()]);
+        assert_eq!(fs::read(&slot2).unwrap(), b"NEW-DEPARTURE-V3");
+
+        // Once `canonical` unlocks, upgrading to v4 returns cleanly to `canonical`
+        // and marks both older slots as superseded for unregistration + cleanup.
+        fs::write(&src, b"NEW-DEPARTURE-V4").unwrap();
+        let r_v4 = install_font_file_with(&src, &canonical, true, Lang::En, |s, d| {
+            atomic_install_file_io(s, d, false)
+        })
+        .unwrap();
+        assert!(r_v4.written_on_disk);
+        assert!(!r_v4.used_side_by_side_slot);
+        assert_eq!(r_v4.path, canonical);
+        assert_eq!(r_v4.superseded_paths, vec![slot1.clone(), slot2.clone()]);
+        assert_eq!(fs::read(&canonical).unwrap(), b"NEW-DEPARTURE-V4");
+    }
+
+    #[test]
+    fn install_font_file_reports_friendly_error_when_directory_unwritable() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src.otf");
+        let dest = dir.path().join("fonts").join("Face-Regular.otf");
+        fs::write(&src, b"font-bytes").unwrap();
+
+        let mut calls = 0usize;
+        let err = install_font_file_with(&src, &dest, true, Lang::Zh, |_, d| {
+            calls += 1;
+            Err((
+                format!("stage `{}`", d.display()),
+                io::Error::new(io::ErrorKind::PermissionDenied, "access denied"),
+            ))
+        })
+        .unwrap_err();
+        // When `dest` does not exist yet, directory-level permission errors fail
+        // immediately instead of retrying 32 slots.
+        assert_eq!(calls, 1);
+        let msg = err.to_string();
+        assert!(msg.contains("无法写入字体"), "unexpected error: {msg}");
+        assert!(msg.contains("kiseki deps install"), "unexpected error: {msg}");
+    }
+
+    #[test]
+    fn find_matching_font_slot_detects_canonical_and_side_by_side_raw_fonts() {
+        let dir = tempfile::tempdir().unwrap();
+        let canonical = dir.path().join("JetBrainsMonoNF-Regular.ttf");
+        let slot1 = dir.path().join("JetBrainsMonoNF-Regular_1.ttf");
+
+        let old_bytes = b"OLD-JB";
+        let new_bytes = b"NEW-JB-V2";
+        let new_sha = sha256_bytes(new_bytes);
+        fs::write(&canonical, old_bytes).unwrap();
+        assert!(find_matching_font_slot(&canonical, &[new_sha.as_str()]).is_none());
+
+        fs::write(&slot1, new_bytes).unwrap();
+        assert_eq!(
+            find_matching_font_slot(&canonical, &[new_sha.as_str()]),
+            Some(slot1)
+        );
+    }
+
+    #[test]
+    fn plan_windows_font_registry_ops_switches_cleanly_from_locked_canonical_to_slot() {
+        let canonical = PathBuf::from(
+            r"C:\Users\alice\AppData\Local\Microsoft\Windows\Fonts\DepartureMonoNerdFont-Regular.otf",
+        );
+        let slot1 = PathBuf::from(
+            r"C:\Users\alice\AppData\Local\Microsoft\Windows\Fonts\DepartureMonoNerdFont-Regular_1.otf",
+        );
+
+        let existing = vec![
+            (
+                "DepartureMono Nerd Font (OpenType)".to_string(),
+                canonical.to_string_lossy().into_owned(),
+            ),
+            (
+                "DepartureMonoNerdFont-Regular (OpenType)".to_string(),
+                canonical.to_string_lossy().into_owned(),
+            ),
+            (
+                "OtherFont (TrueType)".to_string(),
+                r"C:\Users\alice\AppData\Local\Microsoft\Windows\Fonts\OtherFont.ttf".to_string(),
+            ),
+        ];
+
+        let installed = vec![InstalledFontFile {
+            path: slot1.clone(),
+            canonical_path: canonical.clone(),
+            superseded_paths: vec![canonical.clone()],
+            written_on_disk: true,
+            used_side_by_side_slot: true,
+        }];
+
+        let plan = plan_windows_font_registry_ops(&existing, &installed, false);
+        assert_eq!(
+            plan.delete_value_names,
+            vec![
+                "DepartureMono Nerd Font (OpenType)".to_string(),
+                "DepartureMonoNerdFont-Regular (OpenType)".to_string(),
+            ]
+        );
+        assert_eq!(plan.remove_font_paths, vec![canonical.clone(), slot1.clone()]);
+        assert_eq!(
+            plan.register_entries,
+            vec![(
+                "DepartureMonoNerdFont-Regular (OpenType)".to_string(),
+                slot1.clone()
+            )]
+        );
+
+        // Once registered at `_1.otf`, a byte-identical re-run produces an empty plan
+        // (zero FontCache churn).
+        let updated_existing = vec![
+            (
+                "DepartureMonoNerdFont-Regular (OpenType)".to_string(),
+                slot1.to_string_lossy().into_owned(),
+            ),
+            existing[2].clone(),
+        ];
+        let unchanged = vec![InstalledFontFile {
+            path: slot1.clone(),
+            canonical_path: canonical.clone(),
+            superseded_paths: vec![canonical.clone()],
+            written_on_disk: false,
+            used_side_by_side_slot: false,
+        }];
+        let noop_plan = plan_windows_font_registry_ops(&updated_existing, &unchanged, false);
+        assert_eq!(noop_plan, WindowsRegistryPlan::default());
+
+        // Switching back to canonical later unregisters `_1.otf` cleanly.
+        let back_to_canonical = vec![InstalledFontFile {
+            path: canonical.clone(),
+            canonical_path: canonical.clone(),
+            superseded_paths: vec![slot1.clone()],
+            written_on_disk: true,
+            used_side_by_side_slot: false,
+        }];
+        let restore_plan =
+            plan_windows_font_registry_ops(&updated_existing, &back_to_canonical, false);
+        assert_eq!(
+            restore_plan.delete_value_names,
+            vec!["DepartureMonoNerdFont-Regular (OpenType)".to_string()]
+        );
+        assert_eq!(
+            restore_plan.remove_font_paths,
+            vec![slot1, canonical.clone()]
+        );
+        assert_eq!(
+            restore_plan.register_entries,
+            vec![(
+                "DepartureMonoNerdFont-Regular (OpenType)".to_string(),
+                canonical
+            )]
+        );
+    }
+
+    #[test]
+    fn reconcile_stale_fonts_protects_registered_and_cleans_unreferenced_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let font_dir = dir.path().join("fonts");
+        let receipts_dir = dir.path().join("receipts");
+        fs::create_dir_all(&font_dir).unwrap();
+        fs::create_dir_all(&receipts_dir).unwrap();
+
+        let stale_old = font_dir.join("DepartureMonoNerdFont-Regular.otf");
+        let active_slot = font_dir.join("DepartureMonoNerdFont-Regular_1.otf");
+        let still_registered = font_dir.join("StillRegistered.otf");
+        let outside = dir.path().join("outside.otf");
+        fs::write(&stale_old, b"old").unwrap();
+        fs::write(&active_slot, b"active").unwrap();
+        fs::write(&still_registered, b"reg").unwrap();
+        fs::write(&outside, b"outside").unwrap();
+
+        // Seed manifest with unsafe traversal line too; it must be ignored safely.
+        fs::write(
+            stale_fonts_manifest_path(&receipts_dir),
+            "../outside.otf\nStillRegistered.otf\n",
+        )
+        .unwrap();
+
+        let mut registered = BTreeSet::new();
+        registered.insert(still_registered.to_string_lossy().to_ascii_lowercase());
+
+        reconcile_stale_fonts(
+            &receipts_dir,
+            &font_dir,
+            &[stale_old.clone(), active_slot.clone(), outside.clone()],
+            std::slice::from_ref(&active_slot),
+            &registered,
+        );
+
+        assert!(!stale_old.exists(), "unlocked superseded font should be deleted");
+        assert!(active_slot.is_file(), "active font must never be deleted");
+        assert!(
+            still_registered.is_file(),
+            "font still referenced in HKCU Fonts must never be deleted"
+        );
+        assert!(outside.is_file(), "files outside font_dir must never be touched");
+        assert!(
+            !stale_fonts_manifest_path(&receipts_dir).exists(),
+            "empty stale-fonts manifest should be removed"
+        );
     }
 }
