@@ -192,25 +192,37 @@ Kiseki 采用**上层二元分类 + 底层多 Agent 原生编译**：你只需�
 
 每个主题只需提供 **1 份 `shaders/live.glsl`**（Ghostty）与 **1 份 `shaders/live.hlsl`**（Windows Terminal），切勿硬编码主题颜色或为 `eco/balanced/ultra` 写三份副本。
 
-编译期 `kiseki-shader` 会自动向模板顶部注入：
+编译期 `kiseki-shader` 会自动向模板顶部注入以下宏与辅助函数：
 
-- 颜色宏：`KISEKI_BASE_BG`、`KISEKI_ACCENT_PRIMARY`、`KISEKI_ACCENT_SECONDARY`、`KISEKI_ACCENT_TERTIARY`、`KISEKI_TEXT_PRIMARY`
-- 档位与环境宏：`KISEKI_QUALITY_LEVEL`（`1` = Eco，`2` = Balanced，`3` = Ultra）、`KISEKI_IS_LIGHT`、`KISEKI_BG_OPACITY`、`KISEKI_SAFE_ZONE_END_X`、`KISEKI_NARROW_FADE_ASPECT`
-- 自定义参数宏：`tokens.json` 里 `atmosphere.shader.params` 中的 `camelCase` 键自动转为 `KISEKI_PARAM_<SCREAMING_SNAKE>`（例如 `pulseSpeed` → `KISEKI_PARAM_PULSE_SPEED`）
-- 辅助函数：
-  - `kiseki_bg_mask(term, uv)`：区分纯背景区域与文字字形，防止光效糊掉代码
-  - `kiseki_narrow_factor(res)`：在窄分屏时平滑淡出右侧立绘与特效
-  - HLSL 的 `kiseki_wallpaper_uv(uv, screenSize, imgSize, coverage, texelPerPx)` 根据主题的 `wallpaper.fit` 和 `wallpaper.alignment` 返回采样坐标。两个尺寸都使用大于零的像素数。壁纸不透明度乘以输出的 `coverage` 即可保留 `contain` 的留白。省略配置时沿用 Windows Terminal 默认的 `cover` 和 `center`。
+- **颜色宏**（GLSL 为 `vec3(...)`，HLSL 为 `float3(...)`）：`KISEKI_BASE_BG`、`KISEKI_ACCENT_PRIMARY`、`KISEKI_ACCENT_SECONDARY`
+- **档位与环境宏**：`KISEKI_QUALITY_LEVEL`（`1` = Eco，`2` = Balanced，`3` = Ultra）、`KISEKI_BG_OPACITY`、`KISEKI_WINDOW_ALPHA`、`KISEKI_SAFE_ZONE_SIDE`（`0` = none、`1` = left、`2` = right、`3` = center）、`KISEKI_SAFE_ZONE_START_X`、`KISEKI_SAFE_ZONE_END_X`、`KISEKI_NARROW_FADE_ASPECT`、`KISEKI_IS_LIGHT`（暗色 `0`，浅色 `1`）、`KISEKI_Y_IS_DOWN`（宿主原生 Y 轴向下为 `1`，Linux OpenGL 桥接为 `0`）
+- **自定义参数宏**：`tokens.json` 里 `atmosphere.shader.params` 中的 `camelCase` 键自动转为 `KISEKI_PARAM_<SCREAMING_SNAKE>`（例如 `pulseSpeed` → `KISEKI_PARAM_PULSE_SPEED`；`#RRGGBB` 颜色参数在 GLSL 中自动展开为 `vec3(...)`，在 HLSL 中自动展开为 `float3(...)`）
+- **HLSL 专用壁纸几何宏**：`KISEKI_WALLPAPER_ANCHOR`、`KISEKI_WALLPAPER_CONTAIN`、`KISEKI_WALLPAPER_FILL`（由 `atmosphere.wallpaper.fit` / `alignment` 推导，供 `kiseki_wallpaper_uv()` 使用）
+- **辅助函数**：
+  - `kiseki_narrow_factor(res)`（GLSL / HLSL 共有）：在窄分屏时平滑淡出右侧立绘与特效
+  - `kiseki_dip_unit(res)`（GLSL）/ `kiseki_dip_unit(res, scale)`（HLSL）：返回 DIP 归一化参考像素尺度，保持不同 DPI 屏幕下的特效观感一致
+  - `kiseki_bg_mask(term, uv)`（仅 GLSL）：结合 `codeSafeZone`（完整支持 `left` / `right` / `center` / `none`）区分纯背景区域与文字字形，防止单通道后处理光效糊掉代码
+  - `kiseki_wallpaper_uv(uv, screenSize, imgSize, coverage, texelPerPx)`（仅 HLSL）：根据主题的 `wallpaper.fit` 和 `wallpaper.alignment` 返回采样坐标。两个尺寸都使用大于零的像素数；壁纸不透明度乘以输出的 `coverage` 即可保留 `contain` 的留白，省略配置时沿用 Windows Terminal 默认的 `cover` 和 `center`。推荐像官方模板一样结合 `shaderTexture.GetDimensions(texW, texH)`、`uv = saturate(pos.xy / texSize)` 与 `shaderTexture.Load(int3(pos.xy, 0))` 以确保高分屏 4K 下文字像素级锐利。
 
-### `naga` 校验与 TDR 安全红线
+### 坐标系约定与跨平台桥接
 
-`kiseki theme validate` 会在 `eco` / `balanced` / `ultra` 三个档位下调用内嵌 `naga` 静态编译并检查：
-1. **禁止反向 `smoothstep(a, b, x)`**（必须保证 `a < b`，避免跨 GPU 未定义行为）；
-2. **禁止裸除法除 `alpha`**（反预乘必须写 `texel.rgb / max(texel.a, 0.001)`）；
-3. **禁止动态/无限循环**，纹理采样与循环次数不得超过各档位 TDR 预算；
-4. Ghostty 模板不要自己写 `#version` 或 `void main()`，直接实现 `void mainImage(out vec4 fragColor, in vec2 fragCoord)`。
+- **全平台统一采用左上角原点（Top-Left，`y = 0.0` 为屏幕顶部、`y = 1.0` 为屏幕底部）**：
+  - **Windows Terminal（HLSL / Direct3D 11）**：`tex.y` 与 `pos.xy / texSize` 原生以左上角为原点（`0` 顶 → `1` 底）。
+  - **Ghostty on macOS（Metal 后端）**：Ghostty 在 Metal 后端中 `custom_shader_y_is_down = true`，`fragCoord.y = 0`（`uv.y = 0`）原生位于顶部、`1.0` 位于底部。
+  - **Ghostty on Linux（OpenGL 后端）**：Ghostty 的 OpenGL 后端原生为左下角原点（`custom_shader_y_is_down = false`），`kiseki-shader` 在编译 Linux 产物时会自动注入零入侵桥接层（翻转传入 `mainImage` 的 `fragCoord.y` 并将 `texture(iChannel0, uv)` 自动映射回 OpenGL 纹理空间），因此模板仍只需按左上角原点编写。
+  - **官网 WebGL2 实时预览**：同样在宿主页眉中将 `fragCoord.y` 归一化为左上角原点（`0` 顶 → `1` 底）。
+- **移植 HLSL → GLSL 时请勿按传统 Shadertoy/OpenGL 习惯手动加 `1.0 - uv.y`**：所有 Kiseki 模板均直接使用 `uv.y = 0` 为顶部、`uv.y = 1` 为底部；在 `live.glsl` 中额外做 `1.0 - uv.y` 会导致特效在全平台上下颠倒（`kiseki theme validate` 也会对此发出 `shader.parity.y-flip-mismatch` 告警）。
 
-参考官方主题的完整实现：[themes/nerv-eva/shaders/live.glsl](../themes/nerv-eva/shaders/live.glsl) 与 [themes/kyoto-sakura/shaders/live.glsl](../themes/kyoto-sakura/shaders/live.glsl)。
+### 档位声明与静态校验红线
+
+- **显式声明支持的动态档位**：`tokens.json#atmosphere.shader.profiles` 省略时默认仅启用 `["eco", "balanced"]`（除非 `defaultProfile` 为 `"ultra"`）。若模板实现了 `#if KISEKI_QUALITY_LEVEL >= 3` 分支，务必在 `tokens.json` 中声明 `"profiles": ["eco", "balanced", "ultra"]`，否则 `kiseki profile ultra` 与 `kiseki theme validate` 都不会进入 Ultra 分支（校验器会给出 `shader.profile.undeclared-ultra` 提示）。
+- `kiseki theme validate` 会对主题声明的每个动态档位执行校验：**GLSL** 会同时对 macOS Metal 与 Linux OpenGL 桥接两份产物执行内嵌 `naga` 解析校验 + 静态 Lint / TDR 预算；**HLSL** 通过内置预处理器展开 + Windows Terminal 必需符号/结构检查 + 静态 Lint / TDR 预算；同时通过 `check_shader_parity` 检查 GLSL / HLSL 间的参数、坐标系翻转与核心宏漂移：
+  1. **禁止反向 `smoothstep(a, b, x)`**（必须保证 `a < b`，避免跨 GPU 未定义行为）；
+  2. **禁止裸除法除 `alpha`**（反预乘必须写 `texel.rgb / max(texel.a, 0.001)`）；
+  3. **禁止动态/无限循环**，纹理采样与循环次数不得超过各档位 TDR 预算（`eco`：源码 ≤ 32 KiB、采样 ≤ 4、循环深度 ≤ 1、单循环 ≤ 8 次；`balanced`/`ultra`：源码 ≤ 64 KiB、采样 ≤ 16、循环深度 ≤ 2、单循环 ≤ 32 次）；
+  4. Ghostty 模板不要自己写 `#version` 或 `void main()`，直接实现 `void mainImage(out vec4 fragColor, in vec2 fragCoord)`。
+
+参考官方主题的完整实现：[themes/nerv-eva/shaders/live.glsl](../themes/nerv-eva/shaders/live.glsl)、[themes/nerv-eva/shaders/live.hlsl](../themes/nerv-eva/shaders/live.hlsl) 与 [themes/kyoto-sakura/shaders/live.glsl](../themes/kyoto-sakura/shaders/live.glsl)。
 
 ---
 

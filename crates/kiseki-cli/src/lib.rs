@@ -1328,6 +1328,11 @@ impl App {
 
         let macos_font_scale = self.platform.os() == kiseki_types::OsKind::MacOs
             && state.typography.size_override_pt.is_none();
+        let glsl_y_origin = if self.platform.os() == kiseki_types::OsKind::Linux {
+            kiseki_shader::GlslYOrigin::BottomLeft
+        } else {
+            kiseki_shader::GlslYOrigin::TopLeft
+        };
         let skip_shader_validation = shader_validated_for_profile
             && composition.atmosphere.is_none()
             && composition.palette.is_none()
@@ -1338,6 +1343,7 @@ impl App {
             .with_aliases(self.config.shell_aliases)
             .with_font_families(families)
             .with_macos_font_scale(macos_font_scale.then_some(self.config.dpi_scale))
+            .with_glsl_y_origin(glsl_y_origin)
             .with_atmosphere_dir(atmosphere_dir)
             .with_overrides_dir(overrides_dir)
             .with_skip_shader_validation(skip_shader_validation)
@@ -6245,6 +6251,9 @@ fn ghostty_referenced_file_stamps(ghostty_conf: &Path) -> Option<Vec<CachedFileS
         };
         let key = key.trim();
         if key != "custom-shader" && key != "background-image" {
+            continue;
+        }
+        if value.trim().is_empty() {
             continue;
         }
         let path = unquote_ghostty_path(value);

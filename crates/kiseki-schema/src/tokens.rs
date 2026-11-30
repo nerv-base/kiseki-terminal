@@ -569,16 +569,21 @@ pub enum ShaderParamValue {
 }
 
 impl ShaderParamValue {
-    /// Renders the value as a GLSL/HLSL literal.
-    pub fn to_glsl_literal(&self) -> String {
+    /// Renders the value as a GLSL (`vec3`) or HLSL (`float3`) literal.
+    pub fn to_shader_literal(&self, vec3_ctor: &str) -> String {
         match self {
             Self::Number(value) => format!("{value:.4}"),
             Self::Bool(value) => u8::from(*value).to_string(),
             Self::Color(color) => {
                 let (r, g, b) = color.to_unit_rgb();
-                format!("vec3({r:.6}, {g:.6}, {b:.6})")
+                format!("{vec3_ctor}({r:.6}, {g:.6}, {b:.6})")
             }
         }
+    }
+
+    /// Renders the value as a GLSL literal (`vec3(...)` for colors).
+    pub fn to_glsl_literal(&self) -> String {
+        self.to_shader_literal("vec3")
     }
 }
 

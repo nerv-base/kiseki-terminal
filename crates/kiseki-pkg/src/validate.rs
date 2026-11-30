@@ -602,6 +602,7 @@ pub(crate) fn validate_theme_dir_with_assets(
         ValidationScope::AllProfiles => declared_profiles.clone(),
         ValidationScope::Profile(profile) => vec![profile],
     };
+    let mut seen_shader_diags: BTreeSet<(String, String)> = BTreeSet::new();
     let mut validated_profiles = Vec::with_capacity(profiles.len());
     for profile in profiles {
         let theme = ResolvedTheme::from_pack(&pack, profile);
@@ -610,9 +611,11 @@ pub(crate) fn validate_theme_dir_with_assets(
                 match glsl.as_deref() {
                     Some(template) => {
                         let report = kiseki_shader::validate_glsl(&theme, template);
-                        validation
-                            .diagnostics
-                            .extend(report.diagnostics.iter().cloned());
+                        for diag in &report.diagnostics {
+                            if seen_shader_diags.insert((diag.code.clone(), diag.message.clone())) {
+                                validation.diagnostics.push(diag.clone());
+                            }
+                        }
                         validation.shader_reports.push(report);
                     }
                     None => validation.diagnostics.push(Diagnostic::error(
@@ -625,9 +628,11 @@ pub(crate) fn validate_theme_dir_with_assets(
                 match hlsl.as_deref() {
                     Some(template) => {
                         let report = kiseki_shader::validate_hlsl(&theme, template);
-                        validation
-                            .diagnostics
-                            .extend(report.diagnostics.iter().cloned());
+                        for diag in &report.diagnostics {
+                            if seen_shader_diags.insert((diag.code.clone(), diag.message.clone())) {
+                                validation.diagnostics.push(diag.clone());
+                            }
+                        }
                         validation.shader_reports.push(report);
                     }
                     None => validation.diagnostics.push(Diagnostic::error(

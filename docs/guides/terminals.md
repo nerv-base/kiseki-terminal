@@ -29,6 +29,7 @@ Kiseki v2 将全部语义 Token 确定性地编译到 **7 款主流终端模拟�
 ### Ghostty（macOS / Linux）
 - Kiseki 会在你的 Ghostty 配置中追加一行指向 `generated/ghostty.conf` 的外部 `config-file`，绝不改写你的键位或 Shell 集成。
 - 动态 Shader 使用编译后的 `generated/shaders/active.glsl`，通过 `kiseki_bg_mask()` 保护左侧代码区清晰度、通过 `kiseki_narrow_factor()` 在窄分屏下平滑淡出立绘。
+- **跨平台 Shader 坐标统一**：Ghostty 在 macOS（Metal）使用左上角原点、在 Linux（OpenGL）使用左下角原点；Kiseki 编译期会自动为 Linux 注入坐标桥接层，因此同一份 `live.glsl` 在 macOS / Linux / Windows Terminal 下方向完全一致。详见 [社区主题开发指南](../COMMUNITY_THEMES.md#6-参数化-shader-开发指南glsl--hlsl)。
 - 可通过环境变量 `KISEKI_GHOSTTY_CONFIG` 覆盖配置文件路径。
 
 ### Windows Terminal（Windows）

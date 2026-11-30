@@ -592,7 +592,11 @@ fn render_logo(name: &str) -> String {
 
 const STARTER_GLSL: &str = r#"// Starter Kiseki v2 GLSL shader template (Ghostty postprocess).
 // kiseki-shader automatically injects KISEKI_BASE_BG, KISEKI_ACCENT_PRIMARY,
-// KISEKI_QUALITY_LEVEL, KISEKI_PARAM_*, kiseki_bg_mask() and kiseki_narrow_factor().
+// KISEKI_ACCENT_SECONDARY, KISEKI_QUALITY_LEVEL, KISEKI_WINDOW_ALPHA,
+// KISEKI_PARAM_*, kiseki_bg_mask(), kiseki_narrow_factor() and kiseki_dip_unit().
+// Coordinate convention: top-left origin (`uv.y = 0.0` top -> `1.0` bottom);
+// Kiseki automatically bridges Ghostty's Linux OpenGL backend, so do not add
+// a manual `1.0 - uv.y` flip.
 // Declare supported dynamic tiers in tokens.json#atmosphere.shader.profiles
 // (e.g. ["eco", "balanced"] or ["eco", "balanced", "ultra"]) and gate heavier
 // passes with `#if KISEKI_QUALITY_LEVEL >= 2` / `>= 3`.
@@ -619,7 +623,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
 const STARTER_HLSL: &str = r#"// Starter Kiseki v2 HLSL shader template (Windows Terminal layered bg).
 // t0 `shaderTexture` — text layer (premultiplied alpha, empty = 0)
-// t1 `imageTexture`  — wallpaper layer (sampled independently)
+// t1 `imageTexture`  — wallpaper layer (sampled via injected `kiseki_wallpaper_uv`)
 Texture2D shaderTexture : register(t0);
 Texture2D imageTexture : register(t1);
 SamplerState samplerState : register(s0);
@@ -632,14 +636,26 @@ cbuffer PixelShaderSettings : register(b0) {
 };
 
 float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
-    float4 term = shaderTexture.Sample(samplerState, tex);
-    float4 wall = imageTexture.Sample(samplerState, tex);
-    float3 animBg = lerp(KISEKI_BASE_BG, wall.rgb, wall.a * KISEKI_BG_OPACITY);
+    float texW, texH;
+    shaderTexture.GetDimensions(texW, texH);
+    float2 texSize = max(float2(texW, texH), float2(1.0, 1.0));
+    float2 uv = saturate(pos.xy / texSize);
+    float4 term = shaderTexture.Load(int3(pos.xy, 0));
+
+    float imgW, imgH;
+    imageTexture.GetDimensions(imgW, imgH);
+    float2 imgSize = max(float2(imgW, imgH), float2(1.0, 1.0));
+    float coverage, texelPerPx;
+    float2 imgUV = kiseki_wallpaper_uv(uv, texSize, imgSize, coverage, texelPerPx);
+
+    float narrow = kiseki_narrow_factor(texSize);
+    float bgOpacity = KISEKI_BG_OPACITY * lerp(0.28, 1.0, narrow) * coverage;
+    float4 wall = imageTexture.Sample(samplerState, imgUV);
+    float3 animBg = lerp(KISEKI_BASE_BG, wall.rgb, wall.a * bgOpacity);
 
 #if KISEKI_QUALITY_LEVEL >= 1
-    float narrow = kiseki_narrow_factor(Resolution);
-    float wave = 0.5 + 0.5 * sin(Time * KISEKI_PARAM_PULSE_SPEED + tex.x * 3.14159);
-    float corner = smoothstep(0.45, 1.0, tex.x) * smoothstep(0.35, 1.0, tex.y);
+    float wave = 0.5 + 0.5 * sin(Time * KISEKI_PARAM_PULSE_SPEED + uv.x * 3.14159);
+    float corner = smoothstep(0.45, 1.0, uv.x) * smoothstep(0.35, 1.0, uv.y);
     animBg += KISEKI_ACCENT_PRIMARY * (corner * wave * KISEKI_PARAM_GLOW_STRENGTH) * narrow;
 #endif
 

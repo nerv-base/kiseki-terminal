@@ -73,19 +73,73 @@ function toGlslFloat(val: number): string {
   return Number.isInteger(val) ? val.toFixed(1) : String(val);
 }
 
+function toShaderParamLiteral(val: number | boolean | string): string {
+  if (typeof val === 'boolean') return val ? '1' : '0';
+  if (typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val)) return hexToUnitVec3(val);
+  return toGlslFloat(Number(val));
+}
+
+function wallpaperAnchor(alignment?: string): [number, number] {
+  switch (alignment) {
+    case 'top-left':
+      return [0.0, 0.0];
+    case 'top-right':
+      return [1.0, 0.0];
+    case 'bottom-left':
+      return [0.0, 1.0];
+    case 'bottom-right':
+      return [1.0, 1.0];
+    default:
+      return [0.5, 0.5];
+  }
+}
+
+function safeZoneSideCode(side?: string): number {
+  switch (side) {
+    case 'none':
+      return 0;
+    case 'right':
+      return 2;
+    case 'center':
+      return 3;
+    default:
+      return 1;
+  }
+}
+
 const HELPERS_GLSL = `
 float kiseki_bg_mask(vec4 term, vec2 uv) {
     vec3 unpremul = term.rgb / max(term.a, 0.001);
     float diff = length(unpremul - KISEKI_BASE_BG);
     float luma = dot(unpremul, vec3(0.299, 0.587, 0.114));
+#if KISEKI_SAFE_ZONE_SIDE == 0
+    float codeZone = 0.0;
+#elif KISEKI_SAFE_ZONE_SIDE == 2
+    float codeZone = smoothstep(KISEKI_SAFE_ZONE_START_X - 0.18, KISEKI_SAFE_ZONE_START_X + 0.02, uv.x);
+#elif KISEKI_SAFE_ZONE_SIDE == 3
+    float leftEdge = smoothstep(KISEKI_SAFE_ZONE_START_X - 0.14, KISEKI_SAFE_ZONE_START_X + 0.02, uv.x);
+    float rightEdge = 1.0 - smoothstep(KISEKI_SAFE_ZONE_END_X - 0.02, KISEKI_SAFE_ZONE_END_X + 0.14, uv.x);
+    float codeZone = leftEdge * rightEdge;
+#else
     float codeZone = 1.0 - smoothstep(KISEKI_SAFE_ZONE_END_X - 0.02, KISEKI_SAFE_ZONE_END_X + 0.18, uv.x);
+#endif
+#if KISEKI_IS_LIGHT == 1
+    float baseLuma = dot(KISEKI_BASE_BG, vec3(0.299, 0.587, 0.114));
+    float lumaDelta = max(baseLuma - luma, 0.0);
+    float glyph = smoothstep(0.14, 0.42, lumaDelta) * smoothstep(0.18, 0.42, diff);
+#else
     float glyph = smoothstep(0.22, 0.48, luma) * smoothstep(0.18, 0.42, diff);
+#endif
     return 1.0 - glyph * mix(0.42, 0.88, codeZone);
 }
 
 float kiseki_narrow_factor(vec2 res) {
     float aspect = res.x / max(res.y, 1.0);
     return smoothstep(0.65, KISEKI_NARROW_FADE_ASPECT, aspect);
+}
+
+float kiseki_dip_unit(vec2 res) {
+    return max(clamp(min(res.x, res.y), 720.0, 1350.0), 1.0);
 }
 `;
 
@@ -209,11 +263,22 @@ export class KisekiShaderStage {
   }
 
   private buildFragmentSource(paletteId: ThemeId, atmosphereId: ThemeId, profile: ShaderProfile): string {
-    const pal = this.bundle.themes[paletteId].tokens;
+    const palPack = this.bundle.themes[paletteId];
+    const pal = palPack.tokens;
     const atm = this.bundle.themes[atmosphereId].tokens;
     const qLevel = { static: 0, eco: 1, balanced: 2, ultra: 3 }[profile] ?? 2;
-    const safeEnd = atm.atmosphere.wallpaper.codeSafeZone?.endX ?? 0.54;
-    const narrowAspect = atm.atmosphere.shader.params?.narrowFadeAspect ?? 1.15;
+    const safeZone = atm.atmosphere.wallpaper.codeSafeZone;
+    const safeSide = safeZoneSideCode(safeZone?.side);
+    const safeStart = safeZone?.startX ?? 0.0;
+    const safeEnd = safeZone?.endX ?? 0.56;
+    const rawNarrow = atm.atmosphere.shader.params?.narrowFadeAspect;
+    const narrowAspect = typeof rawNarrow === 'number' ? rawNarrow : 1.15;
+    const isLight = palPack.manifest.appearance === 'light' ? 1 : 0;
+    const defaultBgOpacity = this.mode === 'kv' ? 1.0 : (atm.atmosphere.wallpaper.opacity ?? 0.45);
+    const [anchorX, anchorY] = wallpaperAnchor(atm.atmosphere.wallpaper.alignment);
+    const fitMode = atm.atmosphere.wallpaper.fit ?? 'cover';
+    const isContain = fitMode === 'contain' ? 1 : 0;
+    const isFill = fitMode === 'fill' ? 1 : 0;
 
     const lines = [
       '#version 300 es',
@@ -230,15 +295,22 @@ export class KisekiShaderStage {
       `#define KISEKI_BASE_BG ${hexToUnitVec3(pal.palette.surfaces.base)}`,
       `#define KISEKI_ACCENT_PRIMARY ${hexToUnitVec3(pal.palette.accents.primary)}`,
       `#define KISEKI_ACCENT_SECONDARY ${hexToUnitVec3(pal.palette.accents.secondary)}`,
-      '#define KISEKI_BG_OPACITY 1.0000',
+      `#define KISEKI_BG_OPACITY ${defaultBgOpacity.toFixed(4)}`,
       `#define KISEKI_WINDOW_ALPHA ${(atm.atmosphere.window.opacity ?? 0.94).toFixed(4)}`,
+      `#define KISEKI_SAFE_ZONE_SIDE ${safeSide}`,
+      `#define KISEKI_SAFE_ZONE_START_X ${toGlslFloat(safeStart)}`,
       `#define KISEKI_SAFE_ZONE_END_X ${toGlslFloat(safeEnd)}`,
       `#define KISEKI_NARROW_FADE_ASPECT ${toGlslFloat(narrowAspect)}`,
+      `#define KISEKI_IS_LIGHT ${isLight}`,
+      '#define KISEKI_Y_IS_DOWN 1',
+      `#define KISEKI_WALLPAPER_ANCHOR vec2(${anchorX.toFixed(1)}, ${anchorY.toFixed(1)})`,
+      `#define KISEKI_WALLPAPER_CONTAIN ${isContain}`,
+      `#define KISEKI_WALLPAPER_FILL ${isFill}`,
     ];
 
     const params = atm.atmosphere.shader.params ?? {};
     for (const [k, v] of Object.entries(params)) {
-      lines.push(`#define KISEKI_PARAM_${toMacroCase(k)} ${toGlslFloat(v)}`);
+      lines.push(`#define KISEKI_PARAM_${toMacroCase(k)} ${toShaderParamLiteral(v)}`);
     }
 
     lines.push(HELPERS_GLSL);
@@ -246,13 +318,13 @@ export class KisekiShaderStage {
 vec4 kiseki_sample_ch0(vec2 uv) {
     vec2 res = max(iResolution.xy, vec2(1.0));
     vec2 wSize = max(u_wallSize, vec2(1.0));
+#if KISEKI_MODE_KV == 1
     float scale = max(res.x / wSize.x, res.y / wSize.y);
     vec2 drawSize = wSize * scale;
     vec2 drawOrigin = vec2(res.x - drawSize.x, (res.y - drawSize.y) * 0.52);
     vec2 wuv = (uv * res - drawOrigin) / max(drawSize, vec2(1.0));
     vec3 wall = texture(iChannel0, clamp(wuv, 0.0, 1.0)).rgb;
 
-#if KISEKI_MODE_KV == 1
     float leftVeil = 1.0 - smoothstep(0.0, 0.46, uv.x);
     leftVeil = leftVeil * leftVeil * 0.52;
     float botVeil = smoothstep(0.74, 1.0, uv.y);
@@ -260,10 +332,36 @@ vec4 kiseki_sample_ch0(vec2 uv) {
     c = mix(c, KISEKI_CRUST_BG, botVeil);
     return vec4(c, 1.0);
 #else
+    vec2 ratio = wSize / res;
+    float coverage = 1.0;
+#if KISEKI_WALLPAPER_FILL == 1
+    vec2 wuv = uv;
+#else
+#if KISEKI_WALLPAPER_CONTAIN == 1
+    float texelPerPx = max(ratio.x, ratio.y);
+#else
+    float texelPerPx = min(ratio.x, ratio.y);
+#endif
+    vec2 span = texelPerPx / ratio;
+    vec2 wuv = uv * span + (1.0 - span) * KISEKI_WALLPAPER_ANCHOR;
+#if KISEKI_WALLPAPER_CONTAIN == 1
+    coverage = (wuv.x >= 0.0 && wuv.x <= 1.0 && wuv.y >= 0.0 && wuv.y <= 1.0) ? 1.0 : 0.0;
+#endif
+#endif
+    vec3 wall = texture(iChannel0, clamp(wuv, 0.0, 1.0)).rgb;
     float narrowFactor = kiseki_narrow_factor(res);
-    float effAlpha = clamp(u_bgOpacity * (0.14 + 0.86 * narrowFactor), 0.0, 1.0);
+    float effAlpha = clamp(u_bgOpacity * (0.14 + 0.86 * narrowFactor) * coverage, 0.0, 1.0);
     vec3 c = mix(KISEKI_BASE_BG, wall, effAlpha);
+#if KISEKI_SAFE_ZONE_SIDE == 0
+    float safeScrim = 0.0;
+#elif KISEKI_SAFE_ZONE_SIDE == 2
+    float safeScrim = smoothstep(KISEKI_SAFE_ZONE_START_X - 0.16, 1.0, uv.x) * 0.88;
+#elif KISEKI_SAFE_ZONE_SIDE == 3
+    float safeScrim = smoothstep(KISEKI_SAFE_ZONE_START_X - 0.12, KISEKI_SAFE_ZONE_START_X + 0.04, uv.x)
+        * (1.0 - smoothstep(KISEKI_SAFE_ZONE_END_X - 0.04, KISEKI_SAFE_ZONE_END_X + 0.12, uv.x)) * 0.88;
+#else
     float safeScrim = (1.0 - smoothstep(0.0, KISEKI_SAFE_ZONE_END_X + 0.16, uv.x)) * 0.88;
+#endif
     c = mix(c, KISEKI_BASE_BG, safeScrim);
     return vec4(c, 1.0);
 #endif
@@ -372,14 +470,26 @@ void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
     ctx.fillStyle = this.mode === 'kv' ? pal.palette.surfaces.crust : pal.palette.surfaces.base;
     ctx.fillRect(0, 0, w, h);
     if (img.naturalWidth > 0) {
-      const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
-      const dw = img.naturalWidth * scale;
-      const dh = img.naturalHeight * scale;
+      const atm = this.bundle.themes[this.atmosphereId].tokens;
+      const fit = this.mode === 'kv' ? 'cover' : (atm.atmosphere.wallpaper.fit ?? 'cover');
+      const [anchorX, anchorY] =
+        this.mode === 'kv' ? [1.0, 0.52] : wallpaperAnchor(atm.atmosphere.wallpaper.alignment);
+      let dw = w;
+      let dh = h;
+      if (fit === 'contain') {
+        const scale = Math.min(w / img.naturalWidth, h / img.naturalHeight);
+        dw = img.naturalWidth * scale;
+        dh = img.naturalHeight * scale;
+      } else if (fit === 'cover') {
+        const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+        dw = img.naturalWidth * scale;
+        dh = img.naturalHeight * scale;
+      }
       ctx.save();
       ctx.globalAlpha = this.mode === 'kv' ? 1.0 : bgOpacity;
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(img, w - dw, (h - dh) * 0.52, dw, dh);
+      ctx.drawImage(img, (w - dw) * anchorX, (h - dh) * anchorY, dw, dh);
       ctx.restore();
     }
   }

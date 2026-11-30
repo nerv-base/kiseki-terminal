@@ -193,8 +193,10 @@ export interface ThemeTokens {
     };
     wallpaper: {
       opacity?: number;
+      alignment?: 'center' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
+      fit?: 'cover' | 'contain' | 'fill';
       codeSafeZone?: {
-        side?: string;
+        side?: 'left' | 'right' | 'center' | 'none' | string;
         startX?: number;
         endX?: number;
       };
@@ -202,7 +204,7 @@ export interface ThemeTokens {
     shader: {
       profiles?: ShaderProfile[];
       defaultProfile?: ShaderProfile;
-      params?: Record<string, number>;
+      params?: Record<string, number | boolean | string>;
     };
   };
   overrides: {
@@ -233,6 +235,7 @@ export interface ThemePack {
     subtitle: string;
     subtitleI18n?: LocalizedText;
     version: string;
+    appearance?: 'dark' | 'light';
     category?: ThemeCategory;
     tunedFor?: string[];
   };

@@ -780,9 +780,13 @@ export const DocsHub: FC<DocsHubProps> = ({
                         <>
                           编译期 <code className="font-k-mono">kiseki-shader</code> 自动注入{' '}
                           <code className="font-k-mono">KISEKI_BASE_BG</code>、<code className="font-k-mono">KISEKI_ACCENT_PRIMARY</code>、
-                          <code className="font-k-mono">KISEKI_QUALITY_LEVEL</code>、<code className="font-k-mono">kiseki_bg_mask()</code> 与{' '}
-                          <code className="font-k-mono">kiseki_narrow_factor()</code>，并在 <code className="font-k-mono">eco / balanced / ultra</code> 三档执行{' '}
-                          <code className="font-k-mono">naga</code> 与 TDR 预算校验。严禁在包内塞入字体文件，直接在{' '}
+                          <code className="font-k-mono">KISEKI_ACCENT_SECONDARY</code>、<code className="font-k-mono">KISEKI_QUALITY_LEVEL</code>、
+                          <code className="font-k-mono">KISEKI_WINDOW_ALPHA</code>、<code className="font-k-mono">kiseki_narrow_factor()</code>、
+                          <code className="font-k-mono">kiseki_bg_mask()</code>（GLSL）与{' '}
+                          <code className="font-k-mono">kiseki_wallpaper_uv()</code>（HLSL），模板统一采用左上角原点（
+                          <code className="font-k-mono">uv.y = 0</code> 在顶部，移植 HLSL → GLSL 时请勿盲目做{' '}
+                          <code className="font-k-mono">1.0 - uv.y</code> 翻转），并在主题声明的动态档位下执行{' '}
+                          <code className="font-k-mono">naga</code>（GLSL）/ 契约与 TDR 预算校验。严禁在包内塞入字体文件，直接在{' '}
                           <code className="font-k-mono">typography.families</code> 引用 16+ 开源字体 ID（或在同一投稿 PR 里顺便加{' '}
                           <code className="font-k-mono">data/fonts/&lt;id&gt;.yml</code>）。
                         </>
@@ -790,9 +794,13 @@ export const DocsHub: FC<DocsHubProps> = ({
                         <>
                           <code className="font-k-mono">kiseki-shader</code> injects{' '}
                           <code className="font-k-mono">KISEKI_BASE_BG</code>, <code className="font-k-mono">KISEKI_ACCENT_PRIMARY</code>,{' '}
-                          <code className="font-k-mono">KISEKI_QUALITY_LEVEL</code>, <code className="font-k-mono">kiseki_bg_mask()</code>, and{' '}
-                          <code className="font-k-mono">kiseki_narrow_factor()</code>, validating all three tiers via embedded{' '}
-                          <code className="font-k-mono">naga</code>. Never bundle font binaries — reference catalog font IDs (or add{' '}
+                          <code className="font-k-mono">KISEKI_ACCENT_SECONDARY</code>, <code className="font-k-mono">KISEKI_QUALITY_LEVEL</code>,{' '}
+                          <code className="font-k-mono">KISEKI_WINDOW_ALPHA</code>, <code className="font-k-mono">kiseki_narrow_factor()</code>,{' '}
+                          <code className="font-k-mono">kiseki_bg_mask()</code> (GLSL), and{' '}
+                          <code className="font-k-mono">kiseki_wallpaper_uv()</code> (HLSL). Templates use a top-left origin (
+                          <code className="font-k-mono">uv.y = 0</code> at top—do not blindly invert with{' '}
+                          <code className="font-k-mono">1.0 - uv.y</code> when porting HLSL → GLSL) and are validated across every declared dynamic tier via embedded{' '}
+                          <code className="font-k-mono">naga</code> (GLSL) and contract/TDR checks. Never bundle font binaries — reference catalog font IDs (or add{' '}
                           <code className="font-k-mono">data/fonts/&lt;id&gt;.yml</code> in the same Gallery PR).
                         </>
                       )}
@@ -801,7 +809,7 @@ export const DocsHub: FC<DocsHubProps> = ({
                       {isZh ? (
                         <>
                           向 <code className="font-k-mono">nerv-base/kiseki-themes</code> 提交 1 个{' '}
-                          <code className="font-k-mono">data/themes/&lt;id&gt;.yml</code>（必填中英双语{' '}
+                          <code className="font-k-mono">data/themes/&lt;owner&gt;/&lt;id&gt;.yml</code>（必填中英双语{' '}
                           <code className="font-k-mono">description.en</code> / <code className="font-k-mono">description.zh</code>）。CI 会自动提取{' '}
                           <code className="font-k-mono">category</code> / <code className="font-k-mono">tunedFor</code> 并定时探测你仓库的新 Release，无需再提 PR。详见{' '}
                           <a
@@ -817,7 +825,7 @@ export const DocsHub: FC<DocsHubProps> = ({
                         </>
                       ) : (
                         <>
-                          Open a 1-file PR adding <code className="font-k-mono">data/themes/&lt;id&gt;.yml</code> (with bilingual{' '}
+                          Open a 1-file PR adding <code className="font-k-mono">data/themes/&lt;owner&gt;/&lt;id&gt;.yml</code> (with bilingual{' '}
                           <code className="font-k-mono">description.en</code> &amp; <code className="font-k-mono">description.zh</code>) to{' '}
                           <code className="font-k-mono">nerv-base/kiseki-themes</code>. CI automatically extracts{' '}
                           <code className="font-k-mono">category</code> / <code className="font-k-mono">tunedFor</code> and tracks future releases automatically. See{' '}

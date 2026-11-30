@@ -499,14 +499,22 @@ impl ResolvedTheme {
         self.palette.surfaces.base
     }
 
-    /// End of the code-safe zone as a `0.0..=1.0` fraction.
-    pub fn safe_zone_end_x(&self) -> f64 {
+    /// Resolved code-safe zone, defaulting to the left half (`0.0..=0.56`).
+    pub fn code_safe_zone(&self) -> crate::tokens::CodeSafeZone {
         self.atmosphere
             .wallpaper
             .as_ref()
             .and_then(|wallpaper| wallpaper.code_safe_zone)
-            .map(|zone| zone.end_x)
-            .unwrap_or(0.56)
+            .unwrap_or(crate::tokens::CodeSafeZone {
+                side: crate::tokens::SafeZoneSide::Left,
+                start_x: 0.0,
+                end_x: 0.56,
+            })
+    }
+
+    /// End of the code-safe zone as a `0.0..=1.0` fraction.
+    pub fn safe_zone_end_x(&self) -> f64 {
+        self.code_safe_zone().end_x
     }
 
     /// Narrow-window fade threshold from `shader.params`, defaulting to 1.15.

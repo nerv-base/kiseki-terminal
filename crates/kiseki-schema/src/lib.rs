@@ -19,8 +19,8 @@ pub use tokens::{
     FastfetchFieldLabels, FastfetchOverrides, FontWeight, InteractionTokens, LayerKind,
     ManifestPreviews, MarkdownTokens, OpenCodeOverrides, OverrideTokens, Padding, PaletteTokens,
     PartialAgentTokens, PartialDiffTokens, PartialMarkdownTokens, PartialSyntaxTokens,
-    PartialUiTokens, PiOverrides, PromptOverrides, PromptPreset, Provenance, SemanticTokens,
-    ShaderAtmosphere, ShaderParamValue, SurfaceTokens, SyntaxTokens, TextTokens, ThemeManifest,
+    PartialUiTokens, PiOverrides, PromptOverrides, PromptPreset, Provenance, SafeZoneSide,
+    SemanticTokens, ShaderAtmosphere, ShaderParamValue, SurfaceTokens, SyntaxTokens, TextTokens, ThemeManifest,
     ThemePack, ThemeTokens, TypographyTokens, UiTokens, WallpaperAlignment, WallpaperAtmosphere,
     WallpaperFit, WindowAtmosphere, SCHEMA_VERSION,
 };

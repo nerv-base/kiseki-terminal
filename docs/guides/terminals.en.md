@@ -29,6 +29,7 @@ Running inside Apple Terminal or specifying `--only apple-terminal` applies the 
 ### Ghostty (macOS / Linux)
 - Appends an external `config-file` directive pointing to `generated/ghostty.conf`; your keybindings and shell-integration stay untouched.
 - Dynamic shaders compile to `generated/shaders/active.glsl`, using `kiseki_bg_mask()` to protect code legibility and `kiseki_narrow_factor()` to fade artwork smoothly in narrow split panes.
+- **Unified shader coordinates**: Ghostty uses a top-left origin on macOS (Metal) and a bottom-left origin on Linux (OpenGL); Kiseki automatically injects a coordinate bridge when compiling for Linux so the same `live.glsl` renders identically across macOS, Linux, and Windows Terminal. See the [Community Theme Authoring Guide](../COMMUNITY_THEMES.en.md#6-parameterized-shaders-glsl--hlsl).
 - Override target path via `KISEKI_GHOSTTY_CONFIG`.
 
 ### Windows Terminal (Windows)

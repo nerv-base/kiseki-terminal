@@ -1053,7 +1053,9 @@ fn recover_safe_falls_back_to_the_bundled_theme_when_the_pack_is_damaged() {
         .join("ghostty.conf")
         .exists());
     let ghostty = fs::read_to_string(sandbox.kiseki_home().join("generated/ghostty.conf")).unwrap();
-    assert!(!ghostty.contains("custom-shader"), "{ghostty}");
+    assert!(ghostty.contains("custom-shader =\n"), "{ghostty}");
+    assert!(ghostty.contains("custom-shader-animation = false\n"), "{ghostty}");
+    assert!(!ghostty.contains("active.glsl"), "{ghostty}");
 }
 
 #[test]
@@ -1246,7 +1248,9 @@ fn recover_safe_drops_a_missing_composition_donor() {
     assert_eq!(json["state"]["rendering"]["profile"], "static");
     assert!(json["state"]["composition"]["atmosphere"].is_null());
     let ghostty = fs::read_to_string(sandbox.kiseki_home().join("generated/ghostty.conf")).unwrap();
-    assert!(!ghostty.contains("custom-shader"), "{ghostty}");
+    assert!(ghostty.contains("custom-shader =\n"), "{ghostty}");
+    assert!(ghostty.contains("custom-shader-animation = false\n"), "{ghostty}");
+    assert!(!ghostty.contains("active.glsl"), "{ghostty}");
 }
 
 #[test]

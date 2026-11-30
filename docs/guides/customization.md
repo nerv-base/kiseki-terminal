@@ -14,7 +14,7 @@ Kiseki v2 将每套主题拆分为 **5 个可独立组合的语义层**，并提
 | **L2** | `syntax` / `diff` / `ui` / `markdown` / `agent` | `--syntax <id>` | 19 项代码语法高亮、Diff、标签栏/边框 Chrome、Markdown 与 Agent 语义槽（省略时由 L1 在 OKLCH 空间确定性推导） |
 | **L3** | `atmosphere` | `--atmosphere <id>` | 窗口透明度/模糊/Mica、壁纸路径/对齐/Code Safe Zone、GLSL/HLSL 动态 Shader |
 | **L4** | `typography` | `--typography <id>` | 推荐字体栈（Font Catalog ID）、字号、行高与连字设置 |
-| **L5** | `overrides` | `--overrides <id>` | 光标形状、5 套 Prompt 预设、fzf/eza 符号、Fastfetch 标题与单 Agent 白名单精修 |
+| **L5** | `overrides` | `--overrides <id>` | 光标形状、6 套 Prompt 预设、fzf/eza 符号、Fastfetch 标题与单 Agent 白名单精修 |
 
 ### 按层混搭示例
 

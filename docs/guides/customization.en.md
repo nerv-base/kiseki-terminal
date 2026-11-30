@@ -14,7 +14,7 @@ Kiseki v2 decouples every theme pack into **5 composable semantic layers**, pair
 | **L2** | `syntax` / `diff` / `ui` / `markdown` / `agent` | `--syntax <id>` | 19 syntax tokens, diff colors, tab/border chrome, Markdown & Coding Agent semantic slots (derived from L1 in OKLCH when omitted) |
 | **L3** | `atmosphere` | `--atmosphere <id>` | Window opacity/blur/Mica, wallpaper path/alignment/`codeSafeZone` & GLSL/HLSL live shaders |
 | **L4** | `typography` | `--typography <id>` | Font stack (Font Catalog IDs), point size, line-height & ligatures |
-| **L5** | `overrides` | `--overrides <id>` | Cursor shape, 5 prompt presets, fzf/eza glyphs, Fastfetch title/labels & per-agent pure-color overrides |
+| **L5** | `overrides` | `--overrides <id>` | Cursor shape, 6 prompt presets, fzf/eza glyphs, Fastfetch title/labels & per-agent pure-color overrides |
 
 ### Layer Composition Examples
 

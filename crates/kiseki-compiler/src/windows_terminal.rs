@@ -48,7 +48,7 @@ pub const MANAGED_DEFAULTS_KEYS: &[&str] = &[
 /// survive a patch (`font.features`, `font.axes`, ...) along with its comments.
 pub const MANAGED_NESTED_KEYS: &[(&str, &[&str])] = &[
     ("font", &["face", "size", "cellHeight", "weight"]),
-    ("unfocusedAppearance", &["opacity"]),
+    ("unfocusedAppearance", &["opacity", "backgroundImageOpacity"]),
 ];
 
 /// The managed leaves of `key`, when it is a leaf-managed object.
@@ -252,6 +252,7 @@ pub fn build(
         json!(percent(theme.window_opacity)),
     );
 
+    let mut unfocused_appearance = Map::new();
     if let Some(window) = theme.atmosphere.window.as_ref() {
         defaults.insert("useAcrylic".to_string(), json!(window.blur));
         if let Some(padding) = window.padding {
@@ -261,10 +262,7 @@ pub fn build(
             );
         }
         if let Some(unfocused) = window.unfocused_opacity {
-            defaults.insert(
-                "unfocusedAppearance".to_string(),
-                json!({ "opacity": percent(unfocused) }),
-            );
+            unfocused_appearance.insert("opacity".to_string(), json!(percent(unfocused)));
         }
     }
 
@@ -296,6 +294,12 @@ pub fn build(
             defaults.insert("backgroundImageOpacity".to_string(), json!(opacity));
         }
         if let Some(wallpaper_tokens) = theme.atmosphere.wallpaper.as_ref() {
+            if let Some(unfocused_bg) = wallpaper_tokens.unfocused_opacity {
+                unfocused_appearance.insert(
+                    "backgroundImageOpacity".to_string(),
+                    json!(unfocused_bg.clamp(0.0, 1.0)),
+                );
+            }
             if let Some(alignment) = wallpaper_tokens.alignment {
                 defaults.insert(
                     "backgroundImageAlignment".to_string(),
@@ -309,6 +313,13 @@ pub fn build(
                 );
             }
         }
+    }
+
+    if !unfocused_appearance.is_empty() {
+        defaults.insert(
+            "unfocusedAppearance".to_string(),
+            Value::Object(unfocused_appearance),
+        );
     }
 
     let top_level_use_mica = theme

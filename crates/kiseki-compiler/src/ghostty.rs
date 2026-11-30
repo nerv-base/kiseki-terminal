@@ -72,12 +72,16 @@ pub fn render_with_scale(
                 Some(radius) => out.push_str(&format!("background-blur = {radius}\n")),
                 None => out.push_str("background-blur = true\n"),
             }
+        } else {
+            out.push_str("background-blur = false\n");
         }
         if let Some(padding) = window.padding {
             out.push_str(&format!("window-padding-x = {}\n", padding.x));
             out.push_str(&format!("window-padding-y = {}\n", padding.y));
             out.push_str("window-padding-balance = true\n");
         }
+    } else {
+        out.push_str("background-blur = false\n");
     }
     if let Some(titlebar) = theme
         .overrides
@@ -143,12 +147,21 @@ pub fn render_with_scale(
             out.push_str(&format!("background-image-fit = {}\n", fit.as_str()));
         }
         out.push_str("background-image-repeat = false\n");
+    } else {
+        // Explicitly clear any prior user `background-image` so `bg off` and
+        // `accessibility` profiles never inherit stale wallpaper state.
+        out.push_str("\nbackground-image =\n");
     }
 
     if let Some(shader) = shader {
         let path = conf_value(&shader.to_string_lossy())?;
         out.push_str(&format!("\ncustom-shader = {path}\n"));
         out.push_str("custom-shader-animation = true\n");
+    } else {
+        // Explicitly clear any prior `custom-shader` so `static` / `live off` /
+        // `accessibility` profiles cleanly disable postprocess shaders.
+        out.push_str("\ncustom-shader =\n");
+        out.push_str("custom-shader-animation = false\n");
     }
 
     Ok(out)
@@ -259,8 +272,10 @@ mod tests {
     fn static_profile_omits_the_shader() {
         let theme = theme(RenderingProfile::Static);
         let content = render(&theme, &["monospace".to_string()], None, None).unwrap();
-        assert!(!content.contains("custom-shader"));
-        assert!(!content.contains("background-image"));
+        assert!(content.contains("custom-shader =\n"), "{content}");
+        assert!(content.contains("custom-shader-animation = false\n"), "{content}");
+        assert!(content.contains("background-image =\n"), "{content}");
+        assert!(!content.contains("active.glsl"), "{content}");
     }
 
     #[test]

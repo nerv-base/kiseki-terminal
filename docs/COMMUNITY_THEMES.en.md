@@ -192,22 +192,36 @@ Inside `tokens.json#agent`:
 
 Ship **one** `shaders/live.glsl` (Ghostty) and **one** `shaders/live.hlsl` (Windows Terminal)—never hardcode theme hex colors or duplicate files per tier.
 
-At compile time, `kiseki-shader` injects:
-- Color macros: `KISEKI_BASE_BG`, `KISEKI_ACCENT_PRIMARY`, `KISEKI_ACCENT_SECONDARY`, `KISEKI_ACCENT_TERTIARY`, `KISEKI_TEXT_PRIMARY`
-- Quality & environment macros: `KISEKI_QUALITY_LEVEL` (`1` = Eco, `2` = Balanced, `3` = Ultra), `KISEKI_IS_LIGHT`, `KISEKI_BG_OPACITY`, `KISEKI_SAFE_ZONE_END_X`, `KISEKI_NARROW_FADE_ASPECT`
-- Custom parameter macros: `camelCase` keys in `atmosphere.shader.params` map to `KISEKI_PARAM_<SCREAMING_SNAKE>` (e.g. `pulseSpeed` → `KISEKI_PARAM_PULSE_SPEED`)
-- Helper functions: `kiseki_bg_mask(term, uv)` (preserves crisp code legibility) and `kiseki_narrow_factor(res)` (fades artwork smoothly in narrow split panes).
-- In HLSL, `kiseki_wallpaper_uv(uv, screenSize, imgSize, coverage, texelPerPx)` returns texture coordinates for the theme’s `wallpaper.fit` and `wallpaper.alignment`. Both sizes are positive pixel dimensions. Multiply the wallpaper opacity by the output `coverage` to preserve letterboxing with `contain`. Omitted settings use Windows Terminal’s defaults of `cover` and `center`.
+At compile time, `kiseki-shader` injects the following macros and helper functions:
+- **Color macros** (`vec3(...)` in GLSL, `float3(...)` in HLSL): `KISEKI_BASE_BG`, `KISEKI_ACCENT_PRIMARY`, `KISEKI_ACCENT_SECONDARY`
+- **Quality & environment macros**: `KISEKI_QUALITY_LEVEL` (`1` = Eco, `2` = Balanced, `3` = Ultra), `KISEKI_BG_OPACITY`, `KISEKI_WINDOW_ALPHA`, `KISEKI_SAFE_ZONE_SIDE` (`0` = none, `1` = left, `2` = right, `3` = center), `KISEKI_SAFE_ZONE_START_X`, `KISEKI_SAFE_ZONE_END_X`, `KISEKI_NARROW_FADE_ASPECT`, `KISEKI_IS_LIGHT` (`0` for dark, `1` for light), `KISEKI_Y_IS_DOWN` (`1` on native top-left hosts, `0` when bridged on Linux OpenGL)
+- **Custom parameter macros**: `camelCase` keys in `atmosphere.shader.params` map to `KISEKI_PARAM_<SCREAMING_SNAKE>` (e.g. `pulseSpeed` → `KISEKI_PARAM_PULSE_SPEED`; `#RRGGBB` color params automatically emit `vec3(...)` in GLSL and `float3(...)` in HLSL)
+- **HLSL wallpaper geometry macros**: `KISEKI_WALLPAPER_ANCHOR`, `KISEKI_WALLPAPER_CONTAIN`, `KISEKI_WALLPAPER_FILL` (derived from `atmosphere.wallpaper.fit` / `alignment` for `kiseki_wallpaper_uv()`)
+- **Helper functions**:
+  - `kiseki_narrow_factor(res)` (GLSL & HLSL): fades artwork smoothly in narrow split panes.
+  - `kiseki_dip_unit(res)` (GLSL) / `kiseki_dip_unit(res, scale)` (HLSL): returns a DIP-normalized reference pixel unit so procedural effects scale consistently across displays.
+  - `kiseki_bg_mask(term, uv)` (GLSL only): uses the full `codeSafeZone` (`left` / `right` / `center` / `none`) to preserve crisp code legibility in Ghostty's single-pass postprocess pipeline.
+  - `kiseki_wallpaper_uv(uv, screenSize, imgSize, coverage, texelPerPx)` (HLSL only): returns texture coordinates for the theme's `wallpaper.fit` and `wallpaper.alignment`. Both sizes are positive pixel dimensions. Multiply the wallpaper opacity by the output `coverage` to preserve letterboxing with `contain`. Omitted settings use Windows Terminal's defaults of `cover` and `center`. Follow the official HLSL templates by pairing it with `shaderTexture.GetDimensions(texW, texH)`, `uv = saturate(pos.xy / texSize)`, and `shaderTexture.Load(int3(pos.xy, 0))` for pixel-sharp 4K/HiDPI text.
 
-### `naga` Validation & TDR Guardrails
+### Coordinate Convention & Automatic Cross-Platform Bridge
 
-`kiseki theme validate` compiles shaders through embedded `naga` across `eco`, `balanced`, and `ultra`:
-1. Never invert `smoothstep(a, b, x)` (`a < b` is required);
-2. Never divide by raw `alpha` (use `texel.rgb / max(texel.a, 0.001)`);
-3. No unbounded/dynamic loops; texture samples and loop counts must stay within tier TDR budgets;
-4. Omit `#version` and `void main()` in Ghostty GLSL—implement `void mainImage(out vec4 fragColor, in vec2 fragCoord)` directly.
+- **Kiseki standardizes on a top-left origin (`y = 0.0` at the top, `y = 1.0` at the bottom) across every target**:
+  - **Windows Terminal (HLSL / Direct3D 11)**: `tex.y` and `pos.xy / texSize` natively use a top-left origin (`0` top → `1` bottom).
+  - **Ghostty on macOS (Metal backend)**: Ghostty's Metal renderer sets `custom_shader_y_is_down = true`, so `fragCoord.y = 0` (`uv.y = 0`) is natively at the top and `1.0` at the bottom.
+  - **Ghostty on Linux (OpenGL backend)**: Ghostty's OpenGL renderer uses a bottom-left origin (`custom_shader_y_is_down = false`); `kiseki-shader` automatically injects a zero-Boilerplate bridge when compiling for Linux (flipping `fragCoord.y` into top-left space and remapping `texture(iChannel0, uv)` back to OpenGL texture coordinates), so templates still author against top-left coordinates.
+  - **WebGL2 gallery preview**: the site preview wrapper also normalizes `fragCoord.y` to top-left origin (`0` top → `1` bottom).
+- **Do not manually add `1.0 - uv.y` when porting HLSL → GLSL**: all Kiseki templates treat `uv.y = 0` as top and `uv.y = 1` as bottom. Manually flipping Y in `live.glsl` renders effects upside down on every platform (`kiseki theme validate` flags this via `shader.parity.y-flip-mismatch`).
 
-See reference implementations in [themes/nerv-eva/shaders/live.glsl](../themes/nerv-eva/shaders/live.glsl) and [themes/kyoto-sakura/shaders/live.glsl](../themes/kyoto-sakura/shaders/live.glsl).
+### Declared Profiles & Validation Guardrails
+
+- **Declare every tier you implement**: omitting `atmosphere.shader.profiles` in `tokens.json` defaults to `["eco", "balanced"]` (unless `defaultProfile` is `"ultra"`). If your shader implements `#if KISEKI_QUALITY_LEVEL >= 3`, declare `"profiles": ["eco", "balanced", "ultra"]` so both `kiseki profile ultra` and `kiseki theme validate` exercise the Ultra branch (otherwise validation emits `shader.profile.undeclared-ultra`).
+- `kiseki theme validate` validates every declared dynamic profile: **GLSL** runs through embedded `naga` parse/validation for both macOS Metal and the Linux OpenGL bridge + lint/TDR budgets; **HLSL** runs through Kiseki's built-in preprocessor + required Windows Terminal contract/structure checks + lint/TDR budgets; `check_shader_parity` additionally flags GLSL/HLSL parameter, Y-flip, and core-macro drift:
+  1. Never invert `smoothstep(a, b, x)` (`a < b` is required);
+  2. Never divide by raw `alpha` (use `texel.rgb / max(texel.a, 0.001)`);
+  3. No unbounded/dynamic loops; texture samples and loop counts must stay within tier TDR budgets (`eco`: ≤ 32 KiB, ≤ 4 samples, depth ≤ 1, ≤ 8 iterations; `balanced`/`ultra`: ≤ 64 KiB, ≤ 16 samples, depth ≤ 2, ≤ 32 iterations);
+  4. Omit `#version` and `void main()` in Ghostty GLSL—implement `void mainImage(out vec4 fragColor, in vec2 fragCoord)` directly.
+
+See reference implementations in [themes/nerv-eva/shaders/live.glsl](../themes/nerv-eva/shaders/live.glsl), [themes/nerv-eva/shaders/live.hlsl](../themes/nerv-eva/shaders/live.hlsl), and [themes/kyoto-sakura/shaders/live.glsl](../themes/kyoto-sakura/shaders/live.glsl).
 
 ---
 

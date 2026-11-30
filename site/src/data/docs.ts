@@ -307,8 +307,8 @@ export const COMPOSE_LAYERS: Array<{ layer: string; flag: string; zh: string; en
   {
     layer: 'L5 overrides',
     flag: '--overrides',
-    zh: '光标形态、5 套 Prompt 预设、fzf/eza 符号、Fastfetch 标题与单 Agent 纯色精修',
-    en: 'Cursor style, 5 prompt presets, fzf/eza glyphs, Fastfetch labels & per-agent pure-color overrides',
+    zh: '光标形态、6 套 Prompt 预设、fzf/eza 符号、Fastfetch 标题与单 Agent 纯色精修',
+    en: 'Cursor style, 6 prompt presets, fzf/eza glyphs, Fastfetch labels & per-agent pure-color overrides',
   },
 ];
 

@@ -164,19 +164,37 @@ pub fn render(
     // so `wallpaper_opacity` blends toward the theme canvas (matching Ghostty,
     // Kitty, iTerm2 and Windows Terminal on both dark and light themes) instead
     // of darkening toward black via HSB brightness.
+    //
+    // Porter-Duff Source-Over over desktop D with base layer opacity `a1` and
+    // file layer opacity `a2` yields:
+    //   a2 * wall + (1 - a2) * a1 * base + (1 - a2) * (1 - a1) * D
+    // To match `W * lerp(base, wall, B) + (1 - W) * D` exactly:
+    //   a2 = W * B
+    //   a1 = W * (1 - B) / (1 - W * B)    (for Cover/Fill covering 100% viewport)
+    // For `Contain`, keep `a1 = W` so uncovered letterbox margins retain `W`.
     if let Some(wallpaper) = wallpaper.filter(|_| theme.wallpaper_opacity.is_none_or(|o| o > 0.0)) {
         let opacity = theme.wallpaper_opacity.unwrap_or(0.5).clamp(0.0, 1.0);
         let wallpaper_tokens = theme.atmosphere.wallpaper.as_ref();
-        let (width, height) = wezterm_fit(
-            wallpaper_tokens
-                .and_then(|w| w.fit)
-                .unwrap_or(WallpaperFit::Cover),
-        );
+        let fit_mode = wallpaper_tokens
+            .and_then(|w| w.fit)
+            .unwrap_or(WallpaperFit::Cover);
+        let (width, height) = wezterm_fit(fit_mode);
         let (h_align, v_align) = wezterm_alignment(
             wallpaper_tokens
                 .and_then(|w| w.alignment)
                 .unwrap_or(WallpaperAlignment::Center),
         );
+        let file_opacity = (window_opacity * opacity).clamp(0.0, 1.0);
+        let base_opacity = if fit_mode == WallpaperFit::Contain {
+            window_opacity
+        } else {
+            let denom = 1.0 - file_opacity;
+            if denom > 1e-6 {
+                (window_opacity * (1.0 - opacity) / denom).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
         out.push_str("  config.window_background_image = nil\n");
         out.push_str("  config.background = {\n");
         out.push_str("    {\n");
@@ -186,7 +204,7 @@ pub fn render(
         ));
         out.push_str("      width = \"100%\",\n");
         out.push_str("      height = \"100%\",\n");
-        out.push_str(&format!("      opacity = {window_opacity:.4},\n"));
+        out.push_str(&format!("      opacity = {base_opacity:.4},\n"));
         out.push_str("    },\n");
         out.push_str("    {\n");
         out.push_str(&format!(
@@ -199,7 +217,7 @@ pub fn render(
         out.push_str("      repeat_y = \"NoRepeat\",\n");
         out.push_str(&format!("      horizontal_align = {},\n", lua_string(h_align)));
         out.push_str(&format!("      vertical_align = {},\n", lua_string(v_align)));
-        out.push_str(&format!("      opacity = {opacity:.4},\n"));
+        out.push_str(&format!("      opacity = {file_opacity:.4},\n"));
         out.push_str("    },\n");
         out.push_str("  }\n");
     } else {
@@ -404,7 +422,9 @@ mod tests {
         assert!(lua.contains("source = { File = \"/themes/nerv-eva/assets/wallpaper.png\" }"));
         assert!(lua.contains("horizontal_align = \"Right\""));
         assert!(lua.contains("vertical_align = \"Bottom\""));
-        assert!(lua.contains("opacity = 0.7800"));
+        // Cover: W = 0.95, B = 0.78 -> file = 0.7410, base = 0.8069 so combined alpha == 0.9500.
+        assert!(lua.contains("opacity = 0.8069"), "{lua}");
+        assert!(lua.contains("opacity = 0.7410"), "{lua}");
         assert!(lint(&lua).is_empty());
     }
 

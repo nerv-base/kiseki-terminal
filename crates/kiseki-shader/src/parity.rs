@@ -97,7 +97,72 @@ pub fn check_shader_parity(theme: &ResolvedTheme, glsl: &str, hlsl: &str) -> Vec
         }
     }
 
+    if glsl_flips_screen_y(glsl) && !hlsl_flips_screen_y(hlsl) {
+        diagnostics.push(
+            Diagnostic::warning(
+                "shader.parity.y-flip-mismatch",
+                "GLSL template flips vertical screen coordinates (`1.0 - uv.y` / `iResolution.y - fragCoord.y`), while HLSL uses top-left coordinates directly",
+            )
+            .with_hint("Kiseki standardizes on a top-left origin (`uv.y = 0` at top) for both HLSL and Ghostty (auto-bridging Linux OpenGL); remove the extra Y flip in shaders/live.glsl"),
+        );
+    }
+
     diagnostics
+}
+
+/// Returns true when a shader template gates code on `KISEKI_QUALITY_LEVEL >= 3`
+/// or `KISEKI_QUALITY_LEVEL == 3` (outside comments).
+pub(crate) fn template_mentions_ultra_tier(source: &str) -> bool {
+    let stripped = strip_comments(source);
+    for line in stripped.lines() {
+        let trimmed = line.trim_start();
+        if !(trimmed.starts_with("#if ") || trimmed.starts_with("#elif ")) {
+            continue;
+        }
+        let compact: String = trimmed.chars().filter(|ch| !ch.is_whitespace()).collect();
+        if compact.contains("KISEKI_QUALITY_LEVEL>=3")
+            || compact.contains("KISEKI_QUALITY_LEVEL==3")
+            || compact.contains("3<=KISEKI_QUALITY_LEVEL")
+            || compact.contains("3==KISEKI_QUALITY_LEVEL")
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Heuristic detector for manual bottom-left -> top-left Y flips in GLSL templates.
+fn glsl_flips_screen_y(source: &str) -> bool {
+    let stripped = strip_comments(source);
+    let compact: String = stripped.chars().filter(|ch| !ch.is_whitespace()).collect();
+    for pattern in [
+        "1.0-uv.y",
+        "1.-uv.y",
+        "1.0-fragCoord.y",
+        "iResolution.y-fragCoord.y",
+        "res.y-fragCoord.y",
+    ] {
+        if compact.contains(pattern) {
+            return true;
+        }
+    }
+    false
+}
+
+fn hlsl_flips_screen_y(source: &str) -> bool {
+    let stripped = strip_comments(source);
+    let compact: String = stripped.chars().filter(|ch| !ch.is_whitespace()).collect();
+    for pattern in [
+        "1.0-uv.y",
+        "1.0-tex.y",
+        "Resolution.y-pos.y",
+        "texSize.y-pos.y",
+    ] {
+        if compact.contains(pattern) {
+            return true;
+        }
+    }
+    false
 }
 
 fn collect_identifiers(source: &str) -> BTreeSet<String> {
@@ -228,5 +293,31 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
         let codes: Vec<&str> = diagnostics.iter().map(|d| d.code.as_str()).collect();
         assert!(codes.contains(&"shader.parity.param-missing-hlsl"), "{codes:?}");
         assert!(codes.contains(&"shader.parity.symbol-missing-hlsl"), "{codes:?}");
+    }
+
+    #[test]
+    fn flags_glsl_only_vertical_y_flip_mismatch() {
+        let theme = pack(
+            include_str!("../../../themes/nerv-eva/manifest.json"),
+            include_str!("../../../themes/nerv-eva/tokens.json"),
+        );
+        let glsl = r#"
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 uv = fragCoord / max(iResolution.xy, vec2(1.0));
+    float skyY = 1.0 - uv.y;
+    fragColor = vec4(vec3(skyY), 1.0);
+}
+"#;
+        let hlsl = r#"
+float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
+    float skyY = tex.y;
+    return float4(skyY, skyY, skyY, 1.0);
+}
+"#;
+        let diagnostics = check_shader_parity(&theme, glsl, hlsl);
+        assert!(
+            diagnostics.iter().any(|d| d.code == "shader.parity.y-flip-mismatch"),
+            "{diagnostics:#?}"
+        );
     }
 }

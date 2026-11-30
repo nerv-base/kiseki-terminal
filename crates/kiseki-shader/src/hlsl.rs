@@ -6,7 +6,7 @@
 //! the required Windows Terminal contract symbols, reversed `smoothstep`,
 //! unguarded division, loop nesting and the TDR budgets.
 
-use kiseki_types::Diagnostic;
+use kiseki_types::{Diagnostic, RenderingProfile};
 
 use crate::budget::Budget;
 use crate::header::{HeaderParams, ShaderLanguage, HELPERS_HLSL};
@@ -296,6 +296,48 @@ pub fn validate_hlsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> Sh
             "shader.hlsl.hardcoded",
             "HLSL template references no KISEKI_* macro; colors and opacity may be hard-coded",
         ));
+    }
+
+    if theme.atmosphere.wallpaper.is_some() && !template.contains("kiseki_wallpaper_uv") {
+        report.diagnostics.push(
+            Diagnostic::warning(
+                "shader.hlsl.wallpaper-uv-bypass",
+                "HLSL template does not call `kiseki_wallpaper_uv(...)`; theme wallpaper fit/alignment will be ignored in live mode",
+            )
+            .with_hint("sample `imageTexture` with `kiseki_wallpaper_uv(uv, texSize, imgSize, coverage, texelPerPx)` so live mode matches static wallpaper geometry"),
+        );
+    }
+
+    if theme.atmosphere.wallpaper.is_some() && !template.contains("KISEKI_BG_OPACITY") {
+        report.diagnostics.push(
+            Diagnostic::warning(
+                "shader.hlsl.opacity-hardcoded",
+                "HLSL template does not reference `KISEKI_BG_OPACITY`; `kiseki bg <opacity>` overrides will not affect the wallpaper layer",
+            )
+            .with_hint("blend `KISEKI_BASE_BG` and the wallpaper using `KISEKI_BG_OPACITY`"),
+        );
+    }
+
+    if !template.contains("KISEKI_WINDOW_ALPHA") {
+        report.diagnostics.push(
+            Diagnostic::warning(
+                "shader.hlsl.window-alpha-hardcoded",
+                "HLSL template does not reference `KISEKI_WINDOW_ALPHA`; window opacity overrides will not match static mode",
+            )
+            .with_hint("composite the background layer with `KISEKI_WINDOW_ALPHA` in Porter-Duff Source-Over"),
+        );
+    }
+
+    if crate::parity::template_mentions_ultra_tier(template)
+        && !theme.declared_shader_profiles.contains(&RenderingProfile::Ultra)
+    {
+        report.diagnostics.push(
+            Diagnostic::warning(
+                "shader.profile.undeclared-ultra",
+                "HLSL template gates effects on `KISEKI_QUALITY_LEVEL >= 3` / `== 3`, but `tokens.json#atmosphere.shader.profiles` does not declare `\"ultra\"`",
+            )
+            .with_hint("add `\"profiles\": [\"eco\", \"balanced\", \"ultra\"]` to `tokens.json#atmosphere.shader` so `kiseki profile ultra` and validation exercise the Ultra tier"),
+        );
     }
 
     let (expanded, pp_diagnostics) = expand_macros_checked(&raw_hlsl(theme, template));

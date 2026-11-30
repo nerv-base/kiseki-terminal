@@ -575,7 +575,8 @@ fn all_terminals_preserve_identical_color_typography_and_atmosphere_semantics() 
         "height = \"Contain\"".to_string(),
         "horizontal_align = \"Right\"".to_string(),
         "vertical_align = \"Top\"".to_string(),
-        "opacity = 0.6500".to_string(),
+        // Contain: base stays at window_opacity (0.9200), file layer uses W * B = 0.92 * 0.65 = 0.5980.
+        "opacity = 0.5980".to_string(),
     ] {
         assert!(wezterm.contains(&needle), "wezterm missing {needle:?}\n{wezterm}");
     }
@@ -818,9 +819,12 @@ fn light_theme_semantics_and_accessibility_hold_across_all_targets() {
     let acc_out = compile_all(&accessible, false);
     assert!(!acc_out.artifacts.contains("shaders/active.glsl"));
     assert!(!acc_out.artifacts.contains("shaders/active.hlsl"));
-    assert!(!acc_out.artifacts.get("ghostty.conf").unwrap().contains("background-image"));
-    assert!(!acc_out.artifacts.get("ghostty.conf").unwrap().contains("background-blur"));
-    assert!(acc_out.artifacts.get("ghostty.conf").unwrap().contains("background-opacity = 1.0000"));
+    let acc_ghostty = acc_out.artifacts.get("ghostty.conf").unwrap();
+    assert!(acc_ghostty.contains("background-image =\n"), "{acc_ghostty}");
+    assert!(acc_ghostty.contains("custom-shader =\n"), "{acc_ghostty}");
+    assert!(acc_ghostty.contains("custom-shader-animation = false\n"), "{acc_ghostty}");
+    assert!(acc_ghostty.contains("background-blur = false\n"), "{acc_ghostty}");
+    assert!(acc_ghostty.contains("background-opacity = 1.0000"), "{acc_ghostty}");
     assert!(acc_out.artifacts.get("kitty.conf").unwrap().contains("background_image none"));
     assert!(acc_out.artifacts.get("kitty.conf").unwrap().contains("background_blur 0"));
     assert!(acc_out.artifacts.get("wezterm.lua").unwrap().contains("config.background = nil"));
@@ -839,4 +843,30 @@ fn light_theme_semantics_and_accessibility_hold_across_all_targets() {
     assert_eq!(acc_iterm["Profiles"][0]["Transparency"], 0.0);
     assert_eq!(acc_iterm["Profiles"][0]["Blur"], false);
     assert_eq!(acc_iterm["Profiles"][0]["Background Image Location"], "");
+}
+
+#[test]
+fn linux_opengl_ghostty_bridge_and_wt_unfocused_wallpaper_opacity_are_emitted() {
+    let pack = distinct_dark_pack();
+    let balanced = ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
+    let options = CompileOptions::new("/cfg/kiseki", "/themes/parity")
+        .with_font_families(balanced.typography.families.clone())
+        .with_glsl_y_origin(kiseki_shader::GlslYOrigin::BottomLeft);
+    let out = compile(
+        &CompileInput::new(&balanced, options)
+            .with_glsl(Some(NERV_GLSL))
+            .with_hlsl(Some(NERV_HLSL)),
+    )
+    .expect("compile succeeds");
+    let glsl = out.artifacts.get("shaders/active.glsl").unwrap();
+    assert!(glsl.contains("#define KISEKI_Y_IS_DOWN 0\n"), "{glsl}");
+    assert!(glsl.contains("vec4 kiseki_sample_ch0(vec2 uv)"), "{glsl}");
+    assert!(glsl.contains("kiseki_theme_mainImage(fragColor, vec2(fragCoord.x, kiseki_res.y - fragCoord.y))"), "{glsl}");
+
+    // Static WT profile forwards wallpaper.unfocusedOpacity into unfocusedAppearance.
+    let static_theme = ResolvedTheme::from_pack(&pack, RenderingProfile::Static);
+    let static_out = compile_all(&static_theme, false);
+    let wt = WtVisualPayload::from_json(static_out.artifacts.get("wt-visual.json").unwrap()).unwrap();
+    assert_eq!(wt.defaults["unfocusedAppearance"]["opacity"], 84);
+    assert_eq!(wt.defaults["unfocusedAppearance"]["backgroundImageOpacity"], 0.35);
 }

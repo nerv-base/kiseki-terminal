@@ -88,6 +88,12 @@ pub struct CompileOptions {
     pub font_families: Vec<String>,
     /// Scale theme default point sizes to macOS CoreText, rounded to 0.5pt.
     pub macos_font_scale: MacOsFontScale,
+    /// Host vertical coordinate origin for compiled Ghostty GLSL shaders.
+    ///
+    /// Defaults to [`kiseki_shader::GlslYOrigin::TopLeft`] (macOS Metal); set
+    /// to [`kiseki_shader::GlslYOrigin::BottomLeft`] on Linux OpenGL so Kiseki
+    /// injects the automatic top-left coordinate bridge.
+    pub glsl_y_origin: kiseki_shader::GlslYOrigin,
     /// Skip redundant `naga` validation inside `compile` when the caller
     /// already validated the exact `(theme, profile)` shader templates.
     pub skip_shader_validation: bool,
@@ -119,6 +125,7 @@ impl CompileOptions {
             aliases: false,
             font_families: Vec::new(),
             macos_font_scale: MacOsFontScale::default(),
+            glsl_y_origin: kiseki_shader::GlslYOrigin::TopLeft,
             skip_shader_validation: false,
             agent_theme_root: None,
             agent_atmosphere_dir: None,
@@ -160,6 +167,11 @@ impl CompileOptions {
 
     pub fn with_macos_font_scale(mut self, scale: impl Into<MacOsFontScale>) -> Self {
         self.macos_font_scale = scale.into();
+        self
+    }
+
+    pub fn with_glsl_y_origin(mut self, origin: kiseki_shader::GlslYOrigin) -> Self {
+        self.glsl_y_origin = origin;
         self
     }
 
@@ -357,7 +369,8 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
                     )));
                 }
             }
-            let program = kiseki_shader::compile_glsl_for(theme, template);
+            let program =
+                kiseki_shader::compile_glsl_for_origin(theme, template, options.glsl_y_origin);
             artifacts.insert(artifact::names::SHADER_GLSL, program.source)?;
             glsl_artifact = Some(join_relative(
                 &options.config_dir.join("generated"),
@@ -609,7 +622,11 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
                         )));
                     }
                 }
-                let program = kiseki_shader::compile_glsl_for(agent_theme, template);
+                let program = kiseki_shader::compile_glsl_for_origin(
+                    agent_theme,
+                    template,
+                    options.glsl_y_origin,
+                );
                 artifacts.insert(artifact::names::AGENTS_SHADER_GLSL, program.source)?;
                 agent_glsl = Some(join_relative(
                     &options.config_dir.join("generated"),
@@ -866,7 +883,9 @@ mod tests {
             assert!(!output.artifacts.contains("shaders/active.glsl"), "{profile}");
             assert!(!output.artifacts.contains("shaders/active.hlsl"), "{profile}");
             let ghostty = output.artifacts.get("ghostty.conf").unwrap();
-            assert!(!ghostty.contains("custom-shader"));
+            assert!(ghostty.contains("custom-shader =\n"), "{ghostty}");
+            assert!(ghostty.contains("custom-shader-animation = false\n"), "{ghostty}");
+            assert!(!ghostty.contains("active.glsl"), "{ghostty}");
             let payload = WtVisualPayload::from_json(output.artifacts.get("wt-visual.json").unwrap()).unwrap();
             assert!(payload
                 .defaults
@@ -879,9 +898,9 @@ mod tests {
     fn accessibility_removes_wallpaper_and_transparency() {
         let output = compile_at(RenderingProfile::Accessibility);
         let ghostty = output.artifacts.get("ghostty.conf").unwrap();
-        assert!(!ghostty.contains("background-image"));
-        assert!(!ghostty.contains("background-blur"));
-        assert!(ghostty.contains("background-opacity = 1.0000"));
+        assert!(ghostty.contains("background-image =\n"), "{ghostty}");
+        assert!(ghostty.contains("background-blur = false\n"), "{ghostty}");
+        assert!(ghostty.contains("background-opacity = 1.0000"), "{ghostty}");
     }
 
     #[test]
