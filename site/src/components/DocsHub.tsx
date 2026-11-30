@@ -24,7 +24,7 @@ interface DocsHubProps {
   onNavigate: (target: 'home' | 'download') => void;
 }
 
-const GITHUB_DOCS_BASE = 'https://github.com/nerv-base/kiseki-terminal/blob/v2/';
+const GITHUB_DOCS_BASE = 'https://github.com/nerv-base/kiseki-terminal/blob/main/';
 
 const CodeBlock: FC<{ code: string; lang: Lang }> = ({ code, lang }) => {
   const [copied, setCopied] = useState(false);
@@ -311,14 +311,14 @@ export const DocsHub: FC<DocsHubProps> = ({
                     <p className="text-xs leading-relaxed m-0" style={{ color: 'var(--k-text-muted)' }}>
                       {isZh ? (
                         <>
-                          macOS、Linux 与 Windows 脚本默认选取同一渠道的正式版，首个 v2 正式版发布前选取测试版。自定义目录请用安装器输出的路径在当前终端运行向导。安装脚本与 CLI 自动探测系统语言，可随时通过 <code className="font-k-mono">--lang zh|en</code> 或{' '}
+                          macOS、Linux 与 Windows 脚本默认安装同一 stable 渠道的正式版（也可通过 <code className="font-k-mono">KISEKI_CHANNEL=beta</code> 跟随测试版）。自定义目录请用安装器输出的路径在当前终端运行向导。安装脚本与 CLI 自动探测系统语言，可随时通过 <code className="font-k-mono">--lang zh|en</code> 或{' '}
                           <code className="font-k-mono">KISEKI_LANG=zh|en</code> 覆盖；也可设置{' '}
                           <code className="font-k-mono">KISEKI_MIRROR=cn</code> 或 <code className="font-k-mono">global</code> 手动选区。跳过字体下载传{' '}
                           <code className="font-k-mono">--skip-fonts</code> / <code className="font-k-mono">-SkipFonts</code>。
                         </>
                       ) : (
                         <>
-                          The macOS, Linux and Windows scripts all default to stable, using a prerelease until the first v2 stable release. For a custom directory, use the path printed by the installer in your current terminal. Installers and CLI auto-detect system language (override via{' '}
+                          The macOS, Linux and Windows scripts all default to the stable channel (set <code className="font-k-mono">KISEKI_CHANNEL=beta</code> to follow prereleases). For a custom directory, use the path printed by the installer in your current terminal. Installers and CLI auto-detect system language (override via{' '}
                           <code className="font-k-mono">--lang en|zh</code> or <code className="font-k-mono">KISEKI_LANG</code>). Force a mirror region with{' '}
                           <code className="font-k-mono">KISEKI_MIRROR=cn|global</code>, or skip fonts with{' '}
                           <code className="font-k-mono">--skip-fonts</code> / <code className="font-k-mono">-SkipFonts</code>.

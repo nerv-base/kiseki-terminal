@@ -63,7 +63,7 @@
 
 ### Standalone installers (recommended)
 
-Both installers verify SHA-256 checksums and use the same stable channel. Until the first v2 stable release, they install the latest v2 prerelease. Each installs the release’s tools and four core font families. Override the detected language with `--lang en|zh` / `-Lang en|zh` or `KISEKI_LANG`.
+Both installers verify SHA-256 checksums and default to the stable channel (set `KISEKI_CHANNEL=beta` to follow prereleases). Each installs the release’s tools and four core font families. Override the detected language with `--lang en|zh` / `-Lang en|zh` or `KISEKI_LANG`.
 
 ```bash
 # macOS / Linux

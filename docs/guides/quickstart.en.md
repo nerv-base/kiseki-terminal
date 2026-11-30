@@ -10,7 +10,7 @@
 
 ### Option 1: Standalone One-Line Installer (Recommended, Stable & Beta)
 
-The macOS/Linux and Windows scripts verify SHA-256 checksums and provision the selected release’s tools and four core font families. Both default to stable and select a prerelease until the first stable v2 release. Set `KISEKI_CHANNEL=beta` to follow prereleases or `KISEKI_VERSION` to pin a tag.
+The macOS/Linux and Windows scripts verify SHA-256 checksums and provision the selected release’s tools and four core font families. Both default to the stable channel; set `KISEKI_CHANNEL=beta` to follow prereleases or `KISEKI_VERSION` to pin a tag.
 
 ```bash
 # macOS / Linux

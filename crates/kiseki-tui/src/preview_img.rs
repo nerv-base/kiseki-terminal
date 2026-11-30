@@ -10,7 +10,7 @@ use std::io::{self, Cursor, IsTerminal, Write};
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -354,7 +354,7 @@ struct ReadyPreview {
 
 enum CacheEntry {
     Loading,
-    Ready(ReadyPreview),
+    Ready(Box<ReadyPreview>),
     Unavailable,
 }
 
@@ -495,26 +495,21 @@ impl PreviewImageManager {
             }
         }
 
-        loop {
-            match self.resp_rx.try_recv() {
-                Ok(reply) => {
-                    self.inflight = self.inflight.saturating_sub(1);
-                    let entry = match reply.image {
-                        Some(img) => {
-                            let side = self.picker.new_resize_protocol(img.clone());
-                            CacheEntry::Ready(ReadyPreview {
-                                image: img,
-                                side,
-                                lightbox: None,
-                            })
-                        }
-                        None => CacheEntry::Unavailable,
-                    };
-                    self.insert_entry(reply.source, entry);
-                    changed = true;
+        while let Ok(reply) = self.resp_rx.try_recv() {
+            self.inflight = self.inflight.saturating_sub(1);
+            let entry = match reply.image {
+                Some(img) => {
+                    let side = self.picker.new_resize_protocol(img.clone());
+                    CacheEntry::Ready(Box::new(ReadyPreview {
+                        image: img,
+                        side,
+                        lightbox: None,
+                    }))
                 }
-                Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
-            }
+                None => CacheEntry::Unavailable,
+            };
+            self.insert_entry(reply.source, entry);
+            changed = true;
         }
 
         changed

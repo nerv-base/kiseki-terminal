@@ -397,7 +397,7 @@ fn draw_picker(
     lightbox: bool,
     color_mode: TuiColorMode,
     tick: usize,
-    mut preview_mgr: Option<&mut PreviewImageManager>,
+    preview_mgr: Option<&mut PreviewImageManager>,
 ) {
     let area = frame.area();
     let lang = session.lang();
@@ -514,7 +514,7 @@ fn draw_picker(
             &swatch,
             &pal,
             tick,
-            preview_mgr.as_deref_mut(),
+            preview_mgr,
         );
         match session.tab() {
             PickerTab::Local => {
@@ -573,7 +573,7 @@ fn draw_brand_panel(
         .split(area);
 
     if has_ready_image {
-        if let (Some(mgr), Some(src)) = (preview_mgr.as_deref_mut(), preview_src.as_ref()) {
+        if let (Some(mgr), Some(src)) = (preview_mgr, preview_src.as_ref()) {
             let label = proto_label.unwrap_or("Preview");
             let preview_block = Block::default()
                 .borders(Borders::ALL)
@@ -810,7 +810,7 @@ fn draw_lightbox(
     swatch: &ThemeSwatch,
     pal: &SwatchColors,
     tick: usize,
-    mut preview_mgr: Option<&mut PreviewImageManager>,
+    preview_mgr: Option<&mut PreviewImageManager>,
 ) {
     let lang = session.lang();
     let modal_w = (area.width.saturating_mul(94) / 100).max(area.width.min(40));
@@ -929,7 +929,7 @@ fn draw_lightbox(
     let caption_area = rows[1];
     let preview_src = session.current_preview_source();
 
-    match (preview_mgr.as_deref_mut(), preview_src.as_ref()) {
+    match (preview_mgr, preview_src.as_ref()) {
         (Some(mgr), Some(src)) => match mgr.get_mut_for_slot(src, PreviewSlot::Lightbox) {
             PreviewLookup::Ready(proto) => {
                 if canvas.width >= 6 && canvas.height >= 4 {

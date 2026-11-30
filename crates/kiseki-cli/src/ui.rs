@@ -2634,7 +2634,7 @@ fn localize_adapter_note(note: &str, lang: Lang) -> String {
             "未找到 Ghostty 配置文件（运行 `kiseki init` 将自动创建并挂载）".to_string()
         }
         other if other.starts_with("opt-in Tier 2") => {
-            format!("可选 Tier 2 适配器（可通过 `--only` 或 `enabledAdapters` 启用）")
+            "可选 Tier 2 适配器（可通过 `--only` 或 `enabledAdapters` 启用）".to_string()
         }
         other => other.to_string(),
     }
@@ -2694,8 +2694,8 @@ pub(crate) fn shorten_home(path: &std::path::Path) -> String {
                 {
                     return format!("~{}", &raw_norm[home_norm.len()..]);
                 }
-            } else if raw.starts_with(home) {
-                return format!("~{}", &raw[home.len()..]);
+            } else if let Some(stripped) = raw.strip_prefix(home) {
+                return format!("~{stripped}");
             }
         }
     }

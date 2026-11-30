@@ -72,7 +72,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: v2
+          ref: main
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -130,7 +130,7 @@ jobs:
         if: steps.pins.outputs.changed == 'true'
         uses: peter-evans/create-pull-request@v7
         with:
-          base: v2
+          base: main
           branch: automation/dependency-pins
           delete-branch: true
           add-paths: crates/kiseki-platform/src/deps.rs

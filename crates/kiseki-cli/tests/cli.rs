@@ -335,7 +335,8 @@ fn dependencies_have_one_doctor_check_and_a_status_summary() {
     let sandbox = Sandbox::new();
     let deps = sandbox.json(&["deps", "--json"]);
     let tools = deps["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 8);
+    let expected_tools = if cfg!(windows) { 6 } else { 8 };
+    assert_eq!(tools.len(), expected_tools);
     let missing = tools
         .iter()
         .filter(|tool| tool["status"] == "missing")

@@ -10,7 +10,7 @@
 
 ### 方式一：一键安装脚本（推荐，正式版 & Beta 均可用）
 
-macOS / Linux 和 Windows 脚本都校验 SHA-256，并安装所选版本的工具与四族核心字体。默认使用 stable 渠道，首个 v2 正式版发布前选取测试版。可用 `KISEKI_CHANNEL=beta` 跟随测试版，或用 `KISEKI_VERSION` 指定发布标签。
+macOS / Linux 和 Windows 脚本都校验 SHA-256，并安装所选版本的工具与四族核心字体。默认使用 stable 正式版渠道，可用 `KISEKI_CHANNEL=beta` 跟随测试版，或用 `KISEKI_VERSION` 指定发布标签。
 
 ```bash
 # macOS / Linux

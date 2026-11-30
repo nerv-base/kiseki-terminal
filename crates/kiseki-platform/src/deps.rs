@@ -336,15 +336,11 @@ pub fn probe_all_cached(
 
 /// True when `tool` applies to the host OS (e.g. Zsh plugins are Unix-only).
 pub fn tool_applicable(tool: &ToolSpec, os: OsKind) -> bool {
-    if os == OsKind::Windows
+    !(os == OsKind::Windows
         && matches!(
             tool.id,
             "zsh-syntax-highlighting" | "zsh-autosuggestions"
-        )
-    {
-        return false;
-    }
-    true
+        ))
 }
 
 /// Localized variant of [`probe_all_cached`].
