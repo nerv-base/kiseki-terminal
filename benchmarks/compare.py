@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end CLI benchmark: Kiseki v2 (Rust) vs v1.1.0 (Python engine on `main`).
+"""End-to-end CLI benchmark: Kiseki v2 (Rust) vs v1.1.0 (pinned Python engine).
 
 Both implementations run against isolated homes, in the same terminal scope
 (`ghostty` only), doing the same user-visible work. Repeated runs alternate
@@ -33,6 +33,7 @@ WORK = REPO / "target" / "bench" / "e2e"
 GHOSTTY = "/Applications/Ghostty.app/Contents/MacOS"
 
 THEMES = ("nerv-eva", "kyoto-sakura")
+V1_REF = "v1.1.0"
 
 
 # --------------------------------------------------------------------- setup
@@ -44,14 +45,23 @@ def prepare() -> None:
     if not V2_BIN.is_file():
         sys.exit(f"missing {V2_BIN}; run `cargo build --release -p kiseki-cli` first")
 
-    if not (V1_TREE / "scripts" / "kiseki-engine.py").is_file():
+    ref_marker = V1_TREE / ".kiseki-v1-ref"
+    cached_ref = ref_marker.read_text(encoding="utf-8").strip() if ref_marker.is_file() else ""
+    if not (V1_TREE / "scripts" / "kiseki-engine.py").is_file() or cached_ref != V1_REF:
+        shutil.rmtree(V1_TREE, ignore_errors=True)
         V1_TREE.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            "git archive main | tar -x -C " + str(V1_TREE),
-            shell=True,
-            cwd=REPO,
-            check=True,
-        )
+        archive = REPO / "target" / "bench" / "v1.tar"
+        archive.parent.mkdir(parents=True, exist_ok=True)
+        with archive.open("wb") as output:
+            subprocess.run(
+                ["git", "archive", "--format=tar", "--output", "-", V1_REF],
+                cwd=REPO,
+                stdout=output,
+                check=True,
+            )
+        subprocess.run(["tar", "-xf", str(archive), "-C", str(V1_TREE)], check=True)
+        archive.unlink(missing_ok=True)
+        ref_marker.write_text(V1_REF + "\n", encoding="utf-8")
 
     for sub in ("home", "v1root", "v2home"):
         shutil.rmtree(WORK / sub, ignore_errors=True)

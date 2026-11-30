@@ -16,7 +16,14 @@ pub type EnvSnapshot = BTreeMap<String, String>;
 
 /// Captures the real process environment.
 pub fn capture_env() -> EnvSnapshot {
-    std::env::vars().collect()
+    std::env::vars_os()
+        .map(|(key, value)| {
+            let key = key.to_string_lossy().into_owned();
+            #[cfg(windows)]
+            let key = key.to_ascii_uppercase();
+            (key, value.to_string_lossy().into_owned())
+        })
+        .collect()
 }
 
 /// Detects the system display language from standard locale environment

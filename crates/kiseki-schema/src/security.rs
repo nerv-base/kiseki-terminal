@@ -50,6 +50,24 @@ pub fn validate_relative_path(raw: &str) -> Result<(), String> {
             return Err(format!("path contains disallowed character {ch:?}"));
         }
     }
+    for segment in raw.split('/') {
+        if segment.ends_with('.') {
+            return Err(format!(
+                "path segment {segment:?} must not end with a dot (Windows portability)"
+            ));
+        }
+        let stem = segment.split('.').next().unwrap_or_default().to_ascii_lowercase();
+        let reserved = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
+            || stem
+                .strip_prefix("com")
+                .or_else(|| stem.strip_prefix("lpt"))
+                .is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"));
+        if reserved {
+            return Err(format!(
+                "path segment {segment:?} uses a reserved Windows device name"
+            ));
+        }
+    }
     // Defence in depth: the structural check above is authoritative, but a
     // normalized path must also stay inside the pack root.
     let path = Path::new(raw);
@@ -268,6 +286,21 @@ mod tests {
         ] {
             assert!(validate_relative_path(path).is_ok(), "{path} should pass");
         }
+    }
+
+    #[test]
+    fn rejects_windows_reserved_names_and_trailing_dots() {
+        for path in [
+            "assets/CON.png",
+            "assets/nul.txt",
+            "assets/COM1.json",
+            "shaders/lpt9.glsl",
+            "assets/wallpaper.",
+        ] {
+            assert!(validate_relative_path(path).is_err(), "{path} must be rejected");
+        }
+        assert!(validate_relative_path("assets/console.png").is_ok());
+        assert!(validate_relative_path("assets/com10.png").is_ok());
     }
 
     #[test]

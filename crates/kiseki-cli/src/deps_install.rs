@@ -48,6 +48,12 @@ const MAX_SINGLE_EXTRACTED_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_TOTAL_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
 const ZERO_SHA256: &str =
     "0000000000000000000000000000000000000000000000000000000000000000";
+const FONT_OFL_LICENSES: &[(&str, &str)] = &[
+    ("jetbrains-mono-nf", "OFL-JetBrainsMono.txt"),
+    ("departure-mono-nf", "OFL-DepartureMono.txt"),
+    ("maple-mono-nf-cn", "OFL-MapleMono.txt"),
+    ("fusion-pixel-12-zh", "OFL-FusionPixel.txt"),
+];
 
 /// Configuration for running the parallel dependency installer.
 #[derive(Debug, Clone)]
@@ -882,10 +888,20 @@ pub fn install_dependencies(
             .any(|i| (i.kind == "font" || i.kind == "font-raw") && i.status != "failed");
 
     if any_font_ready {
-        let ofl_dest = vendor_root.join("licenses").join("OFL-JetBrainsMono.txt");
-        if !ofl_dest.is_file() {
-            let _ = download_ofl_license(&mirrors, &ofl_dest, timeouts);
-        }
+        let font_ids: BTreeSet<String> = items
+            .iter()
+            .filter(|item| {
+                (item.kind == "font" || item.kind == "font-raw") && item.status != "failed"
+            })
+            .map(|item| item.id.clone())
+            .collect();
+        warnings.extend(download_font_ofl_licenses(
+            &mirrors,
+            &vendor_root.join("licenses"),
+            &font_ids,
+            timeouts,
+            lang,
+        ));
     }
 
     let mut fonts_changed = installed_font_files.iter().any(|file| file.written_on_disk);
@@ -2531,18 +2547,67 @@ fn write_font_zip_receipt(
     atomic_install_file(&tmp, &dest, false)
 }
 
+fn font_ofl_license_name(font_id: &str) -> Option<&'static str> {
+    FONT_OFL_LICENSES
+        .iter()
+        .find_map(|(id, name)| (*id == font_id).then_some(*name))
+}
+
+fn download_font_ofl_licenses(
+    mirrors: &[String],
+    dest_dir: &Path,
+    font_ids: &BTreeSet<String>,
+    timeouts: IoTimeouts,
+    lang: Lang,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    for font_id in font_ids {
+        let Some(name) = font_ofl_license_name(font_id) else {
+            warnings.push(format!(
+                "{}{font_id}",
+                lang.pick(
+                    "字体缺少 OFL 许可证元数据：",
+                    "Font is missing OFL license metadata: ",
+                )
+            ));
+            continue;
+        };
+        let dest = dest_dir.join(name);
+        if dest.is_file() {
+            continue;
+        }
+        if let Err(error) = download_ofl_license(mirrors, &dest, timeouts) {
+            warnings.push(format!(
+                "{}{font_id} ({name}): {error}",
+                lang.pick(
+                    "无法下载字体许可证：",
+                    "Could not download font license: ",
+                )
+            ));
+        }
+    }
+    warnings
+}
+
 fn download_ofl_license(mirrors: &[String], dest: &Path, timeouts: IoTimeouts) -> Result<()> {
     let agent = timeouts.meta_agent();
+    let name = dest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| KisekiError::other("invalid OFL license filename"))?;
     for origin in mirrors {
-        let url = format!("{origin}/deps/licenses/OFL-JetBrainsMono.txt");
+        let url = format!("{origin}/deps/licenses/{name}");
         if let Ok(bytes) = fetch_small_bytes(&agent, &url, MAX_LICENSE_BYTES) {
             if !bytes.is_empty() {
                 if let Some(parent) = dest.parent() {
-                    let _ = fs::create_dir_all(parent);
+                    fs::create_dir_all(parent)
+                        .map_err(|error| KisekiError::io(parent, error))?;
                 }
                 let tmp = dest.with_extension("txt.tmp");
-                if fs::write(&tmp, &bytes).is_ok() {
-                    let _ = replace_file(&tmp, dest);
+                fs::write(&tmp, &bytes).map_err(|error| KisekiError::io(&tmp, error))?;
+                if let Err(error) = replace_file(&tmp, dest) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(error);
                 }
                 return Ok(());
             }
@@ -3658,6 +3723,17 @@ fn truncate_ascii_or_chars(s: &str, max_chars: usize) -> String {
 mod tests {
     use super::*;
     use kiseki_platform::MockPlatform;
+
+    #[test]
+    fn every_bundled_font_has_an_ofl_license_mapping() {
+        for font in deps::FONTS {
+            assert!(
+                font_ofl_license_name(font.id).is_some(),
+                "missing OFL license mapping for {}",
+                font.id
+            );
+        }
+    }
 
     #[test]
     fn parses_deps_tsv_metadata_and_rows() {

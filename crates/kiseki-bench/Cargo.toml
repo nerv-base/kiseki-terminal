@@ -23,6 +23,3 @@ kiseki-state.workspace = true
 kiseki-pkg.workspace = true
 kiseki-tx.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true

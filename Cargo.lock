@@ -1002,7 +1002,6 @@ dependencies = [
  "kiseki-tx",
  "kiseki-types",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -1055,7 +1054,6 @@ dependencies = [
  "flate2",
  "kiseki-pkg",
  "kiseki-platform",
- "kiseki-schema",
  "kiseki-state",
  "kiseki-types",
  "serde",
@@ -1090,7 +1088,6 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
- "sha2 0.11.2",
  "tempfile",
  "ttf-parser",
  "windows-sys 0.61.2",
@@ -1103,7 +1100,6 @@ dependencies = [
  "kiseki-types",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -1113,10 +1109,8 @@ dependencies = [
  "kiseki-schema",
  "kiseki-types",
  "naga",
- "regex",
  "serde",
  "serde_json",
- "tempfile",
 ]
 
 [[package]]
@@ -1137,7 +1131,6 @@ version = "2.0.0"
 dependencies = [
  "crossterm",
  "image",
- "kiseki-schema",
  "kiseki-types",
  "ratatui",
  "ratatui-image",
@@ -1167,7 +1160,6 @@ dependencies = [
  "bitflags 2.13.2",
  "serde",
  "serde_json",
- "tempfile",
  "thiserror 2.0.21",
 ]
 

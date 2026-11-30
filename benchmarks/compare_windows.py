@@ -43,6 +43,7 @@ RESULTS = REPO / "benchmarks" / "results"
 PS_SCRIPTS = REPO / "benchmarks" / "windows"
 
 THEMES = ("nerv-eva", "kyoto-sakura")
+V1_REF = "v1.1.0"
 WT_PACKAGE = "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
 
 
@@ -79,18 +80,22 @@ def prepare() -> None:
         sys.exit("compare_windows.py only runs on Windows")
     if not V2_BIN.is_file():
         sys.exit(f"missing {V2_BIN}; run `cargo build --release -p kiseki-cli` first")
-    if not (V1_TREE / "scripts" / "switch-theme.ps1").is_file():
-        print(f"extracting v1.1.0 tree into {V1_TREE} ...")
+    ref_marker = V1_TREE / ".kiseki-v1-ref"
+    cached_ref = ref_marker.read_text(encoding="utf-8").strip() if ref_marker.is_file() else ""
+    if not (V1_TREE / "scripts" / "switch-theme.ps1").is_file() or cached_ref != V1_REF:
+        print(f"extracting {V1_REF} tree into {V1_TREE} ...")
+        shutil.rmtree(V1_TREE, ignore_errors=True)
         V1_TREE.mkdir(parents=True, exist_ok=True)
         archive = WORK / "v1.tar"
         archive.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run(
-            ["git", "archive", "--format=tar", "--output", str(archive), "main"],
+            ["git", "archive", "--format=tar", "--output", str(archive), V1_REF],
             cwd=REPO,
             check=True,
         )
         subprocess.run(["tar", "-xf", str(archive), "-C", str(V1_TREE)], check=True)
         archive.unlink(missing_ok=True)
+        ref_marker.write_text(V1_REF + "\n", encoding="utf-8")
 
     reset_v2_environment()
 

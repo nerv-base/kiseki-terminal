@@ -53,14 +53,15 @@ v2 主题包本身**不携带** `prompt.omp.json` / `fastfetch.jsonc`——二�
 
 后两者被视为有能力自行解决的用户。这不构成静默降级：第 4 节的诊断与能力清单会在 `init` / `doctor` / `status` / `deps` 四处明确报告缺失项，且内置的 zsh 插件保证这两个渠道**仍然拥有语法高亮与自动建议**。
 
-### 2.1 为什么不由 `kiseki` 自己安装
+### 2.1 渠道边界与共享 Rust 安装器
 
-`deps install` 在渠道分流后**没有剩余用户**：
+`kiseki deps install` 是安装器与手动修复共用的 Rust 依赖供给实现：
 
-- Homebrew / 安装器渠道已由各自机制覆盖
-- binstall / 源码构建渠道明确不处理
+- 独立安装器 Stage 1 只负责下载、校验并安装 `kiseki` 本体；Stage 2 调用 `kiseki deps install`，复用同一份清单解析、并发下载、断点续传、SHA-256 校验、receipt 与平台字体注册逻辑。
+- Homebrew 通过 formula 的 `depends_on` 提供工具；字体仍由用户运行 `kiseki deps install --only-fonts` 安装到当前用户目录。
+- binstall / 源码构建渠道不做静默供给，但 `doctor` / `status` / `deps` 会明确报告缺失项，用户可显式运行 `kiseki deps install` 修复。
 
-唯一残留场景是"vendor 副本下载失败或被误删 → 重试"，而重试需要网络。`scripts/install.sh` 已经是幂等的且自带 SHA-256 校验，在 Rust 侧复刻一套下载逻辑属于重复实现，还会破坏"零网络"这一既有架构属性（当前 workspace 不含任何 HTTP 客户端依赖）。
+这里的“零网络”约束适用于**日常核心路径**（主题切换、编译、Shell hook、状态读取），不是禁止显式安装/更新命令。HTTP 客户端仅用于 `deps install`、自更新与 Gallery 等显式网络操作，不进入普通 `kiseki use` 热路径。
 
 ---
 

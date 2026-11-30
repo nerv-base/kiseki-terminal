@@ -37,7 +37,6 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace
       - name: Run clippy
-        if: matrix.os == 'ubuntu-latest'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
   packaging-checks:

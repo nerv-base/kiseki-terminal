@@ -11,9 +11,5 @@ authors.workspace = true
 kiseki-types.workspace = true
 kiseki-schema.workspace = true
 naga.workspace = true
-regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true

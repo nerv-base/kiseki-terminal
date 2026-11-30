@@ -6,6 +6,7 @@
 //! tab. Routine theme switching remains 100% offline.
 
 use std::io::Read;
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -77,6 +78,13 @@ pub struct UpdateOutcome {
     pub note: Option<String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryFetchPolicy {
+    RemoteHttpsOnly,
+    LoopbackHttp,
+    LocalFiles,
+}
+
 /// Synchronous Kiseki Gallery client.
 #[derive(Debug, Clone)]
 pub struct GalleryClient {
@@ -85,6 +93,7 @@ pub struct GalleryClient {
     cache_dir: PathBuf,
     cache_ttl_secs: u64,
     timeout_secs: u64,
+    entry_fetch_policy: EntryFetchPolicy,
 }
 
 impl GalleryClient {
@@ -98,8 +107,20 @@ impl GalleryClient {
         } else {
             config.sources.clone()
         };
+        let entry_fetch_policy = if !sources.is_empty()
+            && sources
+                .iter()
+                .all(|source| !source.starts_with("http://") && !source.starts_with("https://"))
+        {
+            EntryFetchPolicy::LocalFiles
+        } else if !sources.is_empty() && sources.iter().all(|source| is_loopback_http_url(source)) {
+            EntryFetchPolicy::LoopbackHttp
+        } else {
+            EntryFetchPolicy::RemoteHttpsOnly
+        };
         Self {
             sources,
+            entry_fetch_policy,
             github_proxy: config
                 .github_proxy
                 .as_deref()
@@ -349,7 +370,7 @@ impl GalleryClient {
             }
         }
 
-        let FetchOutcome::Body { bytes, .. } = self.fetch_bounded(url, MAX_THUMB_BYTES, None)?
+        let FetchOutcome::Body { bytes, .. } = self.fetch_remote_bounded(url, MAX_THUMB_BYTES, None)?
         else {
             return Err(KisekiError::other("unexpected empty thumbnail response"));
         };
@@ -754,7 +775,7 @@ impl GalleryClient {
 
         let mut errors = Vec::new();
         for url in urls {
-            match self.fetch_bounded(&url, MAX_BYTES, None) {
+            match self.fetch_remote_bounded(&url, MAX_BYTES, None) {
                 Ok(FetchOutcome::Body { bytes, .. }) => return Ok(bytes),
                 Ok(FetchOutcome::NotModified) => {
                     errors.push(format!("{url}: unexpected 304"));
@@ -789,6 +810,7 @@ impl GalleryClient {
         max_bytes: u64,
         etag: Option<&str>,
     ) -> Result<FetchOutcome> {
+        validate_fetch_location(location, EntryFetchPolicy::LocalFiles)?;
         if let Some(path) = location.strip_prefix("file://") {
             let bytes = read_file_bounded(Path::new(path), max_bytes)?;
             return Ok(FetchOutcome::Body { bytes, etag: None });
@@ -801,6 +823,7 @@ impl GalleryClient {
         let config = ureq::Agent::config_builder()
             .timeout_global(Some(Duration::from_secs(self.timeout_secs)))
             .http_status_as_error(false)
+            .https_only(location.starts_with("https://"))
             .build();
         let agent: ureq::Agent = config.into();
 
@@ -846,11 +869,56 @@ impl GalleryClient {
             etag: resp_etag,
         })
     }
+
+    fn fetch_remote_bounded(
+        &self,
+        location: &str,
+        max_bytes: u64,
+        etag: Option<&str>,
+    ) -> Result<FetchOutcome> {
+        validate_fetch_location(location, self.entry_fetch_policy)?;
+        self.fetch_bounded(location, max_bytes, etag)
+    }
 }
 
 enum FetchOutcome {
     NotModified,
     Body { bytes: Vec<u8>, etag: Option<String> },
+}
+
+fn validate_fetch_location(location: &str, policy: EntryFetchPolicy) -> Result<()> {
+    if location.starts_with("https://") {
+        return Ok(());
+    }
+    if location.starts_with("http://") {
+        if policy != EntryFetchPolicy::RemoteHttpsOnly && is_loopback_http_url(location) {
+            return Ok(());
+        }
+        return Err(KisekiError::other(format!(
+            "insecure gallery URL is not allowed: {location}"
+        )));
+    }
+    if policy == EntryFetchPolicy::LocalFiles {
+        return Ok(());
+    }
+    Err(KisekiError::other(format!(
+        "remote gallery entries may not reference local files: {location}"
+    )))
+}
+
+fn is_loopback_http_url(location: &str) -> bool {
+    let Some(rest) = location.strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host_port = authority.rsplit('@').next().unwrap_or_default();
+    let host = if let Some(rest) = host_port.strip_prefix('[') {
+        rest.split(']').next().unwrap_or_default()
+    } else {
+        host_port.split(':').next().unwrap_or_default()
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
 }
 
 fn read_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
@@ -869,8 +937,15 @@ fn read_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
 }
 
 fn derive_sibling_url(index_url: &str, sibling: &str) -> String {
-    match index_url.rsplit_once('/') {
-        Some((prefix, _)) => format!("{prefix}/{sibling}"),
+    if index_url.contains("://") {
+        return match index_url.rsplit_once('/') {
+            Some((prefix, _)) => format!("{prefix}/{sibling}"),
+            None => sibling.to_string(),
+        };
+    }
+    let trimmed = index_url.trim_end_matches(['/', '\\']);
+    match trimmed.rfind(['/', '\\']) {
+        Some(index) => format!("{}/{sibling}", trimmed[..index].replace('\\', "/")),
         None => sibling.to_string(),
     }
 }
@@ -928,5 +1003,34 @@ fn prune_thumb_cache(dir: &Path, max_bytes: u64) {
         if std::fs::remove_file(&path).is_ok() {
             total = total.saturating_sub(len);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sibling_paths_handle_urls_and_windows_paths() {
+        assert_eq!(
+            derive_sibling_url("https://example.test/gallery/index.json", "updates.json"),
+            "https://example.test/gallery/updates.json"
+        );
+        assert_eq!(
+            derive_sibling_url(r"C:\Users\alice\gallery\index.json", "updates.json"),
+            "C:/Users/alice/gallery/updates.json"
+        );
+        assert_eq!(derive_sibling_url("index.json", "updates.json"), "updates.json");
+    }
+
+    #[test]
+    fn remote_urls_reject_local_files_and_plaintext_http() {
+        assert!(validate_fetch_location("file:///etc/passwd", EntryFetchPolicy::RemoteHttpsOnly).is_err());
+        assert!(validate_fetch_location("/etc/passwd", EntryFetchPolicy::RemoteHttpsOnly).is_err());
+        assert!(validate_fetch_location("http://example.test/theme.tar.gz", EntryFetchPolicy::RemoteHttpsOnly).is_err());
+        assert!(validate_fetch_location("http://127.0.0.1:8080/theme.tar.gz", EntryFetchPolicy::RemoteHttpsOnly).is_err());
+        assert!(validate_fetch_location("http://127.0.0.1:8080/theme.tar.gz", EntryFetchPolicy::LoopbackHttp).is_ok());
+        assert!(validate_fetch_location("file:///tmp/theme.tar.gz", EntryFetchPolicy::LocalFiles).is_ok());
+        assert!(validate_fetch_location("https://example.test/theme.tar.gz", EntryFetchPolicy::RemoteHttpsOnly).is_ok());
     }
 }

@@ -276,6 +276,7 @@ pub(crate) fn validate_theme_dir_with_assets(
     // --- 1. Structural pass: listing only, nothing is opened ----------------
     let mut listing = Vec::new();
     let mut regular: BTreeSet<String> = BTreeSet::new();
+    let mut regular_casefolded: BTreeSet<String> = BTreeSet::new();
     let mut sizes: BTreeMap<String, u64> = BTreeMap::new();
     for file in &files {
         if file.is_symlink {
@@ -306,6 +307,15 @@ pub(crate) fn validate_theme_dir_with_assets(
         }
         match allowed_file(&file.relative) {
             Ok(()) => {
+                if !regular_casefolded.insert(file.relative.to_ascii_lowercase()) {
+                    validation.diagnostics.push(Diagnostic::error(
+                        "security.case-collision",
+                        format!(
+                            "theme pack contains case-insensitive duplicate path: {}",
+                            file.relative
+                        ),
+                    ).with_hint("rename files so the pack is portable to case-insensitive filesystems"));
+                }
                 regular.insert(file.relative.clone());
             }
             Err(reason) => validation.diagnostics.push(Diagnostic::error(
@@ -1278,9 +1288,28 @@ mod tests {
             "scripts/setup.zsh",
             "../escape.png",
             "assets/../../escape.png",
+            "assets/CON.png",
+            "assets/wallpaper.",
         ] {
             assert!(allowed_file(rejected).is_err(), "{rejected} must be rejected");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn case_insensitive_duplicate_paths_are_rejected() {
+        let pack = copy_nerv_eva();
+        std::fs::copy(
+            pack.path().join("assets/wallpaper.png"),
+            pack.path().join("assets/Wallpaper.png"),
+        )
+        .unwrap();
+        let validation = validate_theme_dir(pack.path()).unwrap();
+        assert!(validation
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "security.case-collision" && diagnostic.is_fatal()));
+        pack.close();
     }
 
     #[test]

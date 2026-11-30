@@ -238,9 +238,10 @@ impl Platform for SystemPlatform {
                 let candidate = Path::new(program);
                 return is_executable(candidate).then(|| candidate.to_path_buf());
             }
+            let path = self.env_var("PATH");
+            let pathext = self.env_var("PATHEXT");
             let index = self.which_index.get_or_init(|| {
-                self.env_var("PATH")
-                    .map(|path| build_which_index(&path))
+                path.map(|path| build_which_index(&path, pathext.as_deref()))
                     .unwrap_or_default()
             });
             return index.get(&program.to_ascii_lowercase()).cloned();
@@ -536,7 +537,7 @@ fn is_executable(path: &Path) -> bool {
 /// in one command. Probing each one with its own directory walk costs several
 /// milliseconds per adapter; scanning each `PATH` directory once removes that
 /// repeated work.
-fn build_which_index(path_env: &str) -> HashMap<String, PathBuf> {
+fn build_which_index(path_env: &str, pathext: Option<&str>) -> HashMap<String, PathBuf> {
     let mut index = HashMap::new();
     for raw_dir in path_env.split(if cfg!(windows) { ';' } else { ':' }) {
         let dir = raw_dir.trim().trim_matches('"');
@@ -546,7 +547,7 @@ fn build_which_index(path_env: &str) -> HashMap<String, PathBuf> {
         let Ok(entries) = fs::read_dir(dir) else {
             continue;
         };
-        let mut local: HashMap<String, (u8, PathBuf)> = HashMap::new();
+        let mut local: HashMap<String, (u16, PathBuf)> = HashMap::new();
         for entry in entries.flatten() {
             let Ok(file_type) = entry.file_type() else {
                 continue;
@@ -574,12 +575,8 @@ fn build_which_index(path_env: &str) -> HashMap<String, PathBuf> {
             // A query that already carries an extension (for example
             // `tool.ps1`) resolves by exact filename.
             index.entry(file_name.clone()).or_insert_with(|| path.clone());
-            let rank = match extension {
-                "exe" => 0,
-                "com" => 1,
-                "cmd" => 2,
-                "bat" => 3,
-                _ => continue,
+            let Some(rank) = windows_extension_rank(extension, pathext) else {
+                continue;
             };
             match local.get(stem) {
                 Some((current, _)) if *current <= rank => {}
@@ -593,6 +590,27 @@ fn build_which_index(path_env: &str) -> HashMap<String, PathBuf> {
         }
     }
     index
+}
+
+fn windows_extension_rank(extension: &str, pathext: Option<&str>) -> Option<u16> {
+    let configured = pathext
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(".COM;.EXE;.BAT;.CMD");
+    let mut rank = 0u16;
+    for candidate in configured.split(';') {
+        let candidate = candidate
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase();
+        if matches!(candidate.as_str(), "exe" | "com" | "bat" | "cmd") {
+            if candidate == extension {
+                return Some(rank);
+            }
+            rank += 1;
+        }
+    }
+    None
 }
 
 /// A platform backed by a real temporary directory that records every command.
@@ -939,6 +957,7 @@ mod tests {
         let second = dir.path().join("second");
         fs::create_dir(&first).unwrap();
         fs::create_dir(&second).unwrap();
+        fs::write(first.join("foo.com"), b"").unwrap();
         fs::write(first.join("foo.exe"), b"").unwrap();
         fs::write(first.join("foo.cmd"), b"").unwrap();
         fs::write(first.join("bar.ps1"), b"").unwrap();
@@ -947,14 +966,30 @@ mod tests {
         fs::write(second.join("only-second.exe"), b"").unwrap();
 
         let path_env = format!("{};{}", first.display(), second.display());
-        let index = build_which_index(&path_env);
-        assert_eq!(index.get("foo"), Some(&first.join("foo.exe")));
+        let index = build_which_index(&path_env, None);
+        assert_eq!(index.get("foo"), Some(&first.join("foo.com")));
         assert_eq!(index.get("foo.cmd"), Some(&first.join("foo.cmd")));
         assert_eq!(index.get("bar.ps1"), Some(&first.join("bar.ps1")));
         assert_eq!(index.get("barefile"), None);
         assert_eq!(
             index.get("only-second"),
             Some(&second.join("only-second.exe"))
+        );
+    }
+
+    #[test]
+    fn windows_extension_order_respects_pathext() {
+        assert_eq!(windows_extension_rank("com", None), Some(0));
+        assert_eq!(windows_extension_rank("exe", None), Some(1));
+        assert_eq!(windows_extension_rank("bat", None), Some(2));
+        assert_eq!(windows_extension_rank("cmd", None), Some(3));
+        assert_eq!(
+            windows_extension_rank("exe", Some(".EXE;.COM;.CMD;.BAT")),
+            Some(0)
+        );
+        assert_eq!(
+            windows_extension_rank("com", Some(".EXE;.COM;.CMD;.BAT")),
+            Some(1)
         );
     }
 

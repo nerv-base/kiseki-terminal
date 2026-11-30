@@ -37,7 +37,7 @@
 | :--- | :--- | :--- | :--- |
 | **Tier 1（自动挂载）** | 终端模拟器 | **Ghostty** · **Windows Terminal** · **Kitty** · **WezTerm** · **iTerm2** · **Alacritty** · **Apple Terminal**（按需） | 外部 `include` / JSONC 保留注释补丁 / `pcall(dofile)` / Parent Profile 继承（Apple Terminal 仅在当前会话或 `--only` 时同步） |
 | **Tier 1（自动挂载）** | Shell | **Zsh** · **Bash** · **Fish** · **PowerShell 5.1 / 7** | 单块标记锚点 + 零 fork `state.gen` 热同步钩子 |
-| **Tier 1（自动生成）** | Prompt & 信息卡 | **Oh My Posh** · **Starship**（配色片段） · **Fastfetch** | 零命令段声明式配置（5 套内置预设），检测到用户自建 Prompt 时显式保护 |
+| **Tier 1（自动生成）** | Prompt & 信息卡 | **Oh My Posh** · **Starship**（配色片段） · **Fastfetch** | 零命令段声明式配置（6 套内置预设），检测到用户自建 Prompt 时显式保护 |
 | **Coding Agents（双槽位多选）** | Coding Agent TUI | **Claude Code** · **OpenCode** · **Codex CLI**（`.tmTheme`） · **Pi Coding Agent** · **Gemini CLI**（无损 JSONC 补丁） · **Charm Crush** · **Antigravity CLI (`agy`)**（终端色板透传） | 自动探测 + Ratatui 空格多选持久化 `agentTargets`，原生 Drop-in 主题与透底合成，可选同屏 `Kiseki Agent` 终端 Profile |
 | **Tier 2（编译产物 + `--only` Opt-In）** | 编辑器 / 复用器 / 工具 | **Neovim** · **Vim** · **Helix** · **tmux** · **Zellij** · **bat**（原生 `.tmTheme`） · **git-delta** · **lazygit** · **btop**（外加 **fzf** / **eza** 环境变量） | 每次切主题自动输出到 `generated/`；传 `--only <id>` 或配置 `enabledAdapters` 时才写入宿主 `themes/`/`colors/` 或 `tmux.conf` |
 

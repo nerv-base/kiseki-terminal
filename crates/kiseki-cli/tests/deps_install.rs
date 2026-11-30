@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Cursor, Read, Write};
+use std::io::{BufRead, BufReader, Cursor, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -1759,7 +1759,3 @@ fn deps_install_windows_locked_fonts_use_side_by_side_slot_and_cleanup() {
     assert!(slot_zip_face.is_file());
     assert!(slot_raw_face.is_file());
 }
-
-// Keep unused imports check clean across platforms.
-#[allow(dead_code)]
-fn _assert_path_helper(_p: &Path, _r: &mut dyn Read) {}

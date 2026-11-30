@@ -1018,10 +1018,19 @@ pub fn bash_init_script(config_dir: &Path, aliases: bool) -> String {
     out.push_str("  fi\n");
     out.push_str("  source \"$_KISEKI_CONFIG_DIR/generated/env.bash\"\n");
     out.push_str("fi\n");
-    out.push_str("case \";${PROMPT_COMMAND:-};\" in\n");
-    out.push_str("  *\";_kiseki_sync_hook;\"*) ;;\n");
-    out.push_str("  *) PROMPT_COMMAND=\"_kiseki_sync_hook${PROMPT_COMMAND:+;$PROMPT_COMMAND}\" ;;\n");
-    out.push_str("esac\n");
+    out.push_str("if [[ \"$(declare -p PROMPT_COMMAND 2>/dev/null || true)\" == \"declare -a\"* ]]; then\n");
+    out.push_str("  _kiseki_has_hook=0\n");
+    out.push_str("  for _kiseki_cmd in \"${PROMPT_COMMAND[@]}\"; do\n");
+    out.push_str("    if [[ \"$_kiseki_cmd\" == \"_kiseki_sync_hook\" ]]; then _kiseki_has_hook=1; break; fi\n");
+    out.push_str("  done\n");
+    out.push_str("  if [[ \"$_kiseki_has_hook\" == 0 ]]; then PROMPT_COMMAND=(_kiseki_sync_hook \"${PROMPT_COMMAND[@]}\"); fi\n");
+    out.push_str("  unset _kiseki_cmd _kiseki_has_hook\n");
+    out.push_str("else\n");
+    out.push_str("  case \";${PROMPT_COMMAND:-};\" in\n");
+    out.push_str("    *\";_kiseki_sync_hook;\"*) ;;\n");
+    out.push_str("    *) PROMPT_COMMAND=\"_kiseki_sync_hook${PROMPT_COMMAND:+;$PROMPT_COMMAND}\" ;;\n");
+    out.push_str("  esac\n");
+    out.push_str("fi\n");
     if aliases {
         out.push_str("alias theme='kiseki use'\n");
         out.push_str("alias themes='kiseki pick'\n");
@@ -1813,6 +1822,34 @@ mod tests {
         let output = run().unwrap();
         assert!(output.status.success(), "{:?}", output);
         assert_eq!(output.stdout, b"system\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn bash_hook_preserves_array_prompt_commands() {
+        use std::{io::ErrorKind, process::Command};
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = bash_init_script(dir.path(), false);
+        let probe = format!(
+            "PROMPT_COMMAND=('printf first' 'printf second')\n{script}\nprintf '%s\\n' \"${{#PROMPT_COMMAND[@]}}\" \"${{PROMPT_COMMAND[0]}}\" \"${{PROMPT_COMMAND[1]}}\" \"${{PROMPT_COMMAND[2]}}\"\n"
+        );
+        let output = match Command::new("bash")
+            .args(["--noprofile", "--norc", "-c", &probe])
+            .output()
+        {
+            Err(error) if error.kind() == ErrorKind::NotFound => return,
+            result => result.unwrap(),
+        };
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            "3\n_kiseki_sync_hook\nprintf first\nprintf second\n"
+        );
     }
 
     #[test]

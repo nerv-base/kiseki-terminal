@@ -816,11 +816,3 @@ fn ops_per_sec(ns: f64) -> String {
         format!("{ops:.0}")
     }
 }
-
-#[allow(dead_code)]
-fn parse_theme_pack(manifest: &str, tokens: &str) -> Option<ThemePack> {
-    Some(ThemePack {
-        manifest: serde_json::from_str(manifest).ok()?,
-        tokens: serde_json::from_str(tokens).ok()?,
-    })
-}

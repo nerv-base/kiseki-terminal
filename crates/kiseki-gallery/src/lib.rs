@@ -208,6 +208,29 @@ mod tests {
         assert!(
             extract_tar_gz_safely(&good_bytes, Some("0000"), None, None, dest2.path()).is_err()
         );
+
+        // 3. Case-insensitive duplicate paths must fail before one can shadow
+        // the other on Windows or macOS.
+        let encoder = GzEncoder::new(Vec::new(), Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+        for path in ["assets/Wallpaper.png", "assets/wallpaper.png"] {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(4);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, path, &b"fake"[..])
+                .unwrap();
+        }
+        let case_bytes = builder.into_inner().unwrap().finish().unwrap();
+        let dest3 = tempfile::tempdir().unwrap();
+        assert!(extract_tar_gz_safely(
+            &case_bytes,
+            None,
+            None,
+            None,
+            dest3.path()
+        )
+        .is_err());
     }
 
     #[test]
@@ -399,21 +422,43 @@ mod tests {
             "zzstar101/kiseki-theme-yanami-anna"
         );
 
-        // Thumbnail fetch caches local file bytes cleanly.
+        // Thumbnail fetch caches bytes cleanly. Stop the server after the first
+        // request so the second read can only succeed from the disk cache.
         let root = tempfile::tempdir().unwrap();
-        let thumb_src = root.path().join("sample.webp");
-        std::fs::write(&thumb_src, b"RIFFfakewebp").unwrap();
-        let client = GalleryClient::from_config(&GalleryConfig::default(), root.path().join("cache"));
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let source_url = format!("http://{}/index.json", listener.local_addr().unwrap());
+        let url = format!("http://{}/sample.webp", listener.local_addr().unwrap());
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 4096];
+            let _ = stream.read(&mut request);
+            let body = b"RIFFfakewebp";
+            let headers = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            stream.write_all(headers.as_bytes()).unwrap();
+            stream.write_all(body).unwrap();
+        });
+        let cfg = GalleryConfig {
+            sources: vec![source_url],
+            ..GalleryConfig::default()
+        };
+        let client = GalleryClient::from_config(&cfg, root.path().join("cache"));
         let bytes = client
-            .fetch_thumbnail_bytes("@zzstar101/yanami-anna", &format!("file://{}", thumb_src.display()))
+            .fetch_thumbnail_bytes("@zzstar101/yanami-anna", &url)
             .unwrap();
         assert_eq!(bytes, b"RIFFfakewebp");
-        // Removing source proves the second read is served straight from disk cache.
-        std::fs::remove_file(&thumb_src).unwrap();
+        server.join().unwrap();
         let cached = client
-            .fetch_thumbnail_bytes("@zzstar101/yanami-anna", &format!("file://{}", thumb_src.display()))
+            .fetch_thumbnail_bytes("@zzstar101/yanami-anna", &url)
             .unwrap();
         assert_eq!(cached, b"RIFFfakewebp");
+
+        // Remote index data must never turn into arbitrary local-file reads.
+        assert!(client
+            .fetch_thumbnail_bytes("@zzstar101/yanami-anna", "file:///etc/passwd")
+            .is_err());
     }
 
     #[test]

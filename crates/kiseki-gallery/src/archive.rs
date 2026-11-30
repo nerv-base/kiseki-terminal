@@ -88,6 +88,7 @@ pub fn extract_tar_gz_safely(
     let mut archive = tar::Archive::new(decoder);
     let mut extracted_files = 0usize;
     let mut extracted_bytes = 0u64;
+    let mut written_files = BTreeSet::new();
 
     let entries = archive
         .entries()
@@ -151,6 +152,13 @@ pub fn extract_tar_gz_safely(
 
         if rel_segments.is_empty() {
             continue;
+        }
+        let casefolded_path = rel_segments.join("/").to_ascii_lowercase();
+        if !written_files.insert(casefolded_path) {
+            return Err(KisekiError::unsafe_path(
+                raw_path.to_string_lossy(),
+                "archive contains case-insensitive duplicate file paths",
+            ));
         }
 
         extracted_files += 1;
