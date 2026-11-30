@@ -105,7 +105,11 @@ pub fn lint_contrast(palette: &PaletteTokens, syntax: Option<&SyntaxTokens>) -> 
     let base = palette.surfaces.base;
     let mut checks = Vec::new();
 
-    let mut push = |name: &str, foreground: Color, background: Color, minimum: f64, recommended: Option<f64>| {
+    let mut push = |name: &str,
+                    foreground: Color,
+                    background: Color,
+                    minimum: f64,
+                    recommended: Option<f64>| {
         checks.push(ContrastCheck {
             name: name.to_string(),
             foreground,
@@ -181,7 +185,11 @@ pub fn lint_agent_contrast(
 ) -> ContrastReport {
     let base = palette.surfaces.base;
     let mut checks = Vec::new();
-    let mut push = |name: &str, foreground: Color, background: Color, minimum: f64, recommended: Option<f64>| {
+    let mut push = |name: &str,
+                    foreground: Color,
+                    background: Color,
+                    minimum: f64,
+                    recommended: Option<f64>| {
         checks.push(ContrastCheck {
             name: name.to_string(),
             foreground,
@@ -304,12 +312,18 @@ mod tests {
     #[test]
     fn low_contrast_primary_text_is_fatal() {
         let mut tokens = nerv_eva_tokens();
-        tokens.palette.text.primary = tokens.palette.surfaces.base.mix_oklch(kiseki_types::Color::WHITE, 0.2);
+        tokens.palette.text.primary = tokens
+            .palette
+            .surfaces
+            .base
+            .mix_oklch(kiseki_types::Color::WHITE, 0.2);
         let report = lint_contrast(&tokens.palette, None);
         assert!(!report.is_compliant());
         let diagnostics = report.to_diagnostics();
         assert!(diagnostics.has_fatal());
-        assert!(diagnostics.iter().any(|d| d.message.contains("text.primary")));
+        assert!(diagnostics
+            .iter()
+            .any(|d| d.message.contains("text.primary")));
     }
 
     #[test]
@@ -323,6 +337,8 @@ mod tests {
         assert!(!muted.meets_recommended());
         let diagnostics = report.to_diagnostics();
         assert!(!diagnostics.has_fatal());
-        assert!(diagnostics.iter().any(|d| d.code == "wcag.contrast.recommended"));
+        assert!(diagnostics
+            .iter()
+            .any(|d| d.code == "wcag.contrast.recommended"));
     }
 }

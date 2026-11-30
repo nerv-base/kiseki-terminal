@@ -76,7 +76,9 @@ impl ThemeEntry {
         source: ThemeSource,
         root: Option<PathBuf>,
     ) -> Self {
-        let preview_path = root.as_ref().and_then(|dir| resolve_preview_file(dir, manifest));
+        let preview_path = root
+            .as_ref()
+            .and_then(|dir| resolve_preview_file(dir, manifest));
         Self {
             id: effective_id,
             name: manifest.name.clone(),
@@ -89,7 +91,11 @@ impl ThemeEntry {
             root,
             tagline: manifest.subtitle.clone(),
             tagline_i18n: manifest.subtitle_i18n.clone().unwrap_or_default(),
-            layers: manifest.layers.iter().map(|layer| layer.as_str().to_string()).collect(),
+            layers: manifest
+                .layers
+                .iter()
+                .map(|layer| layer.as_str().to_string())
+                .collect(),
             preview_path,
         }
     }
@@ -110,7 +116,10 @@ impl ThemeEntry {
 fn resolve_preview_file(dir: &Path, manifest: &ThemeManifest) -> Option<PathBuf> {
     let candidates = [
         manifest.preview.as_deref(),
-        manifest.previews.as_ref().and_then(|p| p.terminal.as_deref()),
+        manifest
+            .previews
+            .as_ref()
+            .and_then(|p| p.terminal.as_deref()),
         manifest.previews.as_ref().and_then(|p| p.agent.as_deref()),
         Some("previews/preview.png"),
     ];
@@ -182,7 +191,9 @@ impl ThemeLibrary {
             .read_to_string(&versions_path)?
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
-        if versions.get(theme.id).is_some_and(|version| version == theme.version)
+        if versions
+            .get(theme.id)
+            .is_some_and(|version| version == theme.version)
             && target.join("manifest.json").exists()
         {
             return Ok(false);
@@ -191,7 +202,11 @@ impl ThemeLibrary {
         let mut dirs_to_sync = BTreeSet::new();
         for file in theme.files {
             let dest = target.join(file.path);
-            platform.write_preserving_symlinks_with_sync(&dest, file.bytes, SyncMode::AtomicNoSync)?;
+            platform.write_preserving_symlinks_with_sync(
+                &dest,
+                file.bytes,
+                SyncMode::AtomicNoSync,
+            )?;
             if let Some(parent) = dest.parent() {
                 dirs_to_sync.insert(parent.to_path_buf());
             }
@@ -261,10 +276,7 @@ impl ThemeLibrary {
                 if !dir.is_dir() {
                     continue;
                 }
-                let dir_name = dir
-                    .file_name()
-                    .and_then(|n| n.to_str())
-                    .unwrap_or_default();
+                let dir_name = dir.file_name().and_then(|n| n.to_str()).unwrap_or_default();
                 if let Some(owner) = dir_name.strip_prefix('@') {
                     if !ThemeId::is_valid_owner(owner) {
                         continue;
@@ -339,8 +351,7 @@ impl ThemeLibrary {
             match matches.len() {
                 1 => return Ok(matches[0].id.clone()),
                 n if n > 1 => {
-                    let candidates: Vec<&str> =
-                        matches.iter().map(|e| e.id.as_str()).collect();
+                    let candidates: Vec<&str> = matches.iter().map(|e| e.id.as_str()).collect();
                     return Err(KisekiError::other(format!(
                         "ambiguous theme `{}`: installed from multiple authors ({}); specify one explicitly (e.g. `{}`)",
                         parsed.slug(),
@@ -534,7 +545,10 @@ impl ThemeLibrary {
                 return Ok((loaded, validation));
             }
         }
-        let Some(theme) = (!id.is_scoped()).then(|| bundled_theme(id.as_str())).flatten() else {
+        let Some(theme) = (!id.is_scoped())
+            .then(|| bundled_theme(id.as_str()))
+            .flatten()
+        else {
             return Err(KisekiError::ThemeNotFound(id.to_string()));
         };
         let pack = pack_from_bundled(theme)?;
@@ -565,8 +579,7 @@ impl ThemeLibrary {
             .and_then(BundledFile::text)
             .map(str::to_string);
         let balanced = kiseki_schema::ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
-        let contrast =
-            kiseki_schema::lint_contrast(&balanced.palette, Some(&balanced.syntax));
+        let contrast = kiseki_schema::lint_contrast(&balanced.palette, Some(&balanced.syntax));
         let validation = crate::validate::ThemeValidation {
             pack: Some(pack.clone()),
             diagnostics: contrast.to_diagnostics(),
@@ -634,12 +647,13 @@ impl ThemeLibrary {
 fn read_pack(dir: &Path) -> Result<ThemePack> {
     let manifest_path = dir.join("manifest.json");
     let tokens_path = dir.join("tokens.json");
-    let manifest_raw = read_text_bounded(dir, "manifest.json", MAX_JSON_BYTES)?.ok_or_else(|| {
-        KisekiError::io(
-            &manifest_path,
-            std::io::Error::from(std::io::ErrorKind::NotFound),
-        )
-    })?;
+    let manifest_raw =
+        read_text_bounded(dir, "manifest.json", MAX_JSON_BYTES)?.ok_or_else(|| {
+            KisekiError::io(
+                &manifest_path,
+                std::io::Error::from(std::io::ErrorKind::NotFound),
+            )
+        })?;
     let tokens_raw = read_text_bounded(dir, "tokens.json", MAX_JSON_BYTES)?.ok_or_else(|| {
         KisekiError::io(
             &tokens_path,
@@ -772,7 +786,13 @@ fn bundled_tuned_for(theme: &BundledTheme) -> Vec<String> {
 
 fn bundled_layers(theme: &BundledTheme) -> Vec<String> {
     serde_json::from_str::<ThemeManifest>(theme.manifest_json())
-        .map(|manifest| manifest.layers.iter().map(|layer| layer.as_str().to_string()).collect())
+        .map(|manifest| {
+            manifest
+                .layers
+                .iter()
+                .map(|layer| layer.as_str().to_string())
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -851,10 +871,16 @@ mod tests {
             .load(&platform, &ThemeId::new("nerv-eva").unwrap())
             .unwrap();
         assert_eq!(loaded.source, ThemeSource::Official);
-        assert!(loaded.root.starts_with(platform.paths().official_themes_dir()));
+        assert!(loaded
+            .root
+            .starts_with(platform.paths().official_themes_dir()));
         assert!(loaded.root.join("assets/wallpaper.png").exists());
         assert!(loaded.glsl.as_deref().unwrap().contains("mainImage"));
-        assert!(loaded.hlsl.as_deref().unwrap().contains("cbuffer PixelShaderSettings"));
+        assert!(loaded
+            .hlsl
+            .as_deref()
+            .unwrap()
+            .contains("cbuffer PixelShaderSettings"));
         assert!(loaded.logo.as_deref().unwrap().contains("\u{1b}["));
         assert_eq!(loaded.pack.manifest.id.as_str(), "nerv-eva");
 
@@ -882,13 +908,21 @@ mod tests {
         for theme in bundled_themes() {
             let path = official.join(theme.id).join("shaders/live.hlsl");
             let old_template = format!("// previous release\n{}", theme.hlsl().unwrap());
-            platform.write_preserving_symlinks(&path, old_template.as_bytes()).unwrap();
-            let refreshed = library.load(&platform, &ThemeId::new(theme.id).unwrap()).unwrap();
-            assert!(refreshed.hlsl.as_deref() == theme.hlsl(), "{} kept its old shader", theme.id);
+            platform
+                .write_preserving_symlinks(&path, old_template.as_bytes())
+                .unwrap();
+            let refreshed = library
+                .load(&platform, &ThemeId::new(theme.id).unwrap())
+                .unwrap();
+            assert!(
+                refreshed.hlsl.as_deref() == theme.hlsl(),
+                "{} kept its old shader",
+                theme.id
+            );
         }
-        let versions: BTreeMap<String, String> = serde_json::from_slice(
-            &std::fs::read(official.join(".versions.json")).unwrap(),
-        ).unwrap();
+        let versions: BTreeMap<String, String> =
+            serde_json::from_slice(&std::fs::read(official.join(".versions.json")).unwrap())
+                .unwrap();
         for theme in bundled_themes() {
             assert_eq!(versions[theme.id], theme.version);
         }
@@ -952,10 +986,8 @@ mod tests {
             .community_themes_dir()
             .join("nerv-eva")
             .join("manifest.json");
-        let mut manifest: serde_json::Value = serde_json::from_str(
-            &std::fs::read_to_string(&community_manifest).unwrap(),
-        )
-        .unwrap();
+        let mut manifest: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&community_manifest).unwrap()).unwrap();
         manifest["name"] = serde_json::json!("Community NERV");
         platform
             .write_preserving_symlinks(
@@ -981,8 +1013,13 @@ mod tests {
     #[test]
     fn default_theme_and_helpers() {
         assert_eq!(default_theme_id().as_str(), "nerv-eva");
-        assert!(is_theme_dir(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes/nerv-eva")));
-        assert!(file_count(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes/nerv-eva")) >= 9);
+        assert!(is_theme_dir(
+            &PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes/nerv-eva")
+        ));
+        assert!(
+            file_count(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../themes/nerv-eva"))
+                >= 9
+        );
     }
 
     #[test]
@@ -1015,7 +1052,11 @@ mod tests {
             .unwrap();
         assert_eq!(loaded.pack.manifest.id.as_str(), "nerv-eva");
         assert!(loaded.glsl.as_deref().unwrap().contains("mainImage"));
-        assert!(loaded.hlsl.as_deref().unwrap().contains("cbuffer PixelShaderSettings"));
+        assert!(loaded
+            .hlsl
+            .as_deref()
+            .unwrap()
+            .contains("cbuffer PixelShaderSettings"));
         assert!(loaded.logo.as_deref().unwrap().contains("\u{1b}["));
         // The root is the path the pack *would* occupy, but nothing was written.
         assert_eq!(
@@ -1081,7 +1122,10 @@ mod tests {
         library
             .load(&platform, &ThemeId::new("nerv-eva").unwrap())
             .unwrap();
-        let manifest = platform.paths().official_themes_dir().join("nerv-eva/manifest.json");
+        let manifest = platform
+            .paths()
+            .official_themes_dir()
+            .join("nerv-eva/manifest.json");
         let mut value: serde_json::Value =
             serde_json::from_str(&platform.read_to_string(&manifest).unwrap().unwrap()).unwrap();
         value["name"] = serde_json::json!("Installed Copy");
@@ -1153,7 +1197,10 @@ mod tests {
         assert_eq!(resolved.as_str(), "@alice/yanami-anna");
         // Bare `owner/slug` normalizes cleanly too.
         assert_eq!(
-            library.resolve_id(&platform, "Alice/yanami-anna").unwrap().as_str(),
+            library
+                .resolve_id(&platform, "Alice/yanami-anna")
+                .unwrap()
+                .as_str(),
             "@alice/yanami-anna"
         );
         let loaded = library.load(&platform, &resolved).unwrap();
@@ -1183,7 +1230,9 @@ mod tests {
 
         // Both coexist in list().
         let entries = library.list(&platform).unwrap();
-        assert!(entries.iter().any(|e| e.id.as_str() == "@alice/yanami-anna"));
+        assert!(entries
+            .iter()
+            .any(|e| e.id.as_str() == "@alice/yanami-anna"));
         assert!(entries.iter().any(|e| e.id.as_str() == "@bob/yanami-anna"));
 
         // Short slug now reports clear ambiguity listing both authors.
@@ -1205,9 +1254,16 @@ mod tests {
 
         // Removing a scoped pack cleans up its empty @owner directory.
         crate::remove_installed(&platform, "@bob/yanami-anna").unwrap();
-        assert!(!platform.paths().community_themes_dir().join("@bob").exists());
+        assert!(!platform
+            .paths()
+            .community_themes_dir()
+            .join("@bob")
+            .exists());
         assert_eq!(
-            library.resolve_id(&platform, "yanami-anna").unwrap().as_str(),
+            library
+                .resolve_id(&platform, "yanami-anna")
+                .unwrap()
+                .as_str(),
             "@alice/yanami-anna"
         );
     }

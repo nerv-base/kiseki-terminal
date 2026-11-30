@@ -23,7 +23,10 @@ fn home_dir(platform: &dyn Platform) -> Option<PathBuf> {
 }
 
 fn xdg_config_home(platform: &dyn Platform) -> Option<PathBuf> {
-    if let Some(xdg) = platform.env_var("XDG_CONFIG_HOME").filter(|v| !v.trim().is_empty()) {
+    if let Some(xdg) = platform
+        .env_var("XDG_CONFIG_HOME")
+        .filter(|v| !v.trim().is_empty())
+    {
         return Some(PathBuf::from(xdg));
     }
     home_dir(platform).map(|h| h.join(".config"))
@@ -47,7 +50,14 @@ fn plan_drop_in_theme(
     detection: &DetectionReport,
     usage_hint: &str,
 ) -> AdapterPlan {
-    plan_drop_in_theme_gated(id, artifact_rel, ctx, detection, usage_hint, ctx.options.explicit_only)
+    plan_drop_in_theme_gated(
+        id,
+        artifact_rel,
+        ctx,
+        detection,
+        usage_hint,
+        ctx.options.explicit_only,
+    )
 }
 
 fn plan_agent_drop_in_theme(
@@ -153,14 +163,25 @@ impl NeovimAdapter {
 }
 
 impl Adapter for NeovimAdapter {
-    fn id(&self) -> &'static str { "neovim" }
-    fn display_name(&self) -> &'static str { "Neovim" }
-    fn kind(&self) -> AdapterKind { AdapterKind::Editor }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "neovim"
+    }
+    fn display_name(&self) -> &'static str {
+        "Neovim"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::Editor
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
-        let path_kind = config_path.as_deref().map(|p| platform.inspect(p)).unwrap_or(PathKind::Missing);
+        let path_kind = config_path
+            .as_deref()
+            .map(|p| platform.inspect(p))
+            .unwrap_or(PathKind::Missing);
         let installed = platform.which("nvim").is_some() || path_kind != PathKind::Missing;
         Ok(DetectionReport {
             installed,
@@ -169,7 +190,9 @@ impl Adapter for NeovimAdapter {
             path_kind,
             extra_config_paths: Vec::new(),
             active_in_session: platform.env_var("NVIM").is_some(),
-            notes: vec!["opt-in Tier 2: use `--only neovim` then `:colorscheme kiseki`".to_string()],
+            notes: vec![
+                "opt-in Tier 2: use `--only neovim` then `:colorscheme kiseki`".to_string(),
+            ],
         })
     }
 
@@ -177,7 +200,12 @@ impl Adapter for NeovimAdapter {
         CapabilityFlags::TRUECOLOR | CapabilityFlags::PALETTE_16
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_theme(
             self.id(),
             artifact_names::NVIM_LUA,
@@ -191,13 +219,23 @@ impl Adapter for NeovimAdapter {
         Ok(ValidationReport::ok())
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
-            detail: "run `:colorscheme kiseki` in Neovim to pick up the updated palette".to_string(),
+            detail: "run `:colorscheme kiseki` in Neovim to pick up the updated palette"
+                .to_string(),
         })
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_unhook(self.id(), detection))
     }
 }
@@ -210,12 +248,19 @@ pub struct VimAdapter;
 
 impl VimAdapter {
     fn override_path(platform: &dyn Platform) -> Option<PathBuf> {
-        platform.env_var("KISEKI_VIM_COLORS_FILE").filter(|v| !v.trim().is_empty()).map(PathBuf::from)
+        platform
+            .env_var("KISEKI_VIM_COLORS_FILE")
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from)
     }
 
     fn target_path(platform: &dyn Platform) -> Option<PathBuf> {
         Self::override_path(platform).or_else(|| {
-            let runtime = if platform.os() == OsKind::Windows { "vimfiles" } else { ".vim" };
+            let runtime = if platform.os() == OsKind::Windows {
+                "vimfiles"
+            } else {
+                ".vim"
+            };
             Some(home_dir(platform)?.join(runtime).join("colors/kiseki.vim"))
         })
     }
@@ -225,20 +270,36 @@ impl VimAdapter {
         if let Some(explicit) = Self::override_path(platform) {
             return vec![explicit];
         }
-        let Some(home) = home_dir(platform) else { return Vec::new() };
-        vec![home.join("vimfiles/colors/kiseki.vim"), home.join(".vim/colors/kiseki.vim")]
+        let Some(home) = home_dir(platform) else {
+            return Vec::new();
+        };
+        vec![
+            home.join("vimfiles/colors/kiseki.vim"),
+            home.join(".vim/colors/kiseki.vim"),
+        ]
     }
 }
 
 impl Adapter for VimAdapter {
-    fn id(&self) -> &'static str { "vim" }
-    fn display_name(&self) -> &'static str { "Vim" }
-    fn kind(&self) -> AdapterKind { AdapterKind::Editor }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "vim"
+    }
+    fn display_name(&self) -> &'static str {
+        "Vim"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::Editor
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
-        let path_kind = config_path.as_deref().map(|p| platform.inspect(p)).unwrap_or(PathKind::Missing);
+        let path_kind = config_path
+            .as_deref()
+            .map(|p| platform.inspect(p))
+            .unwrap_or(PathKind::Missing);
         let installed = platform.which("vim").is_some() || path_kind != PathKind::Missing;
         Ok(DetectionReport {
             installed,
@@ -255,7 +316,12 @@ impl Adapter for VimAdapter {
         CapabilityFlags::TRUECOLOR | CapabilityFlags::PALETTE_16
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_theme(
             self.id(),
             artifact_names::VIM_VIM,
@@ -269,13 +335,22 @@ impl Adapter for VimAdapter {
         Ok(ValidationReport::ok())
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
             detail: "run `:colorscheme kiseki` in Vim".to_string(),
         })
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_unhook(self.id(), detection))
     }
 }
@@ -294,19 +369,35 @@ impl HelixAdapter {
         {
             return Some(PathBuf::from(explicit));
         }
-        Some(appdata_or_xdg(platform)?.join("helix").join("themes").join("kiseki.toml"))
+        Some(
+            appdata_or_xdg(platform)?
+                .join("helix")
+                .join("themes")
+                .join("kiseki.toml"),
+        )
     }
 }
 
 impl Adapter for HelixAdapter {
-    fn id(&self) -> &'static str { "helix" }
-    fn display_name(&self) -> &'static str { "Helix" }
-    fn kind(&self) -> AdapterKind { AdapterKind::Editor }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "helix"
+    }
+    fn display_name(&self) -> &'static str {
+        "Helix"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::Editor
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
-        let path_kind = config_path.as_deref().map(|p| platform.inspect(p)).unwrap_or(PathKind::Missing);
+        let path_kind = config_path
+            .as_deref()
+            .map(|p| platform.inspect(p))
+            .unwrap_or(PathKind::Missing);
         let installed = platform.which("hx").is_some()
             || platform.which("helix").is_some()
             || path_kind != PathKind::Missing;
@@ -329,7 +420,12 @@ impl Adapter for HelixAdapter {
         flags
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_theme(
             self.id(),
             artifact_names::HELIX_TOML,
@@ -342,7 +438,8 @@ impl Adapter for HelixAdapter {
     fn validate(&self, plan: &AdapterPlan, _pl: &dyn Platform) -> Result<ValidationReport> {
         let mut report = ValidationReport::ok();
         for (path, content) in plan.generated_writes() {
-            if path == artifact_names::HELIX_TOML && toml::from_str::<toml::Value>(content).is_err() {
+            if path == artifact_names::HELIX_TOML && toml::from_str::<toml::Value>(content).is_err()
+            {
                 report.push(Diagnostic::error(
                     "adapter.helix.invalid-toml",
                     "generated helix/kiseki.toml is not valid TOML",
@@ -352,7 +449,12 @@ impl Adapter for HelixAdapter {
         Ok(report)
     }
 
-    fn reload(&self, _d: &DetectionReport, caps: CapabilityFlags, platform: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        caps: CapabilityFlags,
+        platform: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         if !caps.contains(CapabilityFlags::HOT_RELOAD_SIGNAL) {
             return Ok(ReloadOutcome::AutoReload {
                 detail: "Helix theme updated; run `:config-reload` inside Helix".to_string(),
@@ -373,7 +475,11 @@ impl Adapter for HelixAdapter {
         }
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_unhook(self.id(), detection))
     }
 }
@@ -409,17 +515,28 @@ impl TmuxAdapter {
 }
 
 impl Adapter for TmuxAdapter {
-    fn id(&self) -> &'static str { "tmux" }
-    fn display_name(&self) -> &'static str { "tmux" }
-    fn kind(&self) -> AdapterKind { AdapterKind::Multiplexer }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "tmux"
+    }
+    fn display_name(&self) -> &'static str {
+        "tmux"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::Multiplexer
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         if platform.os() == OsKind::Windows {
             return Ok(DetectionReport::not_installed("tmux targets Unix/WSL"));
         }
         let config_path = Self::config_path(platform);
-        let path_kind = config_path.as_deref().map(|p| platform.inspect(p)).unwrap_or(PathKind::Missing);
+        let path_kind = config_path
+            .as_deref()
+            .map(|p| platform.inspect(p))
+            .unwrap_or(PathKind::Missing);
         let installed = platform.which("tmux").is_some()
             || path_kind != PathKind::Missing
             || env.multiplexer == Some(Multiplexer::Tmux);
@@ -430,19 +547,28 @@ impl Adapter for TmuxAdapter {
             path_kind,
             extra_config_paths: Vec::new(),
             active_in_session: env.multiplexer == Some(Multiplexer::Tmux),
-            notes: vec!["opt-in Tier 2: use `--only tmux` to mount source-file in tmux.conf".to_string()],
+            notes: vec![
+                "opt-in Tier 2: use `--only tmux` to mount source-file in tmux.conf".to_string(),
+            ],
         })
     }
 
     fn capabilities(&self, _d: &DetectionReport, env: &EnvContext) -> CapabilityFlags {
-        let mut flags = CapabilityFlags::TRUECOLOR | CapabilityFlags::PALETTE_16 | CapabilityFlags::SUPPORTS_INCLUDE;
+        let mut flags = CapabilityFlags::TRUECOLOR
+            | CapabilityFlags::PALETTE_16
+            | CapabilityFlags::SUPPORTS_INCLUDE;
         if !env.is_ssh && env.os != OsKind::Windows {
             flags |= CapabilityFlags::HOT_RELOAD_SIGNAL;
         }
         flags
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         let mut plan = AdapterPlan::new(self.id());
         if !ctx.options.explicit_only {
             return Ok(plan);
@@ -483,7 +609,12 @@ impl Adapter for TmuxAdapter {
         Ok(ValidationReport::ok())
     }
 
-    fn reload(&self, _d: &DetectionReport, caps: CapabilityFlags, platform: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        caps: CapabilityFlags,
+        platform: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         if !caps.contains(CapabilityFlags::HOT_RELOAD_SIGNAL) || platform.which("tmux").is_none() {
             return Ok(ReloadOutcome::NotRunning {
                 detail: "tmux reload skipped".to_string(),
@@ -500,7 +631,11 @@ impl Adapter for TmuxAdapter {
         }
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         let mut plan = AdapterPlan::new(self.id());
         if let Some(target) = detection.config_path.as_ref() {
             plan.push(FileOperation::RemoveMarkerBlock {
@@ -527,19 +662,35 @@ impl ZellijAdapter {
         {
             return Some(PathBuf::from(explicit));
         }
-        Some(xdg_config_home(platform)?.join("zellij").join("themes").join("kiseki.kdl"))
+        Some(
+            xdg_config_home(platform)?
+                .join("zellij")
+                .join("themes")
+                .join("kiseki.kdl"),
+        )
     }
 }
 
 impl Adapter for ZellijAdapter {
-    fn id(&self) -> &'static str { "zellij" }
-    fn display_name(&self) -> &'static str { "Zellij" }
-    fn kind(&self) -> AdapterKind { AdapterKind::Multiplexer }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "zellij"
+    }
+    fn display_name(&self) -> &'static str {
+        "Zellij"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::Multiplexer
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
-        let path_kind = config_path.as_deref().map(|p| platform.inspect(p)).unwrap_or(PathKind::Missing);
+        let path_kind = config_path
+            .as_deref()
+            .map(|p| platform.inspect(p))
+            .unwrap_or(PathKind::Missing);
         let installed = platform.which("zellij").is_some()
             || path_kind != PathKind::Missing
             || env.multiplexer == Some(Multiplexer::Zellij);
@@ -558,7 +709,12 @@ impl Adapter for ZellijAdapter {
         CapabilityFlags::TRUECOLOR | CapabilityFlags::PALETTE_16
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_theme(
             self.id(),
             artifact_names::ZELLIJ_KDL,
@@ -572,13 +728,22 @@ impl Adapter for ZellijAdapter {
         Ok(ValidationReport::ok())
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
             detail: "Zellij theme file updated".to_string(),
         })
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_unhook(self.id(), detection))
     }
 }
@@ -597,26 +762,43 @@ impl OpenCodeAdapter {
         {
             return Some(PathBuf::from(explicit));
         }
-        Some(xdg_config_home(platform)?.join("opencode").join("themes").join("kiseki.json"))
+        Some(
+            xdg_config_home(platform)?
+                .join("opencode")
+                .join("themes")
+                .join("kiseki.json"),
+        )
     }
 }
 
 impl Adapter for OpenCodeAdapter {
-    fn id(&self) -> &'static str { "opencode" }
-    fn display_name(&self) -> &'static str { "OpenCode" }
-    fn kind(&self) -> AdapterKind { AdapterKind::AgentTui }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "opencode"
+    }
+    fn display_name(&self) -> &'static str {
+        "OpenCode"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::AgentTui
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
-        let path_kind = config_path.as_deref().map(|p| platform.inspect(p)).unwrap_or(PathKind::Missing);
+        let path_kind = config_path
+            .as_deref()
+            .map(|p| platform.inspect(p))
+            .unwrap_or(PathKind::Missing);
         let config_dir_exists = config_path
             .as_deref()
             .and_then(|p| p.parent())
             .and_then(|p| p.parent())
             .is_some_and(|dir| platform.exists(dir));
-        let installed =
-            platform.which("opencode").is_some() || path_kind != PathKind::Missing || config_dir_exists;
+        let installed = platform.which("opencode").is_some()
+            || path_kind != PathKind::Missing
+            || config_dir_exists;
         Ok(DetectionReport {
             installed,
             version: None,
@@ -632,7 +814,12 @@ impl Adapter for OpenCodeAdapter {
         CapabilityFlags::TRUECOLOR
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         let artifact_rel = if ctx.artifacts.contains(artifact_names::AGENTS_OPENCODE_JSON) {
             artifact_names::AGENTS_OPENCODE_JSON
         } else {
@@ -650,7 +837,8 @@ impl Adapter for OpenCodeAdapter {
     fn validate(&self, plan: &AdapterPlan, _pl: &dyn Platform) -> Result<ValidationReport> {
         let mut report = ValidationReport::ok();
         for (path, content) in plan.generated_writes() {
-            if (path == artifact_names::OPENCODE_JSON || path == artifact_names::AGENTS_OPENCODE_JSON)
+            if (path == artifact_names::OPENCODE_JSON
+                || path == artifact_names::AGENTS_OPENCODE_JSON)
                 && serde_json::from_str::<serde_json::Value>(content).is_err()
             {
                 report.push(Diagnostic::error(
@@ -662,13 +850,23 @@ impl Adapter for OpenCodeAdapter {
         Ok(report)
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
-            detail: "OpenCode theme JSON updated; pick `kiseki` in OpenCode settings if not active".to_string(),
+            detail: "OpenCode theme JSON updated; pick `kiseki` in OpenCode settings if not active"
+                .to_string(),
         })
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_unhook(self.id(), detection))
     }
 }
@@ -687,15 +885,28 @@ impl ClaudeCodeAdapter {
         {
             return Some(PathBuf::from(explicit));
         }
-        Some(home_dir(platform)?.join(".claude").join("themes").join("kiseki.json"))
+        Some(
+            home_dir(platform)?
+                .join(".claude")
+                .join("themes")
+                .join("kiseki.json"),
+        )
     }
 }
 
 impl Adapter for ClaudeCodeAdapter {
-    fn id(&self) -> &'static str { "claude-code" }
-    fn display_name(&self) -> &'static str { "Claude Code" }
-    fn kind(&self) -> AdapterKind { AdapterKind::AgentTui }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "claude-code"
+    }
+    fn display_name(&self) -> &'static str {
+        "Claude Code"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::AgentTui
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
@@ -703,9 +914,11 @@ impl Adapter for ClaudeCodeAdapter {
             .as_deref()
             .map(|p| platform.inspect(p))
             .unwrap_or(PathKind::Missing);
-        let dot_claude_exists = home_dir(platform).is_some_and(|h| platform.exists(&h.join(".claude")));
-        let installed =
-            platform.which("claude").is_some() || path_kind != PathKind::Missing || dot_claude_exists;
+        let dot_claude_exists =
+            home_dir(platform).is_some_and(|h| platform.exists(&h.join(".claude")));
+        let installed = platform.which("claude").is_some()
+            || path_kind != PathKind::Missing
+            || dot_claude_exists;
         Ok(DetectionReport {
             installed,
             version: None,
@@ -721,7 +934,12 @@ impl Adapter for ClaudeCodeAdapter {
         CapabilityFlags::TRUECOLOR | CapabilityFlags::PALETTE_16 | CapabilityFlags::HOT_RELOAD_WATCH
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         Ok(plan_agent_drop_in_theme(
             self.id(),
             artifact_names::AGENTS_CLAUDE_CODE_JSON,
@@ -746,13 +964,22 @@ impl Adapter for ClaudeCodeAdapter {
         Ok(report)
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
             detail: "Claude Code hot-reloads ~/.claude/themes/kiseki.json; run `/theme` to select `Kiseki` if not active".to_string(),
         })
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_unhook(self.id(), detection))
     }
 }
@@ -781,15 +1008,27 @@ impl CodexAdapter {
         {
             return Some(PathBuf::from(explicit));
         }
-        Some(Self::codex_home(platform)?.join("themes").join("kiseki.tmTheme"))
+        Some(
+            Self::codex_home(platform)?
+                .join("themes")
+                .join("kiseki.tmTheme"),
+        )
     }
 }
 
 impl Adapter for CodexAdapter {
-    fn id(&self) -> &'static str { "codex" }
-    fn display_name(&self) -> &'static str { "Codex CLI" }
-    fn kind(&self) -> AdapterKind { AdapterKind::AgentTui }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "codex"
+    }
+    fn display_name(&self) -> &'static str {
+        "Codex CLI"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::AgentTui
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
@@ -807,7 +1046,10 @@ impl Adapter for CodexAdapter {
             path_kind,
             extra_config_paths: Vec::new(),
             active_in_session: false,
-            notes: vec!["Coding Agent TUI: run `/theme` in Codex CLI and pick `kiseki` (TextMate .tmTheme)".to_string()],
+            notes: vec![
+                "Coding Agent TUI: run `/theme` in Codex CLI and pick `kiseki` (TextMate .tmTheme)"
+                    .to_string(),
+            ],
         })
     }
 
@@ -815,7 +1057,12 @@ impl Adapter for CodexAdapter {
         CapabilityFlags::TRUECOLOR
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         Ok(plan_agent_drop_in_theme(
             self.id(),
             artifact_names::AGENTS_CODEX_TMTHEME,
@@ -840,13 +1087,23 @@ impl Adapter for CodexAdapter {
         Ok(report)
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
-            detail: "Codex CLI .tmTheme updated; run `/theme` and select `kiseki` if not active".to_string(),
+            detail: "Codex CLI .tmTheme updated; run `/theme` and select `kiseki` if not active"
+                .to_string(),
         })
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_unhook(self.id(), detection))
     }
 }
@@ -891,15 +1148,27 @@ impl PiAdapter {
         {
             return None;
         }
-        Some(Self::pi_dir(platform)?.join("extensions").join("kiseki-hud.ts"))
+        Some(
+            Self::pi_dir(platform)?
+                .join("extensions")
+                .join("kiseki-hud.ts"),
+        )
     }
 }
 
 impl Adapter for PiAdapter {
-    fn id(&self) -> &'static str { "pi" }
-    fn display_name(&self) -> &'static str { "Pi Coding Agent" }
-    fn kind(&self) -> AdapterKind { AdapterKind::AgentTui }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "pi"
+    }
+    fn display_name(&self) -> &'static str {
+        "Pi Coding Agent"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::AgentTui
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
@@ -914,7 +1183,8 @@ impl Adapter for PiAdapter {
             })
             .unwrap_or_default();
         let dir_exists = Self::pi_dir(platform).is_some_and(|dir| platform.exists(&dir));
-        let installed = platform.which("pi").is_some() || path_kind != PathKind::Missing || dir_exists;
+        let installed =
+            platform.which("pi").is_some() || path_kind != PathKind::Missing || dir_exists;
         Ok(DetectionReport {
             installed,
             version: None,
@@ -930,7 +1200,12 @@ impl Adapter for PiAdapter {
         CapabilityFlags::TRUECOLOR | CapabilityFlags::HOT_RELOAD_WATCH
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         let mut plan = plan_agent_drop_in_theme(
             self.id(),
             artifact_names::AGENTS_PI_JSON,
@@ -945,7 +1220,9 @@ impl Adapter for PiAdapter {
                 if let Some((hud_target, hud_kind)) = detection.extra_config_paths.first() {
                     if ctx.options.agent_hud {
                         if hud_kind.is_writable() {
-                            if let Some(content) = ctx.artifacts.get(artifact_names::AGENTS_PI_HUD_TS) {
+                            if let Some(content) =
+                                ctx.artifacts.get(artifact_names::AGENTS_PI_HUD_TS)
+                            {
                                 plan.push(FileOperation::WriteHostFile {
                                     target: hud_target.clone(),
                                     content: content.to_string(),
@@ -978,13 +1255,22 @@ impl Adapter for PiAdapter {
         Ok(report)
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
             detail: "Pi Coding Agent hot-reloads ~/.pi/agent/themes/kiseki.json".to_string(),
         })
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         let mut plan = plan_drop_in_unhook(self.id(), detection);
         for (extra, kind) in &detection.extra_config_paths {
             if *kind != PathKind::Missing {
@@ -1048,10 +1334,11 @@ pub fn patch_gemini_cli_settings(original: &str, theme_json: &str) -> Result<Str
     } else {
         original
     };
-    let root = jsonc_parser::cst::CstRootNode::parse(source, &jsonc_parser::ParseOptions::default())
-        .map_err(|e| {
-            kiseki_types::KisekiError::adapter("gemini-cli", format!("settings.json: {e}"))
-        })?;
+    let root =
+        jsonc_parser::cst::CstRootNode::parse(source, &jsonc_parser::ParseOptions::default())
+            .map_err(|e| {
+                kiseki_types::KisekiError::adapter("gemini-cli", format!("settings.json: {e}"))
+            })?;
     let obj = if let Some(obj) = root.object_value() {
         obj
     } else if root.value().is_some() {
@@ -1087,7 +1374,9 @@ pub fn patch_gemini_cli_settings(original: &str, theme_json: &str) -> Result<Str
         custom_themes.append("Kiseki", json_to_cst(&theme_val));
     }
     if let Some(prop) = ui.get("theme") {
-        prop.set_value(jsonc_parser::cst::CstInputValue::String("Kiseki".to_string()));
+        prop.set_value(jsonc_parser::cst::CstInputValue::String(
+            "Kiseki".to_string(),
+        ));
     } else {
         ui.append(
             "theme",
@@ -1147,10 +1436,18 @@ pub fn unhook_gemini_cli_settings(original: &str) -> Result<String> {
 }
 
 impl Adapter for GeminiCliAdapter {
-    fn id(&self) -> &'static str { "gemini-cli" }
-    fn display_name(&self) -> &'static str { "Gemini CLI" }
-    fn kind(&self) -> AdapterKind { AdapterKind::AgentTui }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "gemini-cli"
+    }
+    fn display_name(&self) -> &'static str {
+        "Gemini CLI"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::AgentTui
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
@@ -1176,7 +1473,12 @@ impl Adapter for GeminiCliAdapter {
         CapabilityFlags::TRUECOLOR | CapabilityFlags::REQUIRES_JSONC_PATCH
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         let mut plan = AdapterPlan::new(self.id());
         if !ctx.options.allows_agent_host_write(self.id()) {
             return Ok(plan);
@@ -1231,13 +1533,22 @@ impl Adapter for GeminiCliAdapter {
         Ok(report)
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
             detail: "Gemini CLI settings.json updated (`ui.customThemes.Kiseki`); restart Gemini CLI or run `/theme`".to_string(),
         })
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         let mut plan = AdapterPlan::new(self.id());
         if let Some(target) = detection.config_path.as_ref() {
             if detection.path_kind != PathKind::Missing {
@@ -1268,15 +1579,27 @@ impl CrushAdapter {
         {
             return Some(PathBuf::from(explicit));
         }
-        Some(Self::crush_dir(platform)?.join("themes").join("kiseki.json"))
+        Some(
+            Self::crush_dir(platform)?
+                .join("themes")
+                .join("kiseki.json"),
+        )
     }
 }
 
 impl Adapter for CrushAdapter {
-    fn id(&self) -> &'static str { "crush" }
-    fn display_name(&self) -> &'static str { "Charm Crush" }
-    fn kind(&self) -> AdapterKind { AdapterKind::AgentTui }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "crush"
+    }
+    fn display_name(&self) -> &'static str {
+        "Charm Crush"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::AgentTui
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
@@ -1294,7 +1617,9 @@ impl Adapter for CrushAdapter {
             path_kind,
             extra_config_paths: Vec::new(),
             active_in_session: false,
-            notes: vec!["Coding Agent TUI: drop-in theme at ~/.config/crush/themes/kiseki.json".to_string()],
+            notes: vec![
+                "Coding Agent TUI: drop-in theme at ~/.config/crush/themes/kiseki.json".to_string(),
+            ],
         })
     }
 
@@ -1302,7 +1627,12 @@ impl Adapter for CrushAdapter {
         CapabilityFlags::TRUECOLOR
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         Ok(plan_agent_drop_in_theme(
             self.id(),
             artifact_names::AGENTS_CRUSH_JSON,
@@ -1327,13 +1657,23 @@ impl Adapter for CrushAdapter {
         Ok(report)
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
-            detail: "Charm Crush theme file updated (~/.config/crush/themes/kiseki.json)".to_string(),
+            detail: "Charm Crush theme file updated (~/.config/crush/themes/kiseki.json)"
+                .to_string(),
         })
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_unhook(self.id(), detection))
     }
 }
@@ -1362,10 +1702,18 @@ impl AgyAdapter {
 }
 
 impl Adapter for AgyAdapter {
-    fn id(&self) -> &'static str { "agy" }
-    fn display_name(&self) -> &'static str { "Antigravity CLI (agy)" }
-    fn kind(&self) -> AdapterKind { AdapterKind::AgentTui }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier3AnsiPassthrough }
+    fn id(&self) -> &'static str {
+        "agy"
+    }
+    fn display_name(&self) -> &'static str {
+        "Antigravity CLI (agy)"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::AgentTui
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier3AnsiPassthrough
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::settings_path(platform);
@@ -1413,7 +1761,12 @@ impl Adapter for AgyAdapter {
         CapabilityFlags::PALETTE_16 | CapabilityFlags::TRUECOLOR
     }
 
-    fn plan(&self, _ctx: &PlanContext<'_>, _d: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        _ctx: &PlanContext<'_>,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         // Tier 3 ANSI passthrough: never edits agy settings.json directly.
         Ok(AdapterPlan::new(self.id()))
     }
@@ -1422,13 +1775,22 @@ impl Adapter for AgyAdapter {
         Ok(ValidationReport::ok())
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
             detail: "Antigravity CLI (agy) inherits terminal palette automatically when `colorScheme` is `terminal`".to_string(),
         })
     }
 
-    fn plan_unhook(&self, _d: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        _d: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(AdapterPlan::new(self.id()))
     }
 }
@@ -1447,22 +1809,41 @@ impl BatAdapter {
         {
             return Some(PathBuf::from(explicit));
         }
-        if let Some(bat_cfg) = platform.env_var("BAT_CONFIG_DIR").filter(|v| !v.trim().is_empty()) {
+        if let Some(bat_cfg) = platform
+            .env_var("BAT_CONFIG_DIR")
+            .filter(|v| !v.trim().is_empty())
+        {
             return Some(PathBuf::from(bat_cfg).join("themes").join("Kiseki.tmTheme"));
         }
-        Some(appdata_or_xdg(platform)?.join("bat").join("themes").join("Kiseki.tmTheme"))
+        Some(
+            appdata_or_xdg(platform)?
+                .join("bat")
+                .join("themes")
+                .join("Kiseki.tmTheme"),
+        )
     }
 }
 
 impl Adapter for BatAdapter {
-    fn id(&self) -> &'static str { "bat" }
-    fn display_name(&self) -> &'static str { "bat" }
-    fn kind(&self) -> AdapterKind { AdapterKind::DevTool }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "bat"
+    }
+    fn display_name(&self) -> &'static str {
+        "bat"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::DevTool
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
-        let path_kind = config_path.as_deref().map(|p| platform.inspect(p)).unwrap_or(PathKind::Missing);
+        let path_kind = config_path
+            .as_deref()
+            .map(|p| platform.inspect(p))
+            .unwrap_or(PathKind::Missing);
         let installed = platform.which("bat").is_some()
             || platform.which("batcat").is_some()
             || path_kind != PathKind::Missing;
@@ -1481,7 +1862,12 @@ impl Adapter for BatAdapter {
         CapabilityFlags::TRUECOLOR
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_theme(
             self.id(),
             artifact_names::BAT_TMTHEME,
@@ -1495,7 +1881,12 @@ impl Adapter for BatAdapter {
         Ok(ValidationReport::ok())
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, platform: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        platform: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         let bin = if platform.which("bat").is_some() {
             Some("bat")
         } else if platform.which("batcat").is_some() {
@@ -1505,7 +1896,8 @@ impl Adapter for BatAdapter {
         };
         let Some(bin) = bin else {
             return Ok(ReloadOutcome::Skipped {
-                detail: "bat binary not found; run `bat cache --build` after installing bat".to_string(),
+                detail: "bat binary not found; run `bat cache --build` after installing bat"
+                    .to_string(),
             });
         };
         match platform.run(bin, &["cache", "--build"]) {
@@ -1513,7 +1905,11 @@ impl Adapter for BatAdapter {
                 detail: format!("rebuilt bat theme cache (`{bin} cache --build`)"),
             }),
             Ok(out) => Ok(ReloadOutcome::Failed {
-                detail: format!("{bin} cache --build exited with {}: {}", out.status, out.stderr.trim()),
+                detail: format!(
+                    "{bin} cache --build exited with {}: {}",
+                    out.status,
+                    out.stderr.trim()
+                ),
             }),
             Err(err) => Ok(ReloadOutcome::Failed {
                 detail: err.to_string(),
@@ -1521,7 +1917,11 @@ impl Adapter for BatAdapter {
         }
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_unhook(self.id(), detection))
     }
 }
@@ -1533,10 +1933,18 @@ impl Adapter for BatAdapter {
 pub struct DeltaAdapter;
 
 impl Adapter for DeltaAdapter {
-    fn id(&self) -> &'static str { "delta" }
-    fn display_name(&self) -> &'static str { "git-delta" }
-    fn kind(&self) -> AdapterKind { AdapterKind::DevTool }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "delta"
+    }
+    fn display_name(&self) -> &'static str {
+        "git-delta"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::DevTool
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         Ok(DetectionReport {
@@ -1546,7 +1954,9 @@ impl Adapter for DeltaAdapter {
             path_kind: PathKind::Missing,
             extra_config_paths: Vec::new(),
             active_in_session: false,
-            notes: vec!["opt-in Tier 2: include generated/delta.gitconfig from ~/.gitconfig".to_string()],
+            notes: vec![
+                "opt-in Tier 2: include generated/delta.gitconfig from ~/.gitconfig".to_string(),
+            ],
         })
     }
 
@@ -1554,7 +1964,12 @@ impl Adapter for DeltaAdapter {
         CapabilityFlags::TRUECOLOR
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, _d: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         let mut plan = AdapterPlan::new(self.id());
         if !ctx.options.explicit_only {
             return Ok(plan);
@@ -1567,7 +1982,9 @@ impl Adapter for DeltaAdapter {
             )
             .with_hint(format!(
                 "[include]\n  path = {}\n[delta]\n  features = kiseki",
-                ctx.paths.generated(artifact_names::DELTA_GITCONFIG).display()
+                ctx.paths
+                    .generated(artifact_names::DELTA_GITCONFIG)
+                    .display()
             )),
         );
         Ok(plan)
@@ -1577,13 +1994,22 @@ impl Adapter for DeltaAdapter {
         Ok(ValidationReport::ok())
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
             detail: "git-delta reads generated/delta.gitconfig on next git diff".to_string(),
         })
     }
 
-    fn plan_unhook(&self, _d: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        _d: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(AdapterPlan::new(self.id()))
     }
 }
@@ -1595,10 +2021,18 @@ impl Adapter for DeltaAdapter {
 pub struct LazygitAdapter;
 
 impl Adapter for LazygitAdapter {
-    fn id(&self) -> &'static str { "lazygit" }
-    fn display_name(&self) -> &'static str { "lazygit" }
-    fn kind(&self) -> AdapterKind { AdapterKind::DevTool }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "lazygit"
+    }
+    fn display_name(&self) -> &'static str {
+        "lazygit"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::DevTool
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         Ok(DetectionReport {
@@ -1608,7 +2042,9 @@ impl Adapter for LazygitAdapter {
             path_kind: PathKind::Missing,
             extra_config_paths: Vec::new(),
             active_in_session: false,
-            notes: vec!["opt-in Tier 2: append generated/lazygit.yml to LG_CONFIG_FILE".to_string()],
+            notes: vec![
+                "opt-in Tier 2: append generated/lazygit.yml to LG_CONFIG_FILE".to_string(),
+            ],
         })
     }
 
@@ -1616,7 +2052,12 @@ impl Adapter for LazygitAdapter {
         CapabilityFlags::TRUECOLOR
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, _d: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         let mut plan = AdapterPlan::new(self.id());
         if !ctx.options.explicit_only {
             return Ok(plan);
@@ -1643,13 +2084,22 @@ impl Adapter for LazygitAdapter {
         Ok(ValidationReport::ok())
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
             detail: "lazygit reads generated/lazygit.yml on next launch".to_string(),
         })
     }
 
-    fn plan_unhook(&self, _d: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        _d: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(AdapterPlan::new(self.id()))
     }
 }
@@ -1668,19 +2118,35 @@ impl BtopAdapter {
         {
             return Some(PathBuf::from(explicit));
         }
-        Some(xdg_config_home(platform)?.join("btop").join("themes").join("kiseki.theme"))
+        Some(
+            xdg_config_home(platform)?
+                .join("btop")
+                .join("themes")
+                .join("kiseki.theme"),
+        )
     }
 }
 
 impl Adapter for BtopAdapter {
-    fn id(&self) -> &'static str { "btop" }
-    fn display_name(&self) -> &'static str { "btop" }
-    fn kind(&self) -> AdapterKind { AdapterKind::SystemMonitor }
-    fn tier(&self) -> IntegrationTier { IntegrationTier::Tier2OptInArtifact }
+    fn id(&self) -> &'static str {
+        "btop"
+    }
+    fn display_name(&self) -> &'static str {
+        "btop"
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::SystemMonitor
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier2OptInArtifact
+    }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         let config_path = Self::target_path(platform);
-        let path_kind = config_path.as_deref().map(|p| platform.inspect(p)).unwrap_or(PathKind::Missing);
+        let path_kind = config_path
+            .as_deref()
+            .map(|p| platform.inspect(p))
+            .unwrap_or(PathKind::Missing);
         let installed = platform.which("btop").is_some() || path_kind != PathKind::Missing;
         Ok(DetectionReport {
             installed,
@@ -1697,7 +2163,12 @@ impl Adapter for BtopAdapter {
         CapabilityFlags::TRUECOLOR
     }
 
-    fn plan(&self, ctx: &PlanContext<'_>, detection: &DetectionReport, _c: CapabilityFlags) -> Result<AdapterPlan> {
+    fn plan(
+        &self,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _c: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_theme(
             self.id(),
             artifact_names::BTOP_THEME,
@@ -1711,13 +2182,22 @@ impl Adapter for BtopAdapter {
         Ok(ValidationReport::ok())
     }
 
-    fn reload(&self, _d: &DetectionReport, _c: CapabilityFlags, _pl: &dyn Platform) -> Result<ReloadOutcome> {
+    fn reload(
+        &self,
+        _d: &DetectionReport,
+        _c: CapabilityFlags,
+        _pl: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
         Ok(ReloadOutcome::AutoReload {
             detail: "btop theme updated".to_string(),
         })
     }
 
-    fn plan_unhook(&self, detection: &DetectionReport, _p: &kiseki_platform::KisekiPaths) -> Result<AdapterPlan> {
+    fn plan_unhook(
+        &self,
+        detection: &DetectionReport,
+        _p: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
         Ok(plan_drop_in_unhook(self.id(), detection))
     }
 }
@@ -1749,7 +2229,10 @@ mod agent_tests {
         for (os, runtime) in [(OsKind::Windows, "vimfiles"), (OsKind::MacOs, ".vim")] {
             platform.set_os(os);
             let detection = VimAdapter.detect(&EnvContext::local(), &platform).unwrap();
-            assert_eq!(detection.config_path, Some(dir.path().join(runtime).join("colors/kiseki.vim")));
+            assert_eq!(
+                detection.config_path,
+                Some(dir.path().join(runtime).join("colors/kiseki.vim"))
+            );
         }
     }
 
@@ -1759,17 +2242,43 @@ mod agent_tests {
         let platform = MockPlatform::new(dir.path());
         let theme = resolved_theme();
         let output = compile(&CompileInput::new(
-            &theme, CompileOptions::new(platform.paths().config_dir(), dir.path()),
-        )).unwrap();
-        let options = PlanOptions { explicit_only: true, ..PlanOptions::default() };
-        for (os, assignment) in [(OsKind::Windows, "$env:LG_CONFIG_FILE"), (OsKind::MacOs, "export LG_CONFIG_FILE")] {
+            &theme,
+            CompileOptions::new(platform.paths().config_dir(), dir.path()),
+        ))
+        .unwrap();
+        let options = PlanOptions {
+            explicit_only: true,
+            ..PlanOptions::default()
+        };
+        for (os, assignment) in [
+            (OsKind::Windows, "$env:LG_CONFIG_FILE"),
+            (OsKind::MacOs, "export LG_CONFIG_FILE"),
+        ] {
             platform.set_os(os);
-            let env = EnvContext { os, ..EnvContext::local() };
-            let ctx = PlanContext { theme: &theme, artifacts: &output.artifacts, env: &env, paths: platform.paths(), options: &options };
+            let env = EnvContext {
+                os,
+                ..EnvContext::local()
+            };
+            let ctx = PlanContext {
+                theme: &theme,
+                artifacts: &output.artifacts,
+                env: &env,
+                paths: platform.paths(),
+                options: &options,
+            };
             let detection = LazygitAdapter.detect(&env, &platform).unwrap();
-            let plan = LazygitAdapter.plan(&ctx, &detection, LazygitAdapter.capabilities(&detection, &env)).unwrap();
+            let plan = LazygitAdapter
+                .plan(
+                    &ctx,
+                    &detection,
+                    LazygitAdapter.capabilities(&detection, &env),
+                )
+                .unwrap();
             let hint = plan.diagnostics.items[0].hint.as_deref().unwrap();
-            assert!(hint.contains(assignment) && hint.contains("lazygit --print-config-dir"), "{os}: {hint}");
+            assert!(
+                hint.contains(assignment) && hint.contains("lazygit --print-config-dir"),
+                "{os}: {hint}"
+            );
         }
     }
 
@@ -1852,7 +2361,9 @@ mod agent_tests {
             std::fs::create_dir_all(expected_target.parent().unwrap()).unwrap();
             std::fs::write(expected_target, b"test").unwrap();
             let det_existing = adapter.detect(&env, &platform).unwrap();
-            let unhook = adapter.plan_unhook(&det_existing, platform.paths()).unwrap();
+            let unhook = adapter
+                .plan_unhook(&det_existing, platform.paths())
+                .unwrap();
             assert!(
                 unhook.operations.iter().any(|op| matches!(
                     op,

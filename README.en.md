@@ -95,7 +95,7 @@ cargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli
 kiseki deps install
 ```
 
-### Build from Source (Requires Rust 1.85+)
+### Build from Source (Requires Rust 1.90+)
 
 ```bash
 git clone -b v2 https://github.com/nerv-base/kiseki-terminal.git

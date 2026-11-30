@@ -460,10 +460,7 @@ mod tests {
     }
 
     fn assert_zh_tree_complete(cmd: &mut Command, path: &str, is_root: bool) {
-        let about = cmd
-            .get_about()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
+        let about = cmd.get_about().map(|s| s.to_string()).unwrap_or_default();
         assert!(
             has_cjk(&about),
             "command `{path}` is missing Chinese about text: {about:?}"
@@ -473,10 +470,7 @@ mod tests {
             if arg.is_hide_set() {
                 continue;
             }
-            let help = arg
-                .get_help()
-                .map(|s| s.to_string())
-                .unwrap_or_default();
+            let help = arg.get_help().map(|s| s.to_string()).unwrap_or_default();
             assert!(
                 has_cjk(&help),
                 "command `{path}` arg `{}` is missing Chinese help text: {help:?}",
@@ -511,10 +505,7 @@ mod tests {
     }
 
     fn assert_en_tree_complete(cmd: &mut Command, path: &str) {
-        let about = cmd
-            .get_about()
-            .map(|s| s.to_string())
-            .unwrap_or_default();
+        let about = cmd.get_about().map(|s| s.to_string()).unwrap_or_default();
         assert!(
             !about.trim().is_empty(),
             "command `{path}` is missing English about text"
@@ -523,10 +514,7 @@ mod tests {
             if arg.is_hide_set() {
                 continue;
             }
-            let help = arg
-                .get_help()
-                .map(|s| s.to_string())
-                .unwrap_or_default();
+            let help = arg.get_help().map(|s| s.to_string()).unwrap_or_default();
             assert!(
                 !help.trim().is_empty(),
                 "command `{path}` arg `{}` is missing English help text",

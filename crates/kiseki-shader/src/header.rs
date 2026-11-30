@@ -73,7 +73,11 @@ impl HeaderParams {
 ///
 /// The output is deterministic for a given `(theme, params, language)` triple,
 /// which is what makes the compiled shader artefacts reproducible.
-pub fn build_header(theme: &ResolvedTheme, params: HeaderParams, language: ShaderLanguage) -> String {
+pub fn build_header(
+    theme: &ResolvedTheme,
+    params: HeaderParams,
+    language: ShaderLanguage,
+) -> String {
     build_header_with_origin(theme, params, language, GlslYOrigin::TopLeft)
 }
 
@@ -112,15 +116,23 @@ pub fn build_header_with_origin(
         "#define KISEKI_QUALITY_LEVEL {}\n",
         theme.profile.quality_level()
     ));
-    out.push_str(&format!("#define KISEKI_BASE_BG {vector}({br:.6}, {bg:.6}, {bb:.6})\n"));
+    out.push_str(&format!(
+        "#define KISEKI_BASE_BG {vector}({br:.6}, {bg:.6}, {bb:.6})\n"
+    ));
     out.push_str(&format!(
         "#define KISEKI_ACCENT_PRIMARY {vector}({pr:.6}, {pg:.6}, {pb:.6})\n"
     ));
     out.push_str(&format!(
         "#define KISEKI_ACCENT_SECONDARY {vector}({sr:.6}, {sg:.6}, {sb:.6})\n"
     ));
-    out.push_str(&format!("#define KISEKI_BG_OPACITY {:.4}\n", params.bg_opacity));
-    out.push_str(&format!("#define KISEKI_WINDOW_ALPHA {:.4}\n", params.window_alpha));
+    out.push_str(&format!(
+        "#define KISEKI_BG_OPACITY {:.4}\n",
+        params.bg_opacity
+    ));
+    out.push_str(&format!(
+        "#define KISEKI_WINDOW_ALPHA {:.4}\n",
+        params.window_alpha
+    ));
     out.push_str(&format!("#define KISEKI_SAFE_ZONE_SIDE {safe_zone_side}\n"));
     out.push_str(&format!(
         "#define KISEKI_SAFE_ZONE_START_X {:.4}\n",
@@ -144,7 +156,9 @@ pub fn build_header_with_origin(
         let wallpaper = theme.atmosphere.wallpaper.as_ref();
         // Windows Terminal defaults to center + uniformToFill. D3D's origin
         // is the upper left, so the bottom edge corresponds to y = 1.
-        let alignment = wallpaper.and_then(|w| w.alignment).unwrap_or(WallpaperAlignment::Center);
+        let alignment = wallpaper
+            .and_then(|w| w.alignment)
+            .unwrap_or(WallpaperAlignment::Center);
         let anchor = match alignment {
             WallpaperAlignment::Center => "0.5, 0.5",
             WallpaperAlignment::TopLeft => "0.0, 0.0",
@@ -153,7 +167,9 @@ pub fn build_header_with_origin(
             WallpaperAlignment::BottomRight => "1.0, 1.0",
         };
         let fit = wallpaper.and_then(|w| w.fit).unwrap_or(WallpaperFit::Cover);
-        out.push_str(&format!("#define KISEKI_WALLPAPER_ANCHOR float2({anchor})\n"));
+        out.push_str(&format!(
+            "#define KISEKI_WALLPAPER_ANCHOR float2({anchor})\n"
+        ));
         out.push_str(&format!(
             "#define KISEKI_WALLPAPER_CONTAIN {}\n",
             u8::from(fit == WallpaperFit::Contain)
@@ -270,7 +286,10 @@ pub fn to_macro_case(name: &str) -> String {
     let mut out = String::with_capacity(name.len() + 4);
     for (index, ch) in name.chars().enumerate() {
         if ch.is_ascii_uppercase() && index > 0 {
-            let previous_lower = name.chars().nth(index - 1).is_some_and(|c| c.is_ascii_lowercase());
+            let previous_lower = name
+                .chars()
+                .nth(index - 1)
+                .is_some_and(|c| c.is_ascii_lowercase());
             if previous_lower {
                 out.push('_');
             }
@@ -288,10 +307,8 @@ mod tests {
 
     fn theme(profile: RenderingProfile) -> ResolvedTheme {
         let mut pack: kiseki_schema::ThemePack = kiseki_schema::ThemePack {
-            manifest: serde_json::from_str(include_str!(
-                "../../../themes/nerv-eva/manifest.json"
-            ))
-            .unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
             tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
                 .unwrap(),
         };
@@ -313,7 +330,11 @@ mod tests {
     #[test]
     fn header_declares_every_required_macro() {
         let theme = theme(RenderingProfile::Balanced);
-        let header = build_header(&theme, HeaderParams::from_theme(&theme), ShaderLanguage::Glsl);
+        let header = build_header(
+            &theme,
+            HeaderParams::from_theme(&theme),
+            ShaderLanguage::Glsl,
+        );
         for macro_name in [
             "KISEKI_QUALITY_LEVEL",
             "KISEKI_BASE_BG",
@@ -329,7 +350,10 @@ mod tests {
             "KISEKI_PARAM_HEARTBEAT_HZ",
             "KISEKI_PARAM_HEX_CELL_PX",
         ] {
-            assert!(header.contains(&format!("#define {macro_name} ")), "missing {macro_name}");
+            assert!(
+                header.contains(&format!("#define {macro_name} ")),
+                "missing {macro_name}"
+            );
         }
         assert!(header.starts_with("// === Auto-generated"));
         assert!(header.trim_end().ends_with("// === End Kiseki Header ==="));
@@ -343,7 +367,11 @@ mod tests {
             (RenderingProfile::Ultra, "3"),
         ] {
             let theme = theme(profile);
-            let header = build_header(&theme, HeaderParams::from_theme(&theme), ShaderLanguage::Glsl);
+            let header = build_header(
+                &theme,
+                HeaderParams::from_theme(&theme),
+                ShaderLanguage::Glsl,
+            );
             assert!(
                 header.contains(&format!("#define KISEKI_QUALITY_LEVEL {level}\n")),
                 "{profile} -> {header}"
@@ -354,17 +382,35 @@ mod tests {
     #[test]
     fn colors_are_rendered_as_unit_vectors() {
         let theme = theme(RenderingProfile::Balanced);
-        let header = build_header(&theme, HeaderParams::from_theme(&theme), ShaderLanguage::Glsl);
+        let header = build_header(
+            &theme,
+            HeaderParams::from_theme(&theme),
+            ShaderLanguage::Glsl,
+        );
         // #0B090A -> 11/255, 9/255, 10/255
-        assert!(header.contains("#define KISEKI_BASE_BG vec3(0.043137, 0.035294, 0.039216)"), "{header}");
-        assert!(header.contains("#define KISEKI_ACCENT_PRIMARY vec3(0.941176, 0.415686, 0.133333)"), "{header}");
+        assert!(
+            header.contains("#define KISEKI_BASE_BG vec3(0.043137, 0.035294, 0.039216)"),
+            "{header}"
+        );
+        assert!(
+            header.contains("#define KISEKI_ACCENT_PRIMARY vec3(0.941176, 0.415686, 0.133333)"),
+            "{header}"
+        );
     }
 
     #[test]
     fn hlsl_header_uses_float3_vectors() {
         let theme = theme(RenderingProfile::Balanced);
-        let header = build_header(&theme, HeaderParams::from_theme(&theme), ShaderLanguage::Hlsl);
-        for macro_name in ["KISEKI_BASE_BG", "KISEKI_ACCENT_PRIMARY", "KISEKI_ACCENT_SECONDARY"] {
+        let header = build_header(
+            &theme,
+            HeaderParams::from_theme(&theme),
+            ShaderLanguage::Hlsl,
+        );
+        for macro_name in [
+            "KISEKI_BASE_BG",
+            "KISEKI_ACCENT_PRIMARY",
+            "KISEKI_ACCENT_SECONDARY",
+        ] {
             assert!(
                 header.contains(&format!("#define {macro_name} float3(")),
                 "{macro_name} must use float3 in HLSL:\n{header}"
@@ -413,15 +459,21 @@ mod tests {
     fn helpers_use_ordered_smoothstep_edges() {
         for helper in [HELPERS_GLSL, HELPERS_HLSL] {
             let lint = crate::lint::lint_source(helper);
-            assert!(lint.diagnostics.iter().all(|d| !d.is_fatal()), "{:?}", lint.diagnostics);
+            assert!(
+                lint.diagnostics.iter().all(|d| !d.is_fatal()),
+                "{:?}",
+                lint.diagnostics
+            );
         }
     }
 
     #[test]
     fn header_emits_y_origin_safe_zone_and_hlsl_color_params() {
         let mut pack = kiseki_schema::ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         };
         pack.tokens
             .atmosphere

@@ -9,7 +9,10 @@ use kiseki_compiler::artifact::names as artifact_names;
 use kiseki_platform::{Platform, ReloadOutcome};
 use kiseki_types::{CapabilityFlags, Diagnostic, EnvContext, Result};
 
-use crate::{Adapter, AdapterKind, AdapterPlan, DetectionReport, IntegrationTier, PlanContext, ValidationReport};
+use crate::{
+    Adapter, AdapterKind, AdapterPlan, DetectionReport, IntegrationTier, PlanContext,
+    ValidationReport,
+};
 
 /// Fastfetch monitor adapter.
 pub struct FastfetchAdapter;
@@ -95,7 +98,11 @@ impl Adapter for FastfetchAdapter {
 
     fn validate(&self, plan: &AdapterPlan, _platform: &dyn Platform) -> Result<ValidationReport> {
         let mut report = ValidationReport::ok();
-        for diagnostic in plan.diagnostics.iter().filter(|diagnostic| diagnostic.is_fatal()) {
+        for diagnostic in plan
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.is_fatal())
+        {
             report.push(diagnostic.clone());
         }
         Ok(report)
@@ -127,7 +134,7 @@ mod tests {
     use crate::PlanOptions;
     use kiseki_compiler::{compile, CompileInput, CompileOptions};
     use kiseki_platform::MockPlatform;
-    use kiseki_schema::{ThemePack, ResolvedTheme};
+    use kiseki_schema::{ResolvedTheme, ThemePack};
     use kiseki_types::RenderingProfile;
 
     const GLSL: &str = include_str!("../../../themes/nerv-eva/shaders/live.glsl");
@@ -135,8 +142,10 @@ mod tests {
 
     fn theme() -> ResolvedTheme {
         let pack = ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         };
         ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced)
     }
@@ -147,10 +156,13 @@ mod tests {
         let platform = MockPlatform::new(dir.path());
         let theme = theme();
         let output = compile(
-            &CompileInput::new(&theme, CompileOptions::new(platform.paths().config_dir(), "/data/themes/nerv-eva"))
-                .with_glsl(Some(GLSL))
-                .with_hlsl(Some(HLSL))
-                .with_logo(Some("logo")),
+            &CompileInput::new(
+                &theme,
+                CompileOptions::new(platform.paths().config_dir(), "/data/themes/nerv-eva"),
+            )
+            .with_glsl(Some(GLSL))
+            .with_hlsl(Some(HLSL))
+            .with_logo(Some("logo")),
         )
         .unwrap();
         let plan = FastfetchAdapter

@@ -331,16 +331,18 @@ pub fn probe_all_cached(
     lookup_version: impl FnMut(&ToolSpec, &Path) -> Option<Option<String>>,
     store_version: impl FnMut(&ToolSpec, &Path, Option<&str>),
 ) -> Vec<ToolProbe> {
-    probe_all_cached_for_lang(platform, summary_only, Lang::Zh, lookup_version, store_version)
+    probe_all_cached_for_lang(
+        platform,
+        summary_only,
+        Lang::Zh,
+        lookup_version,
+        store_version,
+    )
 }
 
 /// True when `tool` applies to the host OS (e.g. Zsh plugins are Unix-only).
 pub fn tool_applicable(tool: &ToolSpec, os: OsKind) -> bool {
-    !(os == OsKind::Windows
-        && matches!(
-            tool.id,
-            "zsh-syntax-highlighting" | "zsh-autosuggestions"
-        ))
+    !(os == OsKind::Windows && matches!(tool.id, "zsh-syntax-highlighting" | "zsh-autosuggestions"))
 }
 
 /// Localized variant of [`probe_all_cached`].
@@ -438,7 +440,14 @@ fn known_path_applicable(os: OsKind, path: &str) -> bool {
 
 #[cfg(test)]
 fn probe(platform: &dyn Platform, tool: &ToolSpec) -> ToolProbe {
-    probe_with(platform, tool, false, Lang::Zh, &mut |_, _| None, &mut |_, _, _| {})
+    probe_with(
+        platform,
+        tool,
+        false,
+        Lang::Zh,
+        &mut |_, _| None,
+        &mut |_, _, _| {},
+    )
 }
 
 fn probe_with(
@@ -516,7 +525,9 @@ fn probe_with(
         };
         match (os, lang) {
             (OsKind::MacOs, Lang::Zh) => format!("安装 {}（`brew install {}`）", tool.id, tool.id),
-            (OsKind::MacOs, Lang::En) => format!("Install {} (`brew install {}`)", tool.id, tool.id),
+            (OsKind::MacOs, Lang::En) => {
+                format!("Install {} (`brew install {}`)", tool.id, tool.id)
+            }
             (OsKind::Windows, Lang::Zh) => {
                 format!("安装 {}（`winget install {winget_id}`）", tool.id)
             }
@@ -702,7 +713,9 @@ mod tests {
         };
         let _ = probe(&linux_rec, &spec);
         let linux_probed = linux_rec.probed.lock().unwrap();
-        assert!(linux_probed.iter().any(|p| p.starts_with("/home/linuxbrew")));
+        assert!(linux_probed
+            .iter()
+            .any(|p| p.starts_with("/home/linuxbrew")));
     }
 
     #[test]
@@ -714,7 +727,8 @@ mod tests {
         assert!(
             !probes
                 .iter()
-                .any(|p| p.tool_id == "zsh-syntax-highlighting" || p.tool_id == "zsh-autosuggestions"),
+                .any(|p| p.tool_id == "zsh-syntax-highlighting"
+                    || p.tool_id == "zsh-autosuggestions"),
             "Windows should not probe Unix-only Zsh plugins"
         );
         for probe in &probes {

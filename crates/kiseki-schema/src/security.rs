@@ -56,12 +56,18 @@ pub fn validate_relative_path(raw: &str) -> Result<(), String> {
                 "path segment {segment:?} must not end with a dot (Windows portability)"
             ));
         }
-        let stem = segment.split('.').next().unwrap_or_default().to_ascii_lowercase();
+        let stem = segment
+            .split('.')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         let reserved = matches!(stem.as_str(), "con" | "prn" | "aux" | "nul")
             || stem
                 .strip_prefix("com")
                 .or_else(|| stem.strip_prefix("lpt"))
-                .is_some_and(|suffix| matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"));
+                .is_some_and(|suffix| {
+                    matches!(suffix, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9")
+                });
         if reserved {
             return Err(format!(
                 "path segment {segment:?} uses a reserved Windows device name"
@@ -71,10 +77,12 @@ pub fn validate_relative_path(raw: &str) -> Result<(), String> {
     // Defence in depth: the structural check above is authoritative, but a
     // normalized path must also stay inside the pack root.
     let path = Path::new(raw);
-    if path
-        .components()
-        .any(|component| matches!(component, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
-    {
+    if path.components().any(|component| {
+        matches!(
+            component,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
         return Err("path escapes the theme pack root".to_string());
     }
     Ok(())
@@ -112,7 +120,10 @@ pub fn validate_safe_label(raw: &str, field: &str, max_len: usize) -> Result<(),
     if len > max_len {
         return Err(format!("{field} exceeds {max_len} characters ({len})"));
     }
-    if let Some(bad) = raw.chars().find(|ch| INJECTION_CHARS.contains(ch) || ch.is_control()) {
+    if let Some(bad) = raw
+        .chars()
+        .find(|ch| INJECTION_CHARS.contains(ch) || ch.is_control())
+    {
         return Err(format!("{field} contains forbidden character {bad:?}"));
     }
     Ok(())
@@ -134,7 +145,9 @@ pub fn lint_pack_file_listing(files: &[String]) -> Vec<Diagnostic> {
                 diagnostics.push(Diagnostic::new(
                     DiagnosticSeverity::Error,
                     "security.forbidden-extension",
-                    format!("theme pack must not ship '{file}': '.{extension}' files can execute code"),
+                    format!(
+                        "theme pack must not ship '{file}': '.{extension}' files can execute code"
+                    ),
                 ));
                 continue;
             }
@@ -263,7 +276,11 @@ pub fn lint_control_characters(content: &str, allow_ansi: bool) -> Vec<Diagnosti
             diagnostics.push(Diagnostic::new(
                 DiagnosticSeverity::Error,
                 "security.control-character",
-                format!("line {} contains control character U+{:04X}", line_index + 1, ch as u32),
+                format!(
+                    "line {} contains control character U+{:04X}",
+                    line_index + 1,
+                    ch as u32
+                ),
             ));
         }
     }
@@ -297,7 +314,10 @@ mod tests {
             "shaders/lpt9.glsl",
             "assets/wallpaper.",
         ] {
-            assert!(validate_relative_path(path).is_err(), "{path} must be rejected");
+            assert!(
+                validate_relative_path(path).is_err(),
+                "{path} must be rejected"
+            );
         }
         assert!(validate_relative_path("assets/console.png").is_ok());
         assert!(validate_relative_path("assets/com10.png").is_ok());
@@ -317,7 +337,10 @@ mod tests {
             "assets/wallpaper.png\n",
             "",
         ] {
-            assert!(validate_relative_path(path).is_err(), "{path:?} should be rejected");
+            assert!(
+                validate_relative_path(path).is_err(),
+                "{path:?} should be rejected"
+            );
         }
     }
 
@@ -453,7 +476,12 @@ mod tests {
 
     #[test]
     fn logo_allows_printable_text_and_layout_characters() {
-        assert_eq!(audit_logo_text("▐  UNIT-02  ▐\n\t\r\n", 1024).unwrap().sgr_count, 0);
+        assert_eq!(
+            audit_logo_text("▐  UNIT-02  ▐\n\t\r\n", 1024)
+                .unwrap()
+                .sgr_count,
+            0
+        );
         // Non-ASCII printable text is fine.
         assert!(audit_logo_text("弐号機\n", 1024).is_ok());
     }

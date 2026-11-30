@@ -52,8 +52,11 @@ mod tests {
         .unwrap();
         let manifest_path = pack_dir.join("manifest.json");
         let raw = std::fs::read_to_string(&manifest_path).unwrap();
-        std::fs::write(&manifest_path, raw.replace("\"0.1.0\"", &format!("\"{version}\"")))
-            .unwrap();
+        std::fs::write(
+            &manifest_path,
+            raw.replace("\"0.1.0\"", &format!("\"{version}\"")),
+        )
+        .unwrap();
         let bytes = pack_dir_tar_gz(&pack_dir, Some(&format!("{id}-abc12345"))).unwrap();
         let sha = sha256_hex(&bytes);
         (bytes, sha)
@@ -223,14 +226,7 @@ mod tests {
         }
         let case_bytes = builder.into_inner().unwrap().finish().unwrap();
         let dest3 = tempfile::tempdir().unwrap();
-        assert!(extract_tar_gz_safely(
-            &case_bytes,
-            None,
-            None,
-            None,
-            dest3.path()
-        )
-        .is_err());
+        assert!(extract_tar_gz_safely(&case_bytes, None, None, None, dest3.path()).is_err());
     }
 
     #[test]
@@ -301,7 +297,9 @@ mod tests {
                             .to_ascii_lowercase()
                             .contains(&format!("if-none-match: {etag}"))
                         {
-                            let _ = stream.write_all(b"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\n\r\n");
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\n\r\n",
+                            );
                         } else {
                             let header = format!(
                                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nETag: {etag}\r\nContent-Length: {}\r\n\r\n",
@@ -334,7 +332,8 @@ mod tests {
                         let _ = stream.write_all(&tar_v2_srv);
                     }
                     _ => {
-                        let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
+                        let _ = stream
+                            .write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
                     }
                 }
             }
@@ -388,12 +387,30 @@ mod tests {
 
     #[test]
     fn scoped_gallery_index_handles_same_slug_across_authors_and_thumb_cache() {
-        let mut a = sample_entry("yanami-anna", "1.0.0", "aaa", "u1".into(), None, "s1".into(), 200, 900);
+        let mut a = sample_entry(
+            "yanami-anna",
+            "1.0.0",
+            "aaa",
+            "u1".into(),
+            None,
+            "s1".into(),
+            200,
+            900,
+        );
         a.owner = Some("zzstar101".into());
         a.qualified_id = Some("@zzstar101/yanami-anna".into());
         a.repo = "zzstar101/kiseki-theme-yanami-anna".into();
 
-        let mut b = sample_entry("yanami-anna", "1.0.0", "bbb", "u2".into(), None, "s2".into(), 40, 120);
+        let mut b = sample_entry(
+            "yanami-anna",
+            "1.0.0",
+            "bbb",
+            "u2".into(),
+            None,
+            "s2".into(),
+            40,
+            120,
+        );
         b.owner = Some("bob".into());
         b.qualified_id = Some("@bob/yanami-anna".into());
         b.repo = "bob/yanami-anna".into();
@@ -463,8 +480,26 @@ mod tests {
 
     #[test]
     fn sorting_orders_by_trending_downloads_and_stars() {
-        let a = sample_entry("alpha", "1.0.0", "aaa", "u".into(), None, "s".into(), 50, 1000);
-        let b = sample_entry("beta", "1.0.0", "bbb", "u".into(), None, "s".into(), 500, 100);
+        let a = sample_entry(
+            "alpha",
+            "1.0.0",
+            "aaa",
+            "u".into(),
+            None,
+            "s".into(),
+            50,
+            1000,
+        );
+        let b = sample_entry(
+            "beta",
+            "1.0.0",
+            "bbb",
+            "u".into(),
+            None,
+            "s".into(),
+            500,
+            100,
+        );
         let list = [a, b];
 
         let by_dl = filter_and_sort(
@@ -488,14 +523,41 @@ mod tests {
 
     #[test]
     fn filtering_by_category_and_tuned_for_works() {
-        let mut term = sample_entry("term-one", "1.0.0", "aaa", "u".into(), None, "s".into(), 10, 10);
+        let mut term = sample_entry(
+            "term-one",
+            "1.0.0",
+            "aaa",
+            "u".into(),
+            None,
+            "s".into(),
+            10,
+            10,
+        );
         term.category = ThemeCategory::Terminal;
 
-        let mut agent = sample_entry("agent-one", "1.0.0", "bbb", "u".into(), None, "s".into(), 10, 10);
+        let mut agent = sample_entry(
+            "agent-one",
+            "1.0.0",
+            "bbb",
+            "u".into(),
+            None,
+            "s".into(),
+            10,
+            10,
+        );
         agent.category = ThemeCategory::Agent;
         agent.tuned_for = vec!["claude-code".into(), "opencode".into()];
 
-        let mut univ = sample_entry("univ-one", "1.0.0", "ccc", "u".into(), None, "s".into(), 10, 10);
+        let mut univ = sample_entry(
+            "univ-one",
+            "1.0.0",
+            "ccc",
+            "u".into(),
+            None,
+            "s".into(),
+            10,
+            10,
+        );
         univ.category = ThemeCategory::Universal;
         univ.tuned_for = vec!["codex".into()];
 

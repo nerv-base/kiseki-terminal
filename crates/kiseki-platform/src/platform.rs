@@ -15,7 +15,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use kiseki_types::{Appearance, KisekiError, OsKind, PowerSource, Result};
 
-use crate::fs::{self as fsutil, list_dir, read_bytes, read_to_string, PathKind, SyncMode, WriteOutcome};
+use crate::fs::{
+    self as fsutil, list_dir, read_bytes, read_to_string, PathKind, SyncMode, WriteOutcome,
+};
 use crate::lock::{Lock, DEFAULT_TIMEOUT};
 use crate::paths::KisekiPaths;
 
@@ -574,7 +576,9 @@ fn build_which_index(path_env: &str, pathext: Option<&str>) -> HashMap<String, P
             };
             // A query that already carries an extension (for example
             // `tool.ps1`) resolves by exact filename.
-            index.entry(file_name.clone()).or_insert_with(|| path.clone());
+            index
+                .entry(file_name.clone())
+                .or_insert_with(|| path.clone());
             let Some(rank) = windows_extension_rank(extension, pathext) else {
                 continue;
             };
@@ -651,7 +655,12 @@ pub struct RecordedCommand {
 
 impl RecordedCommand {
     pub fn matches(&self, program: &str, args: &[&str]) -> bool {
-        self.program == program && self.args.iter().map(String::as_str).eq(args.iter().copied())
+        self.program == program
+            && self
+                .args
+                .iter()
+                .map(String::as_str)
+                .eq(args.iter().copied())
     }
 }
 
@@ -698,7 +707,10 @@ impl MockPlatform {
     }
 
     pub fn set_env(&self, key: &str, value: &str) -> &Self {
-        self.env.lock().unwrap().insert(key.to_string(), value.to_string());
+        self.env
+            .lock()
+            .unwrap()
+            .insert(key.to_string(), value.to_string());
         self
     }
 
@@ -919,7 +931,10 @@ mod tests {
         assert_eq!(platform.env_var("TERM_PROGRAM").as_deref(), Some("ghostty"));
         let file = platform.paths().generated("x.txt");
         platform.write_preserving_symlinks(&file, b"hi").unwrap();
-        assert_eq!(platform.read_to_string(&file).unwrap().as_deref(), Some("hi"));
+        assert_eq!(
+            platform.read_to_string(&file).unwrap().as_deref(),
+            Some("hi")
+        );
 
         let output = platform.run("ghostty", &["+version"]).unwrap();
         assert!(output.success());

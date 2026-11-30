@@ -3,7 +3,9 @@
 use serde::{Deserialize, Serialize};
 
 /// The dynamic-effect quality tier a theme is rendered at.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum RenderingProfile {
     /// Static wallpaper and palette only, no shader pass at all.
@@ -77,7 +79,9 @@ impl std::str::FromStr for RenderingProfile {
             "balanced" => Ok(Self::Balanced),
             "ultra" => Ok(Self::Ultra),
             "accessibility" => Ok(Self::Accessibility),
-            other => Err(crate::error::KisekiError::invalid_profile(other.to_string())),
+            other => Err(crate::error::KisekiError::invalid_profile(
+                other.to_string(),
+            )),
         }
     }
 }
@@ -107,14 +111,23 @@ mod tests {
 
     #[test]
     fn parses_from_str_case_insensitively() {
-        assert_eq!("Balanced".parse::<RenderingProfile>().unwrap(), RenderingProfile::Balanced);
-        assert_eq!(" eco ".parse::<RenderingProfile>().unwrap(), RenderingProfile::Eco);
+        assert_eq!(
+            "Balanced".parse::<RenderingProfile>().unwrap(),
+            RenderingProfile::Balanced
+        );
+        assert_eq!(
+            " eco ".parse::<RenderingProfile>().unwrap(),
+            RenderingProfile::Eco
+        );
         assert!("turbo".parse::<RenderingProfile>().is_err());
     }
 
     #[test]
     fn serde_is_lowercase() {
-        assert_eq!(serde_json::to_string(&RenderingProfile::Ultra).unwrap(), "\"ultra\"");
+        assert_eq!(
+            serde_json::to_string(&RenderingProfile::Ultra).unwrap(),
+            "\"ultra\""
+        );
         let parsed: RenderingProfile = serde_json::from_str("\"accessibility\"").unwrap();
         assert_eq!(parsed, RenderingProfile::Accessibility);
     }

@@ -8,7 +8,8 @@
 use std::collections::BTreeMap;
 
 use kiseki_types::{
-    AgentSurfaceMode, Appearance, Color, Lang, LocalizedText, RenderingProfile, ThemeCategory, ThemeId,
+    AgentSurfaceMode, Appearance, Color, Lang, LocalizedText, RenderingProfile, ThemeCategory,
+    ThemeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -1260,7 +1261,10 @@ mod tests {
     #[test]
     fn minimal_l1_only_tokens_parse() {
         let tokens: ThemeTokens = serde_json::from_str(MINIMAL_TOKENS).unwrap();
-        assert_eq!(tokens.palette.surfaces.base, Color::parse_hex("#0B090A").unwrap());
+        assert_eq!(
+            tokens.palette.surfaces.base,
+            Color::parse_hex("#0B090A").unwrap()
+        );
         assert!(tokens.syntax.is_none());
         assert!(tokens.atmosphere.is_none());
         assert!(tokens.overrides.is_none());
@@ -1277,7 +1281,10 @@ mod tests {
 
     #[test]
     fn unknown_fields_are_rejected() {
-        let json = MINIMAL_TOKENS.replace("\"schemaVersion\": 1,", "\"schemaVersion\": 1, \"evil\": 1,");
+        let json = MINIMAL_TOKENS.replace(
+            "\"schemaVersion\": 1,",
+            "\"schemaVersion\": 1, \"evil\": 1,",
+        );
         assert!(serde_json::from_str::<ThemeTokens>(&json).is_err());
     }
 
@@ -1303,7 +1310,10 @@ mod tests {
         }"##;
         let tokens: ThemeTokens = serde_json::from_str(json).unwrap();
         let params = &tokens.atmosphere.unwrap().shader.unwrap().params;
-        assert!(matches!(params["scanPeriodSec"], ShaderParamValue::Number(_)));
+        assert!(matches!(
+            params["scanPeriodSec"],
+            ShaderParamValue::Number(_)
+        ));
         assert!(matches!(params["glitch"], ShaderParamValue::Bool(true)));
         assert!(matches!(params["tint"], ShaderParamValue::Color(_)));
         assert_eq!(params["scanPeriodSec"].to_glsl_literal(), "7.5000");

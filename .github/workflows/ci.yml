@@ -24,7 +24,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          toolchain: 1.90.0
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - name: Check Windows PowerShell 5.1 installer syntax
         if: matrix.os == 'windows-latest'
@@ -34,6 +35,8 @@ jobs:
           $errors = $null
           $null = [Management.Automation.Language.Parser]::ParseFile((Resolve-Path scripts/install.ps1), [ref]$tokens, [ref]$errors)
           if ($errors) { throw ($errors | Out-String) }
+      - name: Check formatting
+        run: cargo fmt --all -- --check
       - name: Run workspace tests
         run: cargo test --workspace
       - name: Run clippy
@@ -88,6 +91,8 @@ jobs:
           fi
       - uses: dtolnay/rust-toolchain@stable
         if: steps.pins.outputs.changed == 'true'
+        with:
+          toolchain: 1.90.0
       - uses: Swatinem/rust-cache@v2
         if: steps.pins.outputs.changed == 'true'
       - name: Compare all four generated prompt snapshots

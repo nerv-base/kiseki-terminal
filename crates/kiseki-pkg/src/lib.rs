@@ -16,12 +16,13 @@ pub mod validate;
 pub use bundled::{bundled_theme, bundled_themes, BundledFile, BundledTheme};
 pub use import::{import_theme_pack, ImportFormat, ImportOptions, ImportResult};
 pub use library::{
-    default_theme_id, file_count, is_theme_dir, official_root, LoadedTheme, ThemeEntry, ThemeLibrary, ThemeSource,
+    default_theme_id, file_count, is_theme_dir, official_root, LoadedTheme, ThemeEntry,
+    ThemeLibrary, ThemeSource,
 };
 pub use migration::{
-    detect_v1, has_read_only_targets, is_v1_shim, plan_migration, MigrationPlan, MigrationReport, MigrationStep,
-    V1ConfigHook, V1Detection, V1Preferences, V1_BEGIN, V1_END, V1_LUA_BEGIN, V1_LUA_END,
-    V1_SHIM_MARKER, V1_SHIM_NAMES,
+    detect_v1, has_read_only_targets, is_v1_shim, plan_migration, MigrationPlan, MigrationReport,
+    MigrationStep, V1ConfigHook, V1Detection, V1Preferences, V1_BEGIN, V1_END, V1_LUA_BEGIN,
+    V1_LUA_END, V1_SHIM_MARKER, V1_SHIM_NAMES,
 };
 pub use scaffold::{scaffold_theme_pack, title_case_id, ScaffoldOptions, ScaffoldResult};
 pub use validate::{

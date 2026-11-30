@@ -77,7 +77,9 @@ impl Adapter for KittyAdapter {
 
     fn detect(&self, env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         if platform.os() == OsKind::Windows {
-            return Ok(DetectionReport::not_installed("Kitty is not supported on Windows"));
+            return Ok(DetectionReport::not_installed(
+                "Kitty is not supported on Windows",
+            ));
         }
         let config_path = Self::config_path(platform);
         let path_kind = config_path
@@ -85,12 +87,14 @@ impl Adapter for KittyAdapter {
             .map(|path| platform.inspect(path))
             .unwrap_or(PathKind::Missing);
         let binary = Self::find_binary(platform);
-        let installed = binary.is_some()
-            || path_kind != PathKind::Missing
-            || env.terminal_is("kitty");
+        let installed =
+            binary.is_some() || path_kind != PathKind::Missing || env.terminal_is("kitty");
         let mut notes = Vec::new();
         if installed && path_kind == PathKind::Missing {
-            notes.push("no kitty.conf found; generated kitty.conf is available for manual include".to_string());
+            notes.push(
+                "no kitty.conf found; generated kitty.conf is available for manual include"
+                    .to_string(),
+            );
         }
         Ok(DetectionReport {
             installed,
@@ -128,7 +132,9 @@ impl Adapter for KittyAdapter {
     ) -> Result<AdapterPlan> {
         let mut plan = AdapterPlan::new(self.id());
         plan.add_generated(ctx.artifacts, kiseki_compiler::artifact_names::KITTY_CONF);
-        let generated_path = ctx.paths.generated(kiseki_compiler::artifact_names::KITTY_CONF);
+        let generated_path = ctx
+            .paths
+            .generated(kiseki_compiler::artifact_names::KITTY_CONF);
 
         let Some(config_path) = detection.config_path.as_ref() else {
             return Ok(plan);
@@ -153,7 +159,10 @@ impl Adapter for KittyAdapter {
                     "adapter.kitty.no-config",
                     "no kitty.conf to anchor; generated config left in place",
                 )
-                .with_hint(format!("add `include {}` to kitty.conf", generated_path.display())),
+                .with_hint(format!(
+                    "add `include {}` to kitty.conf",
+                    generated_path.display()
+                )),
             );
             return Ok(plan);
         }
@@ -163,7 +172,10 @@ impl Adapter for KittyAdapter {
                 self.id(),
                 config_path,
                 detection.path_kind.label(),
-                format!("add `include {}` to your Kitty config", generated_path.display()),
+                format!(
+                    "add `include {}` to your Kitty config",
+                    generated_path.display()
+                ),
             ));
             return Ok(plan);
         }
@@ -227,7 +239,11 @@ impl Adapter for KittyAdapter {
                 detail: "no running kitty process found".to_string(),
             }),
             Ok(output) => Ok(ReloadOutcome::Failed {
-                detail: format!("pkill exited with {}: {}", output.status, output.stderr.trim()),
+                detail: format!(
+                    "pkill exited with {}: {}",
+                    output.status,
+                    output.stderr.trim()
+                ),
             }),
             Err(error) => Ok(ReloadOutcome::Failed {
                 detail: error.to_string(),
@@ -277,7 +293,9 @@ mod tests {
         let platform = MockPlatform::new(dir.path());
         platform.set_os(OsKind::Linux);
         let conf = dir.path().join("kitty.conf");
-        platform.write_preserving_symlinks(&conf, b"font_size 12\n").unwrap();
+        platform
+            .write_preserving_symlinks(&conf, b"font_size 12\n")
+            .unwrap();
         platform.set_env("KISEKI_KITTY_CONFIG", &conf.to_string_lossy());
         platform.set_env("KISEKI_WHICH_pkill", "/usr/bin/pkill");
         platform.set_command_output("pkill", CommandOutput::new(0, "", ""));

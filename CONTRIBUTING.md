@@ -22,7 +22,7 @@
 
 ### 依赖工具
 
-- **Rust**：`1.85+`（含 `clippy`）
+- **Rust**：`1.90+`（含 `clippy` 与 `rustfmt`；仓库通过 `rust-toolchain.toml` 固定为 `1.90.0`）
 - **Node.js**：`22+`（用于校验发布脚本 `scripts/release/*.mjs`）
 - **Bun**（可选，仅修改官网 `site/` 时需要）
 

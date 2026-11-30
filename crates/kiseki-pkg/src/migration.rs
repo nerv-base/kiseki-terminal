@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use kiseki_compiler::marker::remove_marker_block;
-use kiseki_platform::{Platform, PathKind, WriteOutcome};
+use kiseki_platform::{PathKind, Platform, WriteOutcome};
 use kiseki_state::State;
 use kiseki_types::{KisekiError, OsKind, RenderingProfile, Result, ThemeId};
 
@@ -110,7 +110,11 @@ pub enum MigrationStep {
     /// Copy the whole legacy directory into the backup folder.
     BackupDirectory { source: PathBuf },
     /// Remove the v1 anchor block from a host config (shell, Ghostty, WezTerm).
-    RemoveMarkerBlock { target: PathBuf, begin: String, end: String },
+    RemoveMarkerBlock {
+        target: PathBuf,
+        begin: String,
+        end: String,
+    },
     /// Delete a shim whose contents carry the v1 marker.
     DeleteShim { path: PathBuf },
     /// Import v1 preferences into v2 `state.json`.
@@ -218,9 +222,11 @@ impl MigrationPlan {
                 MigrationStep::BackupDirectory { source } => {
                     let destination = self.backup_dir.join("legacy");
                     copy_tree(source, &destination)?;
-                    report
-                        .notes
-                        .push(format!("backed up {} -> {}", source.display(), destination.display()));
+                    report.notes.push(format!(
+                        "backed up {} -> {}",
+                        source.display(),
+                        destination.display()
+                    ));
                 }
                 MigrationStep::RemoveMarkerBlock { target, begin, end } => {
                     if render_only {
@@ -259,10 +265,9 @@ impl MigrationPlan {
                 MigrationStep::DeleteShim { path } => {
                     if render_only {
                         if platform.exists(path) {
-                            report.notes.push(format!(
-                                "render-only: kept the v1 shim {}",
-                                path.display()
-                            ));
+                            report
+                                .notes
+                                .push(format!("render-only: kept the v1 shim {}", path.display()));
                         }
                         continue;
                     }
@@ -271,10 +276,9 @@ impl MigrationPlan {
                     }
                     let contents = platform.read_to_string(path)?.unwrap_or_default();
                     if !has_v1_shim_marker(&contents) {
-                        report.notes.push(format!(
-                            "kept {}: no v1 shim marker found",
-                            path.display()
-                        ));
+                        report
+                            .notes
+                            .push(format!("kept {}: no v1 shim marker found", path.display()));
                         continue;
                     }
                     let backup = backup_file(
@@ -388,7 +392,9 @@ pub fn detect_v1(platform: &dyn Platform) -> Result<Option<V1Detection>> {
     let mut seen_shims = std::collections::BTreeSet::new();
     let mut push_shim = |path: PathBuf| {
         let key = if platform.os() == OsKind::Windows {
-            path.to_string_lossy().replace('\\', "/").to_ascii_lowercase()
+            path.to_string_lossy()
+                .replace('\\', "/")
+                .to_ascii_lowercase()
         } else {
             path.to_string_lossy().into_owned()
         };
@@ -576,9 +582,8 @@ fn read_preferences(platform: &dyn Platform, legacy: Option<&Path>) -> Result<V1
     let Some(legacy) = legacy else {
         return Ok(V1Preferences::default());
     };
-    let read = |name: &str| -> Result<Option<String>> {
-        platform.read_to_string(&legacy.join(name))
-    };
+    let read =
+        |name: &str| -> Result<Option<String>> { platform.read_to_string(&legacy.join(name)) };
     let theme = read("current-theme.txt")?.map(|value| value.trim().to_string());
     let live = read("live-mode.txt")?
         .map(|value| matches!(value.trim(), "on" | "1" | "true" | "enabled"))
@@ -647,8 +652,8 @@ fn copy_tree(source: &Path, destination: &Path) -> Result<()> {
     for entry in std::fs::read_dir(source).map_err(|error| KisekiError::io(source, error))? {
         let entry = entry.map_err(|error| KisekiError::io(source, error))?;
         let path = entry.path();
-        let metadata = std::fs::symlink_metadata(&path)
-            .map_err(|error| KisekiError::io(&path, error))?;
+        let metadata =
+            std::fs::symlink_metadata(&path).map_err(|error| KisekiError::io(&path, error))?;
         if metadata.file_type().is_symlink() {
             continue;
         }
@@ -703,7 +708,9 @@ fn backup_file(
 
     let manifest_path = backup_root.join("backup-manifest.txt");
     let mut manifest = platform.read_to_string(&manifest_path)?.unwrap_or_default();
-    let relative = destination.strip_prefix(backup_root).unwrap_or(&destination);
+    let relative = destination
+        .strip_prefix(backup_root)
+        .unwrap_or(&destination);
     manifest.push_str(&format!(
         "{}\t{}\n",
         relative.to_string_lossy().replace('\\', "/"),
@@ -810,7 +817,10 @@ mod tests {
             .write_preserving_symlinks(&legacy.join("bg-opacity.txt"), b"0.55\n")
             .unwrap();
         platform
-            .write_preserving_symlinks(&legacy.join("font-override.json"), br#"{"face":"Maple Mono NF CN"}"#)
+            .write_preserving_symlinks(
+                &legacy.join("font-override.json"),
+                br#"{"face":"Maple Mono NF CN"}"#,
+            )
             .unwrap();
         platform
             .write_preserving_symlinks(&legacy.join("update-check.txt"), b"on\n")
@@ -821,7 +831,10 @@ mod tests {
         platform
             .write_preserving_symlinks(
                 &zshrc,
-                format!("# user\nexport X=1\n{V1_BEGIN}\nsource ~/.kiseki-terminal/env.zsh\n{V1_END}\n").as_bytes(),
+                format!(
+                    "# user\nexport X=1\n{V1_BEGIN}\nsource ~/.kiseki-terminal/env.zsh\n{V1_END}\n"
+                )
+                .as_bytes(),
             )
             .unwrap();
         platform.set_env("KISEKI_ZSHRC", &zshrc.to_string_lossy());
@@ -829,14 +842,19 @@ mod tests {
         platform.set_env("HOME", &root.to_string_lossy());
         std::fs::write(
             root.join(".zshrc"),
-            format!("# user\nexport X=1\n{V1_BEGIN}\nsource ~/.kiseki-terminal/env.zsh\n{V1_END}\n"),
+            format!(
+                "# user\nexport X=1\n{V1_BEGIN}\nsource ~/.kiseki-terminal/env.zsh\n{V1_END}\n"
+            ),
         )
         .unwrap();
 
         let shim = root.join("bin").join("theme");
         platform.create_dir_all(shim.parent().unwrap()).unwrap();
         platform
-            .write_preserving_symlinks(&shim, format!("#!/bin/sh\n{V1_SHIM_MARKER}\nexec kiseki use \"$@\"\n").as_bytes())
+            .write_preserving_symlinks(
+                &shim,
+                format!("#!/bin/sh\n{V1_SHIM_MARKER}\nexec kiseki use \"$@\"\n").as_bytes(),
+            )
             .unwrap();
         platform
             .write_preserving_symlinks(
@@ -878,13 +896,20 @@ mod tests {
         platform.set_env("HOME", &dir.path().to_string_lossy());
         let detection = detect_v1(&platform).unwrap().unwrap();
         let plan = plan_migration(&platform, detection).unwrap();
-        assert!(plan.summary().iter().any(|line| line.contains("back up legacy directory")));
+        assert!(plan
+            .summary()
+            .iter()
+            .any(|line| line.contains("back up legacy directory")));
         assert!(plan.backup_dir.starts_with(platform.paths().journal_dir()));
 
         let report = plan.execute(&platform).unwrap();
         assert_eq!(report.removed_marker_blocks.len(), 1);
         assert_eq!(report.deleted_shims.len(), 1);
-        assert!(report.backup_dir.join("legacy").join("current-theme.txt").exists());
+        assert!(report
+            .backup_dir
+            .join("legacy")
+            .join("current-theme.txt")
+            .exists());
         let zshrc = std::fs::read_to_string(dir.path().join(".zshrc")).unwrap();
         assert!(zshrc.contains("export X=1"));
         assert!(!zshrc.contains(V1_BEGIN));
@@ -948,7 +973,10 @@ mod tests {
         let report = plan.execute(&platform).unwrap();
         assert!(report.deleted_shims.is_empty());
         assert!(shim.exists());
-        assert!(report.notes.iter().any(|note| note.contains("no v1 shim marker")));
+        assert!(report
+            .notes
+            .iter()
+            .any(|note| note.contains("no v1 shim marker")));
     }
 
     #[test]
@@ -1006,7 +1034,9 @@ mod tests {
         platform.set_env("HOME", &dir.path().to_string_lossy());
 
         let ghostty_xdg = dir.path().join(".config/ghostty/config.ghostty");
-        platform.create_dir_all(ghostty_xdg.parent().unwrap()).unwrap();
+        platform
+            .create_dir_all(ghostty_xdg.parent().unwrap())
+            .unwrap();
         std::fs::write(
             &ghostty_xdg,
             format!("font-size = 13\n{V1_BEGIN}\nconfig-file = ~/.kiseki-terminal/ghostty.conf\n{V1_END}\n"),
@@ -1015,7 +1045,9 @@ mod tests {
         let ghostty_app = dir
             .path()
             .join("Library/Application Support/com.mitchellh.ghostty/config");
-        platform.create_dir_all(ghostty_app.parent().unwrap()).unwrap();
+        platform
+            .create_dir_all(ghostty_app.parent().unwrap())
+            .unwrap();
         std::fs::write(
             &ghostty_app,
             format!("{V1_BEGIN}\nconfig-file = ~/.kiseki-terminal/ghostty.conf\n{V1_END}\n"),
@@ -1030,7 +1062,9 @@ mod tests {
         )
         .unwrap();
         let wezterm_xdg = dir.path().join(".config/wezterm/wezterm.lua");
-        platform.create_dir_all(wezterm_xdg.parent().unwrap()).unwrap();
+        platform
+            .create_dir_all(wezterm_xdg.parent().unwrap())
+            .unwrap();
         std::fs::write(
             &wezterm_xdg,
             format!("{V1_LUA_BEGIN}\nrequire('kiseki')\n{V1_LUA_END}\n"),
@@ -1051,25 +1085,27 @@ mod tests {
         assert!(report.backed_up.iter().any(|path| path
             .file_name()
             .is_some_and(|name| name.to_string_lossy().ends_with(".wezterm.lua"))));
-        assert!(report
-            .backed_up
-            .iter()
-            .any(|path| path.parent().is_some_and(|parent| parent.ends_with("hosts"))));
-        assert!(report
-            .backed_up
-            .iter()
-            .any(|path| path.parent().is_some_and(|parent| parent.ends_with("shims"))));
+        assert!(report.backed_up.iter().any(|path| path
+            .parent()
+            .is_some_and(|parent| parent.ends_with("hosts"))));
+        assert!(report.backed_up.iter().any(|path| path
+            .parent()
+            .is_some_and(|parent| parent.ends_with("shims"))));
 
         let ghostty = std::fs::read_to_string(&ghostty_xdg).unwrap();
         assert!(ghostty.contains("font-size = 13"));
         assert!(!ghostty.contains(V1_BEGIN));
         if platform.os() == OsKind::MacOs {
-            assert!(!std::fs::read_to_string(&ghostty_app).unwrap().contains(V1_BEGIN));
+            assert!(!std::fs::read_to_string(&ghostty_app)
+                .unwrap()
+                .contains(V1_BEGIN));
         }
         let lua = std::fs::read_to_string(&wezterm).unwrap();
         assert!(lua.contains("require 'wezterm'"));
         assert!(!lua.contains(V1_LUA_BEGIN));
-        assert!(!std::fs::read_to_string(&wezterm_xdg).unwrap().contains(V1_LUA_BEGIN));
+        assert!(!std::fs::read_to_string(&wezterm_xdg)
+            .unwrap()
+            .contains(V1_LUA_BEGIN));
 
         // The hook files were preserved byte-for-byte in the backup folder.
         let backup = report
@@ -1078,11 +1114,14 @@ mod tests {
             .read_dir()
             .unwrap()
             .map(|entry| entry.unwrap().path())
-            .find(|path| path
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().ends_with(".wezterm.lua")))
+            .find(|path| {
+                path.file_name()
+                    .is_some_and(|name| name.to_string_lossy().ends_with(".wezterm.lua"))
+            })
             .expect("the wezterm config was backed up");
-        assert!(std::fs::read_to_string(&backup).unwrap().contains(V1_LUA_BEGIN));
+        assert!(std::fs::read_to_string(&backup)
+            .unwrap()
+            .contains(V1_LUA_BEGIN));
     }
 
     #[test]
@@ -1098,11 +1137,20 @@ mod tests {
         assert!(report.deleted_shims.is_empty());
         assert!(report.notes.iter().any(|note| note.contains("render-only")));
         let zshrc = std::fs::read_to_string(dir.path().join(".zshrc")).unwrap();
-        assert!(zshrc.contains(V1_BEGIN), "render-only must not edit host files");
+        assert!(
+            zshrc.contains(V1_BEGIN),
+            "render-only must not edit host files"
+        );
         assert!(dir.path().join("bin").join("theme").exists());
         // The legacy backup and the preference import still happen.
-        assert!(report.backup_dir.join("legacy").join("current-theme.txt").exists());
-        let state = report.state.expect("preferences are imported in render-only mode");
+        assert!(report
+            .backup_dir
+            .join("legacy")
+            .join("current-theme.txt")
+            .exists());
+        let state = report
+            .state
+            .expect("preferences are imported in render-only mode");
         assert_eq!(state.active_theme.as_str(), "kyoto-sakura");
     }
 
@@ -1144,13 +1192,25 @@ mod tests {
     fn colliding_backup_basenames_get_distinct_step_prefixed_names() {
         let (dir, platform) = platform();
         platform.set_env("HOME", &dir.path().to_string_lossy());
-        let first = dir.path().join("powershell7").join("Microsoft.PowerShell_profile.ps1");
-        let second = dir.path().join("powershell5").join("Microsoft.PowerShell_profile.ps1");
+        let first = dir
+            .path()
+            .join("powershell7")
+            .join("Microsoft.PowerShell_profile.ps1");
+        let second = dir
+            .path()
+            .join("powershell5")
+            .join("Microsoft.PowerShell_profile.ps1");
         let shim_first = dir.path().join("one").join("theme");
         let shim_second = dir.path().join("two").join("theme");
         for (path, body) in [
-            (&first, format!("# user one\n{V1_BEGIN}\nold one\n{V1_END}\n")),
-            (&second, format!("# user two\n{V1_BEGIN}\nold two\n{V1_END}\n")),
+            (
+                &first,
+                format!("# user one\n{V1_BEGIN}\nold one\n{V1_END}\n"),
+            ),
+            (
+                &second,
+                format!("# user two\n{V1_BEGIN}\nold two\n{V1_END}\n"),
+            ),
             (
                 &shim_first,
                 format!("#!/bin/sh\n{V1_SHIM_MARKER}\nexec kiseki use \"$@\"\n"),
@@ -1161,11 +1221,16 @@ mod tests {
             ),
         ] {
             platform.create_dir_all(path.parent().unwrap()).unwrap();
-            platform.write_preserving_symlinks(path, body.as_bytes()).unwrap();
+            platform
+                .write_preserving_symlinks(path, body.as_bytes())
+                .unwrap();
         }
         let detection = V1Detection {
             legacy_dir: None,
-            configs: vec![V1ConfigHook::hash(first.clone()), V1ConfigHook::hash(second.clone())],
+            configs: vec![
+                V1ConfigHook::hash(first.clone()),
+                V1ConfigHook::hash(second.clone()),
+            ],
             shims: vec![shim_first.clone(), shim_second.clone()],
             preferences: V1Preferences::default(),
             notes: Vec::new(),
@@ -1187,10 +1252,20 @@ mod tests {
             std::fs::read(hosts.join("02-Microsoft.PowerShell_profile.ps1")).unwrap()
         );
 
-        let manifest = std::fs::read_to_string(report.backup_dir.join("backup-manifest.txt")).unwrap();
-        assert!(manifest.contains("hosts/01-Microsoft.PowerShell_profile.ps1"), "{manifest}");
-        assert!(manifest.contains(&first.display().to_string()), "{manifest}");
-        assert!(manifest.contains(&second.display().to_string()), "{manifest}");
+        let manifest =
+            std::fs::read_to_string(report.backup_dir.join("backup-manifest.txt")).unwrap();
+        assert!(
+            manifest.contains("hosts/01-Microsoft.PowerShell_profile.ps1"),
+            "{manifest}"
+        );
+        assert!(
+            manifest.contains(&first.display().to_string()),
+            "{manifest}"
+        );
+        assert!(
+            manifest.contains(&second.display().to_string()),
+            "{manifest}"
+        );
         assert!(manifest.contains("shims/03-theme"), "{manifest}");
         assert!(!std::fs::read_to_string(&first).unwrap().contains(V1_BEGIN));
         assert!(!std::fs::read_to_string(&second).unwrap().contains(V1_BEGIN));
@@ -1277,7 +1352,10 @@ mod tests {
         let plan = plan_migration(&platform, detection).unwrap();
         let report = plan.execute(&platform).unwrap();
         let state = report.state.unwrap();
-        assert_eq!(state.typography.style_override.as_deref(), Some("Maple Mono NF CN"));
+        assert_eq!(
+            state.typography.style_override.as_deref(),
+            Some("Maple Mono NF CN")
+        );
         assert_eq!(state.typography.size_override_pt, Some(13.5));
     }
 
@@ -1311,9 +1389,15 @@ mod tests {
             .join("文档")
             .join("WindowsPowerShell")
             .join("Microsoft.PowerShell_profile.ps1");
-        let hook_body = format!("# user line\n{V1_BEGIN}\n. ~/.config/kiseki-terminal/profile-loader.ps1\n{V1_END}\n");
-        platform.write_preserving_symlinks(&ps7, hook_body.as_bytes()).unwrap();
-        platform.write_preserving_symlinks(&ps51, hook_body.as_bytes()).unwrap();
+        let hook_body = format!(
+            "# user line\n{V1_BEGIN}\n. ~/.config/kiseki-terminal/profile-loader.ps1\n{V1_END}\n"
+        );
+        platform
+            .write_preserving_symlinks(&ps7, hook_body.as_bytes())
+            .unwrap();
+        platform
+            .write_preserving_symlinks(&ps51, hook_body.as_bytes())
+            .unwrap();
 
         // Windows .cmd / .bat / .ps1 shims plus an unrelated .cmd that must survive.
         let bin = dir.path().join(".local").join("bin");
@@ -1336,8 +1420,14 @@ mod tests {
 
         let detection = detect_v1(&platform).unwrap().unwrap();
         let cfg_paths = detection.config_paths();
-        assert!(cfg_paths.contains(&&ps7), "missing OneDrive Documents profile: {cfg_paths:?}");
-        assert!(cfg_paths.contains(&&ps51), "missing OneDrive 中文文档 profile: {cfg_paths:?}");
+        assert!(
+            cfg_paths.contains(&&ps7),
+            "missing OneDrive Documents profile: {cfg_paths:?}"
+        );
+        assert!(
+            cfg_paths.contains(&&ps51),
+            "missing OneDrive 中文文档 profile: {cfg_paths:?}"
+        );
         assert!(detection.shims.contains(&cmd_shim), "{:?}", detection.shims);
         assert!(detection.shims.contains(&bat_shim), "{:?}", detection.shims);
         assert!(detection.shims.contains(&ps1_shim), "{:?}", detection.shims);

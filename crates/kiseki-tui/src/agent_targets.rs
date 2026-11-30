@@ -225,9 +225,7 @@ fn draw_agent_targets(
             Span::raw(" "),
             Span::styled(
                 "KISEKI AGENT",
-                Style::default()
-                    .fg(pal.accent)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
             ),
             Span::styled(" · ", Style::default().fg(pal.muted)),
             Span::styled(session.title.clone(), Style::default().fg(pal.fg)),
@@ -291,16 +289,12 @@ fn draw_agent_targets(
             let pointer = if is_cur { "▸ " } else { "  " };
             let checkbox = if item.selected { "[✓] " } else { "[ ] " };
             let checkbox_style = if item.selected {
-                Style::default()
-                    .fg(pal.green)
-                    .add_modifier(Modifier::BOLD)
+                Style::default().fg(pal.green).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(pal.muted)
             };
             let name_style = if is_cur {
-                Style::default()
-                    .fg(pal.accent)
-                    .add_modifier(Modifier::BOLD)
+                Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)
             } else if item.installed {
                 Style::default().fg(pal.fg)
             } else {
@@ -430,6 +424,9 @@ mod tests {
         // Pressing again clears both detected.
         session.handle(AgentTargetsEvent::ToggleAllDetected);
         assert!(session.selected_ids().is_empty());
-        assert_eq!(session.handle(AgentTargetsEvent::Cancel), AgentTargetsOutcome::Cancel);
+        assert_eq!(
+            session.handle(AgentTargetsEvent::Cancel),
+            AgentTargetsOutcome::Cancel
+        );
     }
 }

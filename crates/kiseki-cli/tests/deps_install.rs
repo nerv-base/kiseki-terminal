@@ -39,7 +39,8 @@ fn make_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
     let mut cursor = Cursor::new(Vec::new());
     {
         let mut writer = ZipWriter::new(&mut cursor);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        let opts =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
         for (name, bytes) in entries {
             writer.start_file(*name, opts).unwrap();
             writer.write_all(bytes).unwrap();
@@ -304,9 +305,8 @@ fn handle_connection(
             }
         }
         Some(MockRoute::Status(code)) => {
-            let header = format!(
-                "HTTP/1.1 {code} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            );
+            let header =
+                format!("HTTP/1.1 {code} Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             let _ = stream.write_all(header.as_bytes());
         }
         Some(MockRoute::Stall { stall_ms }) => {
@@ -470,7 +470,10 @@ impl MockAssets {
         let jb_sha = sha256_hex(&jb_bytes);
 
         let dep_zip_bytes = make_zip(&[
-            ("DepartureMono/DepartureMonoNerdFont-Regular.otf", b"FAKE-OTF-DEPARTURE"),
+            (
+                "DepartureMono/DepartureMonoNerdFont-Regular.otf",
+                b"FAKE-OTF-DEPARTURE",
+            ),
             ("DepartureMono/README.md", b"ignore me"),
         ]);
         let dep_sha = sha256_hex(&dep_zip_bytes);
@@ -618,14 +621,32 @@ fn parallel_download_installs_tools_and_fonts_concurrently_and_is_idempotent() {
     );
 
     // Verify vendored tools exist & execute cleanly.
-    let omp_dest = env.vendor_bin_dir().join(format!("oh-my-posh{}", tool_suffix()));
-    let ff_dest = env.vendor_bin_dir().join(format!("fastfetch{}", tool_suffix()));
-    assert!(omp_dest.is_file(), "oh-my-posh missing at {}", omp_dest.display());
-    assert!(ff_dest.is_file(), "fastfetch missing at {}", ff_dest.display());
+    let omp_dest = env
+        .vendor_bin_dir()
+        .join(format!("oh-my-posh{}", tool_suffix()));
+    let ff_dest = env
+        .vendor_bin_dir()
+        .join(format!("fastfetch{}", tool_suffix()));
+    assert!(
+        omp_dest.is_file(),
+        "oh-my-posh missing at {}",
+        omp_dest.display()
+    );
+    assert!(
+        ff_dest.is_file(),
+        "fastfetch missing at {}",
+        ff_dest.display()
+    );
 
     // Verify raw font + ZIP fonts extracted ONLY matching faces & rejected Zip Slip.
-    assert!(env.font_dir.join("JetBrainsMonoNerdFont-Regular.ttf").is_file());
-    assert!(env.font_dir.join("DepartureMonoNerdFont-Regular.otf").is_file());
+    assert!(env
+        .font_dir
+        .join("JetBrainsMonoNerdFont-Regular.ttf")
+        .is_file());
+    assert!(env
+        .font_dir
+        .join("DepartureMonoNerdFont-Regular.otf")
+        .is_file());
     assert!(!env.font_dir.join("README.md").exists());
     for weight in ["Regular", "Medium", "Bold", "Italic"] {
         assert!(
@@ -929,7 +950,10 @@ fn filtering_flags_dry_run_fonts_install_and_rescue_mode_work() {
     );
     assert!(ok_tools, "--skip-fonts failed: {tools_rep:#}");
     assert_eq!(tools_rep["summary"]["installed"], 2);
-    assert!(!env.font_dir.join("JetBrainsMonoNerdFont-Regular.ttf").exists());
+    assert!(!env
+        .font_dir
+        .join("JetBrainsMonoNerdFont-Regular.ttf")
+        .exists());
 
     // 3) `kiseki fonts install jetbrains-mono-nf` installs ONLY that raw font.
     // Remove corrupt state.json first since `fonts` uses normal state loading.
@@ -949,8 +973,14 @@ fn filtering_flags_dry_run_fonts_install_and_rescue_mode_work() {
     );
     assert!(ok_jb, "fonts install jetbrains-mono-nf failed: {jb_rep:#}");
     assert_eq!(jb_rep["summary"]["installed"], 1);
-    assert!(env.font_dir.join("JetBrainsMonoNerdFont-Regular.ttf").is_file());
-    assert!(!env.font_dir.join("DepartureMonoNerdFont-Regular.otf").exists());
+    assert!(env
+        .font_dir
+        .join("JetBrainsMonoNerdFont-Regular.ttf")
+        .is_file());
+    assert!(!env
+        .font_dir
+        .join("DepartureMonoNerdFont-Regular.otf")
+        .exists());
 
     // 4) `kiseki fonts install all` installs remaining fonts and skips already-installed JetBrainsMono.
     let (ok_all, all_rep) = env.run_json(
@@ -969,7 +999,10 @@ fn filtering_flags_dry_run_fonts_install_and_rescue_mode_work() {
     assert!(ok_all, "fonts install all failed: {all_rep:#}");
     assert_eq!(all_rep["summary"]["installed"], 2);
     assert_eq!(all_rep["summary"]["upToDate"], 1);
-    assert!(env.font_dir.join("DepartureMonoNerdFont-Regular.otf").is_file());
+    assert!(env
+        .font_dir
+        .join("DepartureMonoNerdFont-Regular.otf")
+        .is_file());
     assert!(env.font_dir.join("MapleMono-NF-CN-Regular.ttf").is_file());
 
     // 5) `kiseki fonts install theme` installs only the active theme's catalog fonts.
@@ -1132,7 +1165,10 @@ fn install_sh_two_stage_bootstrap_and_offline_rerun_work_end_to_end() {
     assert!(env.install_dir.join(".kiseki-release").is_file());
     assert!(env.vendor_bin_dir().join("oh-my-posh").is_file());
     assert!(env.vendor_bin_dir().join("fastfetch").is_file());
-    assert!(env.font_dir.join("JetBrainsMonoNerdFont-Regular.ttf").is_file());
+    assert!(env
+        .font_dir
+        .join("JetBrainsMonoNerdFont-Regular.ttf")
+        .is_file());
     assert!(env.font_dir.join("MapleMono-NF-CN-Regular.ttf").is_file());
     assert!(stdout.contains("Installed to"), "stdout:\n{stdout}");
     let installed_exe = env.install_dir.join("kiseki");
@@ -1502,7 +1538,10 @@ fn trimmed_font_pack_preferred_over_full_upstream_and_auto_installs_for_communit
 
     let mut routes = assets.routes(tag, 0);
     // Make full /deps/<maple_sha> return 500 to PROVE the trimmed pack was used instead!
-    routes.insert(format!("/deps/{}", assets.maple_sha), MockRoute::Status(500));
+    routes.insert(
+        format!("/deps/{}", assets.maple_sha),
+        MockRoute::Status(500),
+    );
     routes.insert(
         "/fonts/catalog.json".to_string(),
         MockRoute::Bytes {
@@ -1573,7 +1612,8 @@ fn trimmed_font_pack_preferred_over_full_upstream_and_auto_installs_for_communit
         String::from_utf8_lossy(&init_out.stderr)
     );
     let tokens_path = theme_dir.join("tokens.json");
-    let mut tokens: Value = serde_json::from_str(&fs::read_to_string(&tokens_path).unwrap()).unwrap();
+    let mut tokens: Value =
+        serde_json::from_str(&fs::read_to_string(&tokens_path).unwrap()).unwrap();
     tokens["typography"]["families"] = serde_json::json!(["fira-code-nf", "fantasque-sans-nf"]);
     fs::write(&tokens_path, serde_json::to_string_pretty(&tokens).unwrap()).unwrap();
 
@@ -1594,7 +1634,10 @@ fn trimmed_font_pack_preferred_over_full_upstream_and_auto_installs_for_communit
         "expected both community fonts auto-installed, got: {install_rep:#}"
     );
     assert!(env.font_dir.join("FiraCodeNerdFont-Regular.ttf").is_file());
-    assert!(env.font_dir.join("FantasqueSansMNerdFont-Regular.ttf").is_file());
+    assert!(env
+        .font_dir
+        .join("FantasqueSansMNerdFont-Regular.ttf")
+        .is_file());
 
     // D) `--no-fonts` opts out of auto font installation.
     let (ok_no_fonts, no_fonts_rep) = env.run_json(
@@ -1673,7 +1716,10 @@ fn deps_install_windows_locked_fonts_use_side_by_side_slot_and_cleanup() {
         ],
         &[],
     );
-    assert!(ok1, "locked-font install should succeed via slots: {rep1:#}");
+    assert!(
+        ok1,
+        "locked-font install should succeed via slots: {rep1:#}"
+    );
     assert_eq!(rep1["summary"]["failed"], 0);
     assert_eq!(rep1["summary"]["installed"], 3);
 
@@ -1720,8 +1766,14 @@ fn deps_install_windows_locked_fonts_use_side_by_side_slot_and_cleanup() {
     assert!(ok2, "idempotent rerun failed: {rep2:#}");
     assert_eq!(rep2["summary"]["installed"], 0);
     assert_eq!(rep2["summary"]["upToDate"], 3);
-    assert!(!env.font_dir.join("DepartureMonoNerdFont-Regular_2.otf").exists());
-    assert!(!env.font_dir.join("JetBrainsMonoNerdFont-Regular_2.ttf").exists());
+    assert!(!env
+        .font_dir
+        .join("DepartureMonoNerdFont-Regular_2.otf")
+        .exists());
+    assert!(!env
+        .font_dir
+        .join("JetBrainsMonoNerdFont-Regular_2.ttf")
+        .exists());
 
     // 3) Release the OS locks and re-run: deferred cleanup deletes both old files
     //    and removes stale-fonts.txt automatically.

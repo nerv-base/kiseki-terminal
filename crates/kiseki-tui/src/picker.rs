@@ -214,8 +214,8 @@ pub(crate) fn run(
             let needs_clear = matches!(
                 mgr.protocol_type(),
                 ProtocolType::Iterm2 | ProtocolType::Sixel
-            ) && ((last_had_image && !now_has_image)
-                || (last_had_image && now_has_image && last_preview_src != current_preview));
+            ) && last_had_image
+                && (!now_has_image || last_preview_src != current_preview);
             if needs_clear {
                 let _ = guard.clear();
             }
@@ -408,24 +408,18 @@ fn draw_picker(
         Span::raw(" "),
         Span::styled(
             "KISEKI",
-            Style::default()
-                .fg(pal.accent)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
         ),
         Span::styled(" · ", Style::default().fg(pal.muted)),
     ];
     if session.gallery_enabled() {
         let local_style = if session.tab() == PickerTab::Local {
-            Style::default()
-                .fg(pal.accent)
-                .add_modifier(Modifier::BOLD)
+            Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(pal.muted)
         };
         let gallery_style = if session.tab() == PickerTab::Gallery {
-            Style::default()
-                .fg(pal.accent)
-                .add_modifier(Modifier::BOLD)
+            Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)
         } else {
             Style::default().fg(pal.muted)
         };
@@ -507,15 +501,7 @@ fn draw_picker(
             .direction(Direction::Horizontal)
             .constraints([Constraint::Length(left_width), Constraint::Min(46)])
             .split(main_area);
-        draw_brand_panel(
-            frame,
-            cols[0],
-            session,
-            &swatch,
-            &pal,
-            tick,
-            preview_mgr,
-        );
+        draw_brand_panel(frame, cols[0], session, &swatch, &pal, tick, preview_mgr);
         match session.tab() {
             PickerTab::Local => {
                 draw_local_list_panel(frame, cols[1], session, search_mode, &swatch, &pal)
@@ -535,7 +521,14 @@ fn draw_picker(
         }
     }
 
-    draw_footer(frame, footer_area, session, search_mode, preview_available, &pal);
+    draw_footer(
+        frame,
+        footer_area,
+        session,
+        search_mode,
+        preview_available,
+        &pal,
+    );
 }
 
 fn draw_brand_panel(
@@ -597,7 +590,11 @@ fn draw_brand_panel(
                     let resize = Resize::Fit(Some(FilterType::Triangle));
                     let fitted = proto.size_for(resize.clone(), img_inner);
                     let target = center_rect(img_inner, fitted.width, fitted.height);
-                    frame.render_stateful_widget(StatefulImage::new().resize(resize), target, proto);
+                    frame.render_stateful_widget(
+                        StatefulImage::new().resize(resize),
+                        target,
+                        proto,
+                    );
                     sanitize_graphics_cells(frame.buffer_mut(), target);
                 }
             }
@@ -685,16 +682,15 @@ fn draw_brand_panel(
                 }
                 if let Some(ap) = item.agent_preview {
                     let surface_txt = if ap.transparent {
-                        session.lang().pick("透底 transparent", "surface: transparent")
+                        session
+                            .lang()
+                            .pick("透底 transparent", "surface: transparent")
                     } else {
                         session.lang().pick("实心 solid", "surface: solid")
                     };
                     meta_lines.push(
-                        Line::from(Span::styled(
-                            surface_txt,
-                            Style::default().fg(pal.muted),
-                        ))
-                        .alignment(Alignment::Center),
+                        Line::from(Span::styled(surface_txt, Style::default().fg(pal.muted)))
+                            .alignment(Alignment::Center),
                     );
                     if pal.mode != TuiColorMode::Plain {
                         meta_lines.push(
@@ -717,11 +713,8 @@ fn draw_brand_panel(
                 if let Some(sub) = &item.subtitle {
                     meta_lines.push(Line::raw(""));
                     meta_lines.push(
-                        Line::from(Span::styled(
-                            sub.clone(),
-                            Style::default().fg(pal.muted),
-                        ))
-                        .alignment(Alignment::Center),
+                        Line::from(Span::styled(sub.clone(), Style::default().fg(pal.muted)))
+                            .alignment(Alignment::Center),
                     );
                 }
             }
@@ -846,7 +839,13 @@ fn draw_lightbox(
                     lang.pick("Enter 应用主题", "Enter apply"),
                 )
             }
-            None => (String::new(), String::new(), String::new(), String::new(), ""),
+            None => (
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                "",
+            ),
         },
         PickerTab::Gallery => match session.current_gallery() {
             Some(item) => {
@@ -884,7 +883,13 @@ fn draw_lightbox(
                     },
                 )
             }
-            None => (String::new(), String::new(), String::new(), String::new(), ""),
+            None => (
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                "",
+            ),
         },
     };
 
@@ -902,9 +907,7 @@ fn draw_lightbox(
             Span::styled(" ✦ ", Style::default().fg(pal.accent)),
             Span::styled(
                 title_text,
-                Style::default()
-                    .fg(pal.fg)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.fg).add_modifier(Modifier::BOLD),
             ),
             Span::styled(format!(" ({id_text}) "), Style::default().fg(pal.muted)),
         ]))
@@ -936,7 +939,11 @@ fn draw_lightbox(
                     let resize = Resize::Fit(Some(FilterType::Triangle));
                     let fitted = proto.size_for(resize.clone(), canvas);
                     let target = center_rect(canvas, fitted.width, fitted.height);
-                    frame.render_stateful_widget(StatefulImage::new().resize(resize), target, proto);
+                    frame.render_stateful_widget(
+                        StatefulImage::new().resize(resize),
+                        target,
+                        proto,
+                    );
                     sanitize_graphics_cells(frame.buffer_mut(), target);
                 }
             }
@@ -990,10 +997,11 @@ fn draw_lightbox(
         Lang::Zh => format!("↑/↓ 切换主题 · {action_label} · Tab 切换列表 · p/Space/Esc 关闭大图"),
         Lang::En => format!("↑/↓ prev/next · {action_label} · Tab switch tab · p/Space/Esc close"),
     };
-    let mut caption_lines = vec![
-        Line::from(Span::styled(meta_bar, Style::default().fg(pal.secondary)))
-            .alignment(Alignment::Center),
-    ];
+    let mut caption_lines =
+        vec![
+            Line::from(Span::styled(meta_bar, Style::default().fg(pal.secondary)))
+                .alignment(Alignment::Center),
+        ];
     if !subtitle_text.is_empty() {
         caption_lines.push(
             Line::from(Span::styled(subtitle_text, Style::default().fg(pal.fg)))
@@ -1001,8 +1009,7 @@ fn draw_lightbox(
         );
     }
     caption_lines.push(
-        Line::from(Span::styled(hint, Style::default().fg(pal.muted)))
-            .alignment(Alignment::Center),
+        Line::from(Span::styled(hint, Style::default().fg(pal.muted))).alignment(Alignment::Center),
     );
     let caption = Paragraph::new(caption_lines).block(
         Block::default()
@@ -1038,9 +1045,7 @@ fn push_swatch_header(
         Line::from(vec![
             Span::styled(
                 name.to_string(),
-                Style::default()
-                    .fg(pal.fg)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.fg).add_modifier(Modifier::BOLD),
             ),
             Span::raw(" "),
             Span::styled(
@@ -1117,7 +1122,13 @@ fn draw_local_list_panel(
         draw_search_bar(frame, rows[0], session.query(), search_mode, pal, lang);
     }
 
-    let id_col = if area.width >= 68 { 24 } else if area.width >= 56 { 20 } else { 15 };
+    let id_col = if area.width >= 68 {
+        24
+    } else if area.width >= 56 {
+        20
+    } else {
+        15
+    };
     let visible = session.visible_indices();
     let mut selected_row = None;
     let list_items: Vec<ListItem<'static>> = visible
@@ -1137,9 +1148,7 @@ fn draw_local_list_panel(
                 Style::default().fg(pal.muted)
             };
             let title_style = if is_cur {
-                Style::default()
-                    .fg(pal.accent)
-                    .add_modifier(Modifier::BOLD)
+                Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(pal.fg)
             };
@@ -1325,7 +1334,13 @@ fn draw_gallery_list_panel(
                 return;
             }
 
-            let id_col = if area.width >= 68 { 24 } else if area.width >= 56 { 20 } else { 15 };
+            let id_col = if area.width >= 68 {
+                24
+            } else if area.width >= 56 {
+                20
+            } else {
+                15
+            };
             let mut selected_row = None;
             let list_items: Vec<ListItem<'static>> = visible
                 .iter()
@@ -1344,9 +1359,7 @@ fn draw_gallery_list_panel(
                         Style::default().fg(pal.secondary)
                     };
                     let id_style = if is_cur {
-                        Style::default()
-                            .fg(pal.accent)
-                            .add_modifier(Modifier::BOLD)
+                        Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)
                     } else {
                         Style::default().fg(pal.fg)
                     };

@@ -64,18 +64,11 @@ impl Lang {
             return None;
         }
         // Strip encoding (`.UTF-8`) and modifier (`@euro`).
-        let base = trimmed
-            .split(['.', '@'])
-            .next()
-            .unwrap_or_default()
-            .trim();
+        let base = trimmed.split(['.', '@']).next().unwrap_or_default().trim();
         if base.is_empty() || base.eq_ignore_ascii_case("c") || base.eq_ignore_ascii_case("posix") {
             return None;
         }
-        let primary = base
-            .split(['_', '-'])
-            .next()
-            .unwrap_or_default();
+        let primary = base.split(['_', '-']).next().unwrap_or_default();
         if primary.eq_ignore_ascii_case("zh")
             || primary.eq_ignore_ascii_case("cn")
             || primary.eq_ignore_ascii_case("chinese")
@@ -99,9 +92,8 @@ impl FromStr for Lang {
     type Err = KisekiError;
 
     fn from_str(raw: &str) -> Result<Self> {
-        Self::from_locale_str(raw).ok_or_else(|| {
-            KisekiError::other(format!("invalid language {raw:?}: expected zh|en"))
-        })
+        Self::from_locale_str(raw)
+            .ok_or_else(|| KisekiError::other(format!("invalid language {raw:?}: expected zh|en")))
     }
 }
 
@@ -257,23 +249,23 @@ mod tests {
 
     #[test]
     fn preference_resolves_and_parses() {
-        assert_eq!("auto".parse::<LangPreference>().unwrap(), LangPreference::Auto);
+        assert_eq!(
+            "auto".parse::<LangPreference>().unwrap(),
+            LangPreference::Auto
+        );
         assert_eq!("zh".parse::<LangPreference>().unwrap(), LangPreference::Zh);
         assert_eq!("en".parse::<LangPreference>().unwrap(), LangPreference::En);
-        assert_eq!(
-            LangPreference::Auto.resolve_with(|| Lang::En),
-            Lang::En
-        );
-        assert_eq!(
-            LangPreference::Zh.resolve_with(|| Lang::En),
-            Lang::Zh
-        );
+        assert_eq!(LangPreference::Auto.resolve_with(|| Lang::En), Lang::En);
+        assert_eq!(LangPreference::Zh.resolve_with(|| Lang::En), Lang::Zh);
     }
 
     #[test]
     fn localized_text_resolves_with_fallback() {
         let both = LocalizedText::new("Night sakura shrine", "夜樱绘卷");
-        assert_eq!(both.resolve(Lang::En, Some("fallback")), Some("Night sakura shrine"));
+        assert_eq!(
+            both.resolve(Lang::En, Some("fallback")),
+            Some("Night sakura shrine")
+        );
         assert_eq!(both.resolve(Lang::Zh, Some("fallback")), Some("夜樱绘卷"));
         assert!(both.contains_lowercased("sakura"));
         assert!(both.contains_lowercased("夜樱"));
@@ -282,7 +274,10 @@ mod tests {
             en: Some("Only English".into()),
             zh: None,
         };
-        assert_eq!(en_only.resolve(Lang::Zh, Some("fallback")), Some("Only English"));
+        assert_eq!(
+            en_only.resolve(Lang::Zh, Some("fallback")),
+            Some("Only English")
+        );
 
         let empty = LocalizedText::default();
         assert_eq!(empty.resolve(Lang::En, Some("fallback")), Some("fallback"));

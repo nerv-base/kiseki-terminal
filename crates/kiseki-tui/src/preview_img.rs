@@ -256,10 +256,7 @@ fn prune_kimg_cache(cache_dir: &Path) {
 /// Decodes raw PNG / WebP / JPEG preview bytes using an optional on-disk
 /// pre-decoded `.kimg` cache so subsequent launches skip PNG/WebP decompression
 /// and downscaling completely (< 1ms hit).
-pub fn decode_preview_image_cached(
-    bytes: &[u8],
-    cache_dir: Option<&Path>,
-) -> Option<DynamicImage> {
+pub fn decode_preview_image_cached(bytes: &[u8], cache_dir: Option<&Path>) -> Option<DynamicImage> {
     if bytes.is_empty() || bytes.len() > MAX_PREVIEW_IMAGE_BYTES {
         return None;
     }
@@ -680,7 +677,9 @@ fn render_halfblocks_stdout(
 ) -> io::Result<()> {
     let target_px_w = u32::from(max_cols);
     let target_px_h = u32::from(max_rows) * 2;
-    let resized = img.resize(target_px_w, target_px_h, FilterType::Triangle).to_rgba8();
+    let resized = img
+        .resize(target_px_w, target_px_h, FilterType::Triangle)
+        .to_rgba8();
     let (w, h) = resized.dimensions();
     if w == 0 || h == 0 {
         return Ok(());
@@ -817,7 +816,12 @@ mod tests {
             #[allow(deprecated)]
             next[(x, 2)].set_skip(true);
         }
-        next.set_string(26, 2, "▸ ○ nerv-eva [TERM] NERV UNIT-02", ratatui::style::Style::default());
+        next.set_string(
+            26,
+            2,
+            "▸ ○ nerv-eva [TERM] NERV UNIT-02",
+            ratatui::style::Style::default(),
+        );
 
         // Without sanitization, ratatui 0.30's BufferDiff skips past x=26!
         let unsanitized_xs: Vec<u16> = prev

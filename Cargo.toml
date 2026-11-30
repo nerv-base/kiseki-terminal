@@ -19,7 +19,7 @@ members = [
 [workspace.package]
 version = "2.0.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.90"
 license = "MIT"
 repository = "https://github.com/nerv-base/kiseki-terminal"
 authors = ["Kiseki Terminal Contributors"]

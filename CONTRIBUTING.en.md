@@ -22,7 +22,7 @@ Please keep the project's architectural invariants intact (see [docs/rfc/README.
 
 ### Prerequisites
 
-- **Rust**: `1.85+` (with `clippy`)
+- **Rust**: `1.90+` (with `clippy` and `rustfmt`; pinned to `1.90.0` by `rust-toolchain.toml`)
 - **Node.js**: `22+` (for release manifest & Gallery registry scripts)
 - **Bun** (optional, required only when editing `site/`)
 

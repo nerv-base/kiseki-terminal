@@ -29,7 +29,10 @@ impl ReloadOutcome {
     pub fn is_ok(&self) -> bool {
         matches!(
             self,
-            Self::Signalled { .. } | Self::AutoReload { .. } | Self::NotRunning { .. } | Self::Skipped { .. }
+            Self::Signalled { .. }
+                | Self::AutoReload { .. }
+                | Self::NotRunning { .. }
+                | Self::Skipped { .. }
         )
     }
 
@@ -71,7 +74,10 @@ pub fn find_binary(platform: &dyn Platform) -> Option<PathBuf> {
 ///
 /// Returns `Ok(None)` when the binary is not installed, which is not an error:
 /// `doctor` reports the skip instead.
-pub fn validate_config(platform: &dyn Platform, config_path: &Path) -> Result<Option<ValidationOutcome>> {
+pub fn validate_config(
+    platform: &dyn Platform,
+    config_path: &Path,
+) -> Result<Option<ValidationOutcome>> {
     let Some(binary) = find_binary(platform) else {
         return Ok(None);
     };
@@ -307,7 +313,10 @@ pub fn default_config_path(platform: &dyn Platform) -> Option<PathBuf> {
 }
 
 /// Converts a failed validation into a blocking diagnostic.
-pub fn validation_diagnostic(config_path: &Path, outcome: &ValidationOutcome) -> Option<Diagnostic> {
+pub fn validation_diagnostic(
+    config_path: &Path,
+    outcome: &ValidationOutcome,
+) -> Option<Diagnostic> {
     if outcome.ok {
         return None;
     }
@@ -331,7 +340,9 @@ pub fn validation_diagnostic(config_path: &Path, outcome: &ValidationOutcome) ->
 pub fn include_line(generated_config: &Path) -> Result<String> {
     let value = generated_config.to_string_lossy();
     if value.contains('\n') || value.contains('\r') || value.contains('\0') {
-        return Err(KisekiError::compiler("ghostty include path contains a newline"));
+        return Err(KisekiError::compiler(
+            "ghostty include path contains a newline",
+        ));
     }
     Ok(format!("config-file = ?{value}"))
 }
@@ -388,7 +399,10 @@ mod tests {
 
         platform.clear_commands();
         platform.set_command_output("pkill", CommandOutput::new(1, "", ""));
-        assert!(matches!(reload(&platform), ReloadOutcome::NotRunning { .. }));
+        assert!(matches!(
+            reload(&platform),
+            ReloadOutcome::NotRunning { .. }
+        ));
 
         platform.set_command_output("pkill", CommandOutput::new(2, "", "boom"));
         assert!(matches!(reload(&platform), ReloadOutcome::Failed { .. }));
@@ -424,14 +438,20 @@ mod tests {
                 "{version} -> {outcome:?}"
             );
             assert!(outcome.is_ok());
-            assert!(!platform.commands().iter().any(|command| command.program == "pkill"));
+            assert!(!platform
+                .commands()
+                .iter()
+                .any(|command| command.program == "pkill"));
         }
 
         // Unknown version: refuse to signal.
         platform.clear_commands();
         platform.set_command_output(GHOSTTY_BIN, CommandOutput::new(1, "", "boom"));
         assert!(matches!(reload(&platform), ReloadOutcome::Skipped { .. }));
-        assert!(!platform.commands().iter().any(|command| command.program == "pkill"));
+        assert!(!platform
+            .commands()
+            .iter()
+            .any(|command| command.program == "pkill"));
     }
 
     #[test]
@@ -440,10 +460,7 @@ mod tests {
         platform.set_os(OsKind::MacOs);
         let home = dir.path().join("home");
         platform.set_env("HOME", &home.to_string_lossy());
-        platform.set_env(
-            "XDG_CONFIG_HOME",
-            &home.join(".config").to_string_lossy(),
-        );
+        platform.set_env("XDG_CONFIG_HOME", &home.join(".config").to_string_lossy());
         let app_support = home
             .join("Library")
             .join("Application Support")
@@ -465,17 +482,26 @@ mod tests {
         // Empty files are ignored in favour of non-empty ones.
         write(&app_support.join("config.ghostty"), "\n");
         write(&app_support.join("config"), "font-size = 13\n");
-        assert_eq!(default_config_path(&platform), Some(app_support.join("config")));
+        assert_eq!(
+            default_config_path(&platform),
+            Some(app_support.join("config"))
+        );
 
         // A non-empty XDG file outranks nothing else here, but app support is
         // earlier in the order, so it still wins.
         write(&xdg.join("config.ghostty"), "font-size = 14\n");
-        assert_eq!(default_config_path(&platform), Some(app_support.join("config")));
+        assert_eq!(
+            default_config_path(&platform),
+            Some(app_support.join("config"))
+        );
 
         // Once app support is empty-but-existing only, the non-empty XDG file wins.
         write(&app_support.join("config"), "\n");
         write(&app_support.join("config.ghostty"), "\n");
-        assert_eq!(default_config_path(&platform), Some(xdg.join("config.ghostty")));
+        assert_eq!(
+            default_config_path(&platform),
+            Some(xdg.join("config.ghostty"))
+        );
     }
 
     #[test]
@@ -656,7 +682,13 @@ mod tests {
         assert_eq!(version_of(&dry), Some((1, 4)));
         assert!(!cache_file.exists());
         assert!(!home.exists());
-        assert_eq!(std::fs::read_to_string(&counter_file).unwrap().lines().count(), 1);
+        assert_eq!(
+            std::fs::read_to_string(&counter_file)
+                .unwrap()
+                .lines()
+                .count(),
+            1
+        );
 
         // With cache writes allowed, first call writes cache and second call hits cache.
         let live = SystemWrapper {
@@ -665,13 +697,31 @@ mod tests {
         };
         assert_eq!(version_of(&live), Some((1, 4)));
         assert!(cache_file.is_file());
-        assert_eq!(std::fs::read_to_string(&counter_file).unwrap().lines().count(), 2);
+        assert_eq!(
+            std::fs::read_to_string(&counter_file)
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
 
         assert_eq!(version_of(&live), Some((1, 4)));
-        assert_eq!(std::fs::read_to_string(&counter_file).unwrap().lines().count(), 2);
+        assert_eq!(
+            std::fs::read_to_string(&counter_file)
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
 
         // Even under `--dry-run`, an existing valid cache is still reused read-only.
         assert_eq!(version_of(&dry), Some((1, 4)));
-        assert_eq!(std::fs::read_to_string(&counter_file).unwrap().lines().count(), 2);
+        assert_eq!(
+            std::fs::read_to_string(&counter_file)
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
     }
 }

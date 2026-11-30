@@ -59,9 +59,9 @@ impl ThemeId {
     pub fn is_valid_owner(raw: &str) -> bool {
         let bytes = raw.as_bytes();
         let valid_len = (1..=Self::MAX_OWNER_LEN).contains(&bytes.len());
-        let valid_chars = bytes.iter().all(|byte| {
-            byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-'
-        });
+        let valid_chars = bytes
+            .iter()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-');
         valid_len && valid_chars && !raw.starts_with('-') && !raw.ends_with('-')
     }
 
@@ -194,13 +194,18 @@ impl std::str::FromStr for ThemeId {
 }
 
 impl serde::Serialize for ThemeId {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
         serializer.serialize_str(&self.0)
     }
 }
 
 impl<'de> serde::Deserialize<'de> for ThemeId {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+    fn deserialize<D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> std::result::Result<Self, D::Error> {
         let raw = String::deserialize(deserializer)?;
         Self::new(raw).map_err(serde::de::Error::custom)
     }
@@ -228,7 +233,9 @@ mod tests {
         assert_eq!(scoped.slug(), "yanami-anna");
         assert_eq!(scoped.safe_filename_key(), "zzstar101--yanami-anna");
         assert_eq!(
-            ThemeId::parse_normalized("ZZStar101/Yanami-Anna").unwrap().as_str(),
+            ThemeId::parse_normalized("ZZStar101/Yanami-Anna")
+                .unwrap()
+                .as_str(),
             "@zzstar101/yanami-anna"
         );
     }

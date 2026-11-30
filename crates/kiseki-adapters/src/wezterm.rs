@@ -29,7 +29,11 @@ pub struct WezTermAdapter;
 impl WezTermAdapter {
     fn release_version(raw: &str) -> Option<String> {
         let raw = raw.trim();
-        let release = raw.strip_prefix("wezterm ").unwrap_or(raw).split_whitespace().next()?;
+        let release = raw
+            .strip_prefix("wezterm ")
+            .unwrap_or(raw)
+            .split_whitespace()
+            .next()?;
         let mut fields = release.split('-');
         let (date, time, hash) = (fields.next()?, fields.next()?, fields.next()?);
         let digits = |s: &str, len| s.len() == len && s.bytes().all(|b| b.is_ascii_digit());
@@ -110,7 +114,9 @@ impl Adapter for WezTermAdapter {
         let active_in_session = env.terminal_is("wezterm");
         let installed = binary.is_some() || path_kind != PathKind::Missing || active_in_session;
         let session_version = if active_in_session {
-            platform.env_var("TERM_PROGRAM_VERSION").and_then(|v| Self::release_version(&v))
+            platform
+                .env_var("TERM_PROGRAM_VERSION")
+                .and_then(|v| Self::release_version(&v))
         } else {
             None
         };
@@ -125,7 +131,9 @@ impl Adapter for WezTermAdapter {
 
         let mut notes = Vec::new();
         if installed && path_kind == PathKind::Missing {
-            notes.push("no wezterm.lua found; generated wezterm.lua is ready for dofile()".to_string());
+            notes.push(
+                "no wezterm.lua found; generated wezterm.lua is ready for dofile()".to_string(),
+            );
         } else if let Some(path) = config_path.as_deref() {
             if path_kind != PathKind::Missing {
                 if let Ok(Some(contents)) = platform.read_to_string(path) {
@@ -160,7 +168,12 @@ impl Adapter for WezTermAdapter {
             OsKind::MacOs => Some(MACOS_BLUR_SINCE),
             OsKind::Linux => None,
         };
-        if detection.version.as_deref().zip(blur_since).is_some_and(|(v, since)| v >= since) {
+        if detection
+            .version
+            .as_deref()
+            .zip(blur_since)
+            .is_some_and(|(v, since)| v >= since)
+        {
             flags.insert(CapabilityFlags::WINDOW_BLUR);
         }
         if env.is_ssh {
@@ -177,7 +190,9 @@ impl Adapter for WezTermAdapter {
     ) -> Result<AdapterPlan> {
         let mut plan = AdapterPlan::new(self.id());
         plan.add_generated(ctx.artifacts, kiseki_compiler::artifact_names::WEZTERM_LUA);
-        let generated_path = ctx.paths.generated(kiseki_compiler::artifact_names::WEZTERM_LUA);
+        let generated_path = ctx
+            .paths
+            .generated(kiseki_compiler::artifact_names::WEZTERM_LUA);
 
         let Some(config_path) = detection.config_path.as_ref() else {
             return Ok(plan);
@@ -216,7 +231,11 @@ impl Adapter for WezTermAdapter {
             ));
             return Ok(plan);
         }
-        if detection.notes.iter().any(|note| note == ACTION_REQUIRED_NOTE) {
+        if detection
+            .notes
+            .iter()
+            .any(|note| note == ACTION_REQUIRED_NOTE)
+        {
             plan.render_only = true;
             plan.diagnostic(
                 Diagnostic::warning(
@@ -267,7 +286,8 @@ impl Adapter for WezTermAdapter {
             });
         }
         Ok(ReloadOutcome::AutoReload {
-            detail: "WezTerm watches wezterm.lua / loaded files and reloads automatically".to_string(),
+            detail: "WezTerm watches wezterm.lua / loaded files and reloads automatically"
+                .to_string(),
         })
     }
 
@@ -318,15 +338,24 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().unwrap();
             let platform = MockPlatform::new(dir.path());
-            platform.set_os(os).set_env("KISEKI_WHICH_wezterm", "wezterm");
+            platform
+                .set_os(os)
+                .set_env("KISEKI_WHICH_wezterm", "wezterm");
             platform.set_command_output(
                 "wezterm",
                 kiseki_platform::CommandOutput::new(0, format!("wezterm {version}"), ""),
             );
-            let env = EnvContext { os, ..EnvContext::local() };
+            let env = EnvContext {
+                os,
+                ..EnvContext::local()
+            };
             let detected = WezTermAdapter.detect(&env, &platform).unwrap();
             let caps = WezTermAdapter.capabilities(&detected, &env);
-            assert_eq!(caps.contains(CapabilityFlags::WINDOW_BLUR), supported, "{os:?} {version}");
+            assert_eq!(
+                caps.contains(CapabilityFlags::WINDOW_BLUR),
+                supported,
+                "{os:?} {version}"
+            );
         }
     }
 
@@ -335,7 +364,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let platform = MockPlatform::new(dir.path());
         let lua = dir.path().join(".wezterm.lua");
-        platform.write_preserving_symlinks(&lua, b"return { font_size = 13 }\n").unwrap();
+        platform
+            .write_preserving_symlinks(&lua, b"return { font_size = 13 }\n")
+            .unwrap();
         platform.set_env("KISEKI_WEZTERM_CONFIG", &lua.to_string_lossy());
 
         let env = EnvContext::local();

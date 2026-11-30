@@ -89,11 +89,26 @@ impl BundledTheme {
 }
 
 const NERV_EVA_FILES: &[BundledFile] = &[
-    BundledFile::new("manifest.json", include_bytes!("../../../themes/nerv-eva/manifest.json")),
-    BundledFile::new("tokens.json", include_bytes!("../../../themes/nerv-eva/tokens.json")),
-    BundledFile::new("LICENSE", include_bytes!("../../../themes/nerv-eva/LICENSE")),
-    BundledFile::new("CREDITS.md", include_bytes!("../../../themes/nerv-eva/CREDITS.md")),
-    BundledFile::new("assets/logo.txt", include_bytes!("../../../themes/nerv-eva/assets/logo.txt")),
+    BundledFile::new(
+        "manifest.json",
+        include_bytes!("../../../themes/nerv-eva/manifest.json"),
+    ),
+    BundledFile::new(
+        "tokens.json",
+        include_bytes!("../../../themes/nerv-eva/tokens.json"),
+    ),
+    BundledFile::new(
+        "LICENSE",
+        include_bytes!("../../../themes/nerv-eva/LICENSE"),
+    ),
+    BundledFile::new(
+        "CREDITS.md",
+        include_bytes!("../../../themes/nerv-eva/CREDITS.md"),
+    ),
+    BundledFile::new(
+        "assets/logo.txt",
+        include_bytes!("../../../themes/nerv-eva/assets/logo.txt"),
+    ),
     BundledFile::new(
         "assets/wallpaper.png",
         include_bytes!("../../../themes/nerv-eva/assets/wallpaper.png"),
@@ -123,11 +138,26 @@ const NERV_EVA: BundledTheme = BundledTheme {
 };
 
 const KYOTO_SAKURA_FILES: &[BundledFile] = &[
-    BundledFile::new("manifest.json", include_bytes!("../../../themes/kyoto-sakura/manifest.json")),
-    BundledFile::new("tokens.json", include_bytes!("../../../themes/kyoto-sakura/tokens.json")),
-    BundledFile::new("LICENSE", include_bytes!("../../../themes/kyoto-sakura/LICENSE")),
-    BundledFile::new("CREDITS.md", include_bytes!("../../../themes/kyoto-sakura/CREDITS.md")),
-    BundledFile::new("assets/logo.txt", include_bytes!("../../../themes/kyoto-sakura/assets/logo.txt")),
+    BundledFile::new(
+        "manifest.json",
+        include_bytes!("../../../themes/kyoto-sakura/manifest.json"),
+    ),
+    BundledFile::new(
+        "tokens.json",
+        include_bytes!("../../../themes/kyoto-sakura/tokens.json"),
+    ),
+    BundledFile::new(
+        "LICENSE",
+        include_bytes!("../../../themes/kyoto-sakura/LICENSE"),
+    ),
+    BundledFile::new(
+        "CREDITS.md",
+        include_bytes!("../../../themes/kyoto-sakura/CREDITS.md"),
+    ),
+    BundledFile::new(
+        "assets/logo.txt",
+        include_bytes!("../../../themes/kyoto-sakura/assets/logo.txt"),
+    ),
     BundledFile::new(
         "assets/wallpaper.jpg",
         include_bytes!("../../../themes/kyoto-sakura/assets/wallpaper.jpg"),
@@ -157,11 +187,26 @@ const KYOTO_SAKURA: BundledTheme = BundledTheme {
 };
 
 const SHINKAI_RAIN_FILES: &[BundledFile] = &[
-    BundledFile::new("manifest.json", include_bytes!("../../../themes/shinkai-rain/manifest.json")),
-    BundledFile::new("tokens.json", include_bytes!("../../../themes/shinkai-rain/tokens.json")),
-    BundledFile::new("LICENSE", include_bytes!("../../../themes/shinkai-rain/LICENSE")),
-    BundledFile::new("CREDITS.md", include_bytes!("../../../themes/shinkai-rain/CREDITS.md")),
-    BundledFile::new("assets/logo.txt", include_bytes!("../../../themes/shinkai-rain/assets/logo.txt")),
+    BundledFile::new(
+        "manifest.json",
+        include_bytes!("../../../themes/shinkai-rain/manifest.json"),
+    ),
+    BundledFile::new(
+        "tokens.json",
+        include_bytes!("../../../themes/shinkai-rain/tokens.json"),
+    ),
+    BundledFile::new(
+        "LICENSE",
+        include_bytes!("../../../themes/shinkai-rain/LICENSE"),
+    ),
+    BundledFile::new(
+        "CREDITS.md",
+        include_bytes!("../../../themes/shinkai-rain/CREDITS.md"),
+    ),
+    BundledFile::new(
+        "assets/logo.txt",
+        include_bytes!("../../../themes/shinkai-rain/assets/logo.txt"),
+    ),
     BundledFile::new(
         "assets/wallpaper.jpg",
         include_bytes!("../../../themes/shinkai-rain/assets/wallpaper.jpg"),
@@ -191,10 +236,22 @@ const SHINKAI_RAIN: BundledTheme = BundledTheme {
 };
 
 const STARLIGHT_8BIT_FILES: &[BundledFile] = &[
-    BundledFile::new("manifest.json", include_bytes!("../../../themes/starlight-8bit/manifest.json")),
-    BundledFile::new("tokens.json", include_bytes!("../../../themes/starlight-8bit/tokens.json")),
-    BundledFile::new("LICENSE", include_bytes!("../../../themes/starlight-8bit/LICENSE")),
-    BundledFile::new("CREDITS.md", include_bytes!("../../../themes/starlight-8bit/CREDITS.md")),
+    BundledFile::new(
+        "manifest.json",
+        include_bytes!("../../../themes/starlight-8bit/manifest.json"),
+    ),
+    BundledFile::new(
+        "tokens.json",
+        include_bytes!("../../../themes/starlight-8bit/tokens.json"),
+    ),
+    BundledFile::new(
+        "LICENSE",
+        include_bytes!("../../../themes/starlight-8bit/LICENSE"),
+    ),
+    BundledFile::new(
+        "CREDITS.md",
+        include_bytes!("../../../themes/starlight-8bit/CREDITS.md"),
+    ),
     BundledFile::new(
         "assets/logo.txt",
         include_bytes!("../../../themes/starlight-8bit/assets/logo.txt"),
@@ -255,7 +312,11 @@ mod tests {
                 "shaders/live.glsl",
                 "shaders/live.hlsl",
             ] {
-                assert!(theme.file(required).is_some(), "{} missing {required}", theme.id);
+                assert!(
+                    theme.file(required).is_some(),
+                    "{} missing {required}",
+                    theme.id
+                );
             }
             let manifest: kiseki_schema::ThemeManifest =
                 serde_json::from_str(theme.manifest_json()).unwrap();
@@ -275,7 +336,10 @@ mod tests {
                 theme.id
             );
             assert!(theme.glsl().unwrap().contains("mainImage"));
-            assert!(theme.hlsl().unwrap().contains("cbuffer PixelShaderSettings"));
+            assert!(theme
+                .hlsl()
+                .unwrap()
+                .contains("cbuffer PixelShaderSettings"));
         }
     }
 

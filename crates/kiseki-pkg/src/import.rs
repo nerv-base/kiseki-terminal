@@ -149,7 +149,13 @@ pub fn import_theme_pack(target_dir: &Path, options: &ImportOptions) -> Result<I
         synthesize_layers(&extracted, appearance);
 
     // Ensure every WCAG required pair passes out of the box.
-    repair_contrast(&mut palette, &mut syntax, &mut markdown, &mut agent, &mut warnings);
+    repair_contrast(
+        &mut palette,
+        &mut syntax,
+        &mut markdown,
+        &mut agent,
+        &mut warnings,
+    );
 
     let tuned_for = vec![options.format.default_tuned_for().to_string()];
     let manifest_json = render_manifest(
@@ -178,7 +184,10 @@ pub fn import_theme_pack(target_dir: &Path, options: &ImportOptions) -> Result<I
         ("manifest.json", manifest_json),
         ("tokens.json", tokens_json),
         ("LICENSE", render_license(&options.author)),
-        ("CREDITS.md", render_credits(&id, &name, &options.author, options.format, &options.source)),
+        (
+            "CREDITS.md",
+            render_credits(&id, &name, &options.author, options.format, &options.source),
+        ),
         ("assets/logo.txt", render_logo(&name)),
     ];
 
@@ -188,7 +197,8 @@ pub fn import_theme_pack(target_dir: &Path, options: &ImportOptions) -> Result<I
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|error| KisekiError::io(parent, error))?;
         }
-        std::fs::write(&dest, contents.as_bytes()).map_err(|error| KisekiError::io(&dest, error))?;
+        std::fs::write(&dest, contents.as_bytes())
+            .map_err(|error| KisekiError::io(&dest, error))?;
         written.push(relative.to_string());
     }
 
@@ -216,8 +226,9 @@ fn read_source_bounded(path: &Path) -> Result<String> {
             path.display()
         )));
     }
-    String::from_utf8(bytes)
-        .map_err(|error| KisekiError::schema(format!("{}: not valid UTF-8 ({error})", path.display())))
+    String::from_utf8(bytes).map_err(|error| {
+        KisekiError::schema(format!("{}: not valid UTF-8 ({error})", path.display()))
+    })
 }
 
 /// Sanitized kebab-case string candidate for [`ThemeId`].
@@ -400,9 +411,11 @@ fn parse_opencode(raw: &str) -> Result<ExtractedTheme> {
             AgentTokenSurfaceMode::Solid
         },
         base,
-        mantle: color("backgroundPanel").or_else(|| defs.get("mantle").and_then(|s| parse_hex_color(s))),
+        mantle: color("backgroundPanel")
+            .or_else(|| defs.get("mantle").and_then(|s| parse_hex_color(s))),
         crust: defs.get("crust").and_then(|s| parse_hex_color(s)),
-        surface0: color("backgroundElement").or_else(|| defs.get("surface0").and_then(|s| parse_hex_color(s))),
+        surface0: color("backgroundElement")
+            .or_else(|| defs.get("surface0").and_then(|s| parse_hex_color(s))),
         text_primary: color("text"),
         text_muted: color("textMuted"),
         accent_primary: color("primary"),
@@ -485,10 +498,7 @@ fn parse_opencode(raw: &str) -> Result<ExtractedTheme> {
 fn parse_claude_code(raw: &str) -> Result<ExtractedTheme> {
     let doc: Value = serde_json::from_str(raw)
         .map_err(|error| KisekiError::Json(format!("Claude Code theme JSON: {error}")))?;
-    let name = doc
-        .get("name")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let name = doc.get("name").and_then(Value::as_str).map(str::to_string);
     let base_str = doc
         .get("base")
         .and_then(Value::as_str)
@@ -585,9 +595,7 @@ enum PlistVal {
 fn parse_tmtheme(raw: &str) -> Result<ExtractedTheme> {
     let root = parse_plist_xml(raw)?;
     let PlistVal::Dict(top) = root else {
-        return Err(KisekiError::schema(
-            ".tmTheme plist root must be a <dict>",
-        ));
+        return Err(KisekiError::schema(".tmTheme plist root must be a <dict>"));
     };
 
     let name = top.get("name").and_then(|v| match v {
@@ -644,10 +652,7 @@ fn parse_tmtheme(raw: &str) -> Result<ExtractedTheme> {
     let scope_fg = |needles: &[&str]| -> Option<Color> {
         for needle in needles {
             for (scope, map) in &scoped {
-                if scope
-                    .split(',')
-                    .any(|part| part.trim().starts_with(needle))
-                {
+                if scope.split(',').any(|part| part.trim().starts_with(needle)) {
                     if let Some(c) = map.get("foreground").and_then(|s| parse_hex_color(s)) {
                         return Some(c);
                     }
@@ -861,11 +866,21 @@ fn synthesize_layers(
         Color::from_rgb(0xE8, 0xEE, 0xFA)
     };
 
-    let crust = ex.crust.unwrap_or_else(|| base.mix_oklch(deep_target, 0.35));
-    let mantle = ex.mantle.unwrap_or_else(|| base.mix_oklch(deep_target, 0.18));
-    let surface0 = ex.surface0.unwrap_or_else(|| base.mix_oklch(lift_target, 0.08));
-    let surface1 = ex.surface1.unwrap_or_else(|| base.mix_oklch(lift_target, 0.14));
-    let surface2 = ex.surface2.unwrap_or_else(|| base.mix_oklch(lift_target, 0.22));
+    let crust = ex
+        .crust
+        .unwrap_or_else(|| base.mix_oklch(deep_target, 0.35));
+    let mantle = ex
+        .mantle
+        .unwrap_or_else(|| base.mix_oklch(deep_target, 0.18));
+    let surface0 = ex
+        .surface0
+        .unwrap_or_else(|| base.mix_oklch(lift_target, 0.08));
+    let surface1 = ex
+        .surface1
+        .unwrap_or_else(|| base.mix_oklch(lift_target, 0.14));
+    let surface2 = ex
+        .surface2
+        .unwrap_or_else(|| base.mix_oklch(lift_target, 0.22));
     let overlay0 = base.mix_oklch(lift_target, 0.42);
     let overlay1 = base.mix_oklch(lift_target, 0.56);
 
@@ -1045,18 +1060,48 @@ fn repair_contrast(
     fix("ansi.magenta", &mut palette.ansi.magenta, base, 3.0);
     fix("ansi.cyan", &mut palette.ansi.cyan, base, 3.0);
     let sel_bg = palette.interaction.selection_bg;
-    fix("interaction.selectionFg", &mut palette.interaction.selection_fg, sel_bg, 4.5);
+    fix(
+        "interaction.selectionFg",
+        &mut palette.interaction.selection_fg,
+        sel_bg,
+        4.5,
+    );
     let cur_bg = palette.interaction.cursor;
-    fix("interaction.cursorText", &mut palette.interaction.cursor_text, cur_bg, 4.5);
+    fix(
+        "interaction.cursorText",
+        &mut palette.interaction.cursor_text,
+        cur_bg,
+        4.5,
+    );
 
     // Agent & Markdown WCAG gates (RFC-0007 §3.2)
     fix("agent.thinkingFg", &mut agent.thinking_fg, base, 3.0);
     let user_bg = agent.user_message_bg;
-    fix("agent.userMessageFg", &mut agent.user_message_fg, user_bg, 4.5);
-    fix("agent.assistantAccent", &mut agent.assistant_accent, base, 3.0);
-    fix("agent.permissionAccent", &mut agent.permission_accent, base, 3.0);
+    fix(
+        "agent.userMessageFg",
+        &mut agent.user_message_fg,
+        user_bg,
+        4.5,
+    );
+    fix(
+        "agent.assistantAccent",
+        &mut agent.assistant_accent,
+        base,
+        3.0,
+    );
+    fix(
+        "agent.permissionAccent",
+        &mut agent.permission_accent,
+        base,
+        3.0,
+    );
     let pending_bg = agent.tool_pending_bg;
-    fix("agent.toolTitleFg", &mut agent.tool_title_fg, pending_bg, 4.5);
+    fix(
+        "agent.toolTitleFg",
+        &mut agent.tool_title_fg,
+        pending_bg,
+        4.5,
+    );
     fix("markdown.heading", &mut markdown.heading, base, 4.5);
     let code_bg = markdown.code_block_bg;
     fix("markdown.code", &mut markdown.code, code_bg, 4.5);

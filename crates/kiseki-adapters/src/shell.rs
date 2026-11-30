@@ -58,7 +58,9 @@ impl Adapter for ZshAdapter {
 
     fn detect(&self, env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         if platform.os() == OsKind::Windows && platform.env_var("KISEKI_ZSHRC").is_none() {
-            return Ok(DetectionReport::not_installed("Zsh adapter targets Unix/WSL"));
+            return Ok(DetectionReport::not_installed(
+                "Zsh adapter targets Unix/WSL",
+            ));
         }
         let config_path = Self::config_path(platform);
         let path_kind = config_path
@@ -72,7 +74,9 @@ impl Adapter for ZshAdapter {
                 .is_some_and(|shell| shell.ends_with("zsh"));
         let mut notes = Vec::new();
         if path_kind == PathKind::Missing {
-            notes.push("no .zshrc found; generated env.zsh is available for manual sourcing".to_string());
+            notes.push(
+                "no .zshrc found; generated env.zsh is available for manual sourcing".to_string(),
+            );
         }
         if env.is_ssh {
             notes.push("SSH session: host config writes are suppressed".to_string());
@@ -166,7 +170,11 @@ impl Adapter for ZshAdapter {
 
     fn validate(&self, plan: &AdapterPlan, _platform: &dyn Platform) -> Result<ValidationReport> {
         let mut report = ValidationReport::ok();
-        for diagnostic in plan.diagnostics.iter().filter(|diagnostic| diagnostic.is_fatal()) {
+        for diagnostic in plan
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.is_fatal())
+        {
             report.push(diagnostic.clone());
         }
         for operation in &plan.operations {
@@ -278,9 +286,7 @@ impl PowerShellAdapter {
                     .collect();
                 for docs_dir in doc_dirs.iter().skip(1) {
                     for sub in ["PowerShell", "WindowsPowerShell"] {
-                        let candidate = docs_dir
-                            .join(sub)
-                            .join("Microsoft.PowerShell_profile.ps1");
+                        let candidate = docs_dir.join(sub).join("Microsoft.PowerShell_profile.ps1");
                         if platform.inspect(&candidate) != PathKind::Missing {
                             let key = candidate
                                 .to_string_lossy()
@@ -346,11 +352,17 @@ impl Adapter for PowerShellAdapter {
             || any_exists;
         let mut notes = Vec::new();
         if !any_exists {
-            notes.push("no PowerShell profile found; generated env.ps1 is available for manual sourcing".to_string());
+            notes.push(
+                "no PowerShell profile found; generated env.ps1 is available for manual sourcing"
+                    .to_string(),
+            );
         }
         if !extra_config_paths.is_empty() {
             for (extra, _) in &extra_config_paths {
-                notes.push(format!("also managing Windows PowerShell profile at {}", extra.display()));
+                notes.push(format!(
+                    "also managing Windows PowerShell profile at {}",
+                    extra.display()
+                ));
             }
         }
         if env.is_ssh {
@@ -388,7 +400,9 @@ impl Adapter for PowerShellAdapter {
         if targets.is_empty() {
             return Ok(plan);
         }
-        let env_ps1_display = ctx.paths.generated(kiseki_compiler::artifact_names::ENV_PS1);
+        let env_ps1_display = ctx
+            .paths
+            .generated(kiseki_compiler::artifact_names::ENV_PS1);
         if !ctx.options.host_writes_allowed(ctx.env) {
             plan.render_only = true;
             plan.diagnostic(
@@ -402,7 +416,9 @@ impl Adapter for PowerShellAdapter {
         }
 
         for (target, kind) in targets {
-            if *kind == PathKind::Missing && (!ctx.options.allow_create_host_files || !detection.installed) {
+            if *kind == PathKind::Missing
+                && (!ctx.options.allow_create_host_files || !detection.installed)
+            {
                 continue;
             }
             if !kind.is_writable() {
@@ -432,7 +448,10 @@ impl Adapter for PowerShellAdapter {
                     "adapter.pwsh.no-profile",
                     "no PowerShell profile found; generated env.ps1 was not mounted",
                 )
-                .with_hint(format!("add `. \"{}\"` to your $PROFILE", env_ps1_display.display())),
+                .with_hint(format!(
+                    "add `. \"{}\"` to your $PROFILE",
+                    env_ps1_display.display()
+                )),
             );
         }
         Ok(plan)
@@ -440,7 +459,11 @@ impl Adapter for PowerShellAdapter {
 
     fn validate(&self, plan: &AdapterPlan, _platform: &dyn Platform) -> Result<ValidationReport> {
         let mut report = ValidationReport::ok();
-        for diagnostic in plan.diagnostics.iter().filter(|diagnostic| diagnostic.is_fatal()) {
+        for diagnostic in plan
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.is_fatal())
+        {
             report.push(diagnostic.clone());
         }
         for operation in &plan.operations {
@@ -552,7 +575,9 @@ impl Adapter for BashAdapter {
 
     fn detect(&self, env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         if platform.os() == OsKind::Windows {
-            return Ok(DetectionReport::not_installed("Bash adapter targets Unix/WSL"));
+            return Ok(DetectionReport::not_installed(
+                "Bash adapter targets Unix/WSL",
+            ));
         }
         let config_path = Self::config_path(platform);
         let path_kind = config_path
@@ -567,7 +592,9 @@ impl Adapter for BashAdapter {
         let installed = path_kind != PathKind::Missing || active;
         let mut notes = Vec::new();
         if path_kind == PathKind::Missing {
-            notes.push("no .bashrc found; generated env.bash is available for manual sourcing".to_string());
+            notes.push(
+                "no .bashrc found; generated env.bash is available for manual sourcing".to_string(),
+            );
         }
         if env.is_ssh {
             notes.push("SSH session: host config writes are suppressed".to_string());
@@ -754,7 +781,9 @@ impl Adapter for FishAdapter {
 
     fn detect(&self, env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
         if platform.os() == OsKind::Windows {
-            return Ok(DetectionReport::not_installed("Fish adapter targets Unix/WSL"));
+            return Ok(DetectionReport::not_installed(
+                "Fish adapter targets Unix/WSL",
+            ));
         }
         let config_path = Self::config_path(platform);
         let path_kind = config_path
@@ -764,12 +793,14 @@ impl Adapter for FishAdapter {
         let active = platform
             .env_var("SHELL")
             .is_some_and(|shell| shell.ends_with("/fish") || shell == "fish");
-        let installed = platform.which("fish").is_some()
-            || path_kind != PathKind::Missing
-            || active;
+        let installed =
+            platform.which("fish").is_some() || path_kind != PathKind::Missing || active;
         let mut notes = Vec::new();
         if installed && path_kind == PathKind::Missing {
-            notes.push("no config.fish found; generated env.fish is available for manual sourcing".to_string());
+            notes.push(
+                "no config.fish found; generated env.fish is available for manual sourcing"
+                    .to_string(),
+            );
         }
         if env.is_ssh {
             notes.push("SSH session: host config writes are suppressed".to_string());
@@ -916,7 +947,7 @@ mod tests {
     use crate::PlanOptions;
     use kiseki_compiler::{compile, CompileInput, CompileOptions};
     use kiseki_platform::MockPlatform;
-    use kiseki_schema::{ThemePack, ResolvedTheme};
+    use kiseki_schema::{ResolvedTheme, ThemePack};
     use kiseki_types::{PromptPolicy, RenderingProfile};
 
     const GLSL: &str = include_str!("../../../themes/nerv-eva/shaders/live.glsl");
@@ -924,13 +955,18 @@ mod tests {
 
     fn theme() -> ResolvedTheme {
         let pack = ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         };
         ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced)
     }
 
-    fn compiled(config_dir: &std::path::Path, policy: PromptPolicy) -> kiseki_compiler::CompileOutput {
+    fn compiled(
+        config_dir: &std::path::Path,
+        policy: PromptPolicy,
+    ) -> kiseki_compiler::CompileOutput {
         let theme = theme();
         let options = CompileOptions::new(config_dir, "/data/themes/nerv-eva")
             .with_prompt_policy(policy)
@@ -965,7 +1001,9 @@ mod tests {
     fn zsh_plan_writes_env_and_one_anchor_block() {
         let (dir, platform) = platform();
         let zshrc = dir.path().join(".zshrc");
-        platform.write_preserving_symlinks(&zshrc, b"# my zshrc\nexport FOO=1\n").unwrap();
+        platform
+            .write_preserving_symlinks(&zshrc, b"# my zshrc\nexport FOO=1\n")
+            .unwrap();
         let output = compiled(platform.paths().config_dir(), PromptPolicy::ManagedTemplate);
         let env = EnvContext::local();
         let options = PlanOptions {
@@ -1056,7 +1094,9 @@ mod tests {
     fn pwsh_plan_uses_dotnet_read_for_zero_forks() {
         let (dir, platform) = platform();
         let profile = dir.path().join("profile.ps1");
-        platform.write_preserving_symlinks(&profile, b"# profile\n").unwrap();
+        platform
+            .write_preserving_symlinks(&profile, b"# profile\n")
+            .unwrap();
         let output = compiled(platform.paths().config_dir(), PromptPolicy::PaletteOnly);
         let plan = PowerShellAdapter
             .plan(
@@ -1109,12 +1149,12 @@ mod tests {
 
     #[test]
     fn unhook_removes_the_marker_block() {
-        let detection = detection_for(
-            std::path::Path::new("/home/zz/.zshrc"),
-            PathKind::Regular,
-        );
+        let detection = detection_for(std::path::Path::new("/home/zz/.zshrc"), PathKind::Regular);
         let plan = ZshAdapter
-            .plan_unhook(&detection, &kiseki_platform::KisekiPaths::new("/c", "/k", "/d"))
+            .plan_unhook(
+                &detection,
+                &kiseki_platform::KisekiPaths::new("/c", "/k", "/d"),
+            )
             .unwrap();
         assert!(matches!(
             plan.operations[0],
@@ -1127,16 +1167,33 @@ mod tests {
         let (dir, platform) = platform();
         platform.set_os(OsKind::Windows);
         platform.set_env("USERPROFILE", &dir.path().to_string_lossy());
-        platform.set_env("KISEKI_WHICH_pwsh", r"C:\Program Files\PowerShell\7\pwsh.exe");
-        platform.set_env("KISEKI_WHICH_powershell", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        platform.set_env(
+            "KISEKI_WHICH_pwsh",
+            r"C:\Program Files\PowerShell\7\pwsh.exe",
+        );
+        platform.set_env(
+            "KISEKI_WHICH_powershell",
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        );
 
         let env = EnvContext::local();
         let detection = PowerShellAdapter.detect(&env, &platform).unwrap();
         assert!(detection.installed);
-        let ps7 = dir.path().join("Documents").join("PowerShell").join("Microsoft.PowerShell_profile.ps1");
-        let ps51 = dir.path().join("Documents").join("WindowsPowerShell").join("Microsoft.PowerShell_profile.ps1");
+        let ps7 = dir
+            .path()
+            .join("Documents")
+            .join("PowerShell")
+            .join("Microsoft.PowerShell_profile.ps1");
+        let ps51 = dir
+            .path()
+            .join("Documents")
+            .join("WindowsPowerShell")
+            .join("Microsoft.PowerShell_profile.ps1");
         assert_eq!(detection.config_path.as_deref(), Some(ps7.as_path()));
-        assert_eq!(detection.extra_config_paths, vec![(ps51.clone(), PathKind::Missing)]);
+        assert_eq!(
+            detection.extra_config_paths,
+            vec![(ps51.clone(), PathKind::Missing)]
+        );
 
         // `kiseki init` (allow_create_host_files = true) mounts both profiles.
         let output = compiled(platform.paths().config_dir(), PromptPolicy::ManagedTemplate);
@@ -1167,7 +1224,9 @@ mod tests {
         assert_eq!(targets, vec![ps7.as_path(), ps51.as_path()]);
 
         // `kiseki uninstall` unhooks both profiles.
-        let unhook = PowerShellAdapter.plan_unhook(&detection, platform.paths()).unwrap();
+        let unhook = PowerShellAdapter
+            .plan_unhook(&detection, platform.paths())
+            .unwrap();
         let unhook_targets: Vec<&std::path::Path> = unhook
             .operations
             .iter()
@@ -1184,11 +1243,20 @@ mod tests {
         let (dir, platform) = platform();
         platform.set_os(OsKind::Windows);
         platform.set_env("USERPROFILE", &dir.path().to_string_lossy());
-        platform.set_env("KISEKI_WHICH_powershell", r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe");
+        platform.set_env(
+            "KISEKI_WHICH_powershell",
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+        );
 
-        let detection = PowerShellAdapter.detect(&EnvContext::local(), &platform).unwrap();
+        let detection = PowerShellAdapter
+            .detect(&EnvContext::local(), &platform)
+            .unwrap();
         assert!(detection.installed);
-        let ps51 = dir.path().join("Documents").join("WindowsPowerShell").join("Microsoft.PowerShell_profile.ps1");
+        let ps51 = dir
+            .path()
+            .join("Documents")
+            .join("WindowsPowerShell")
+            .join("Microsoft.PowerShell_profile.ps1");
         assert_eq!(detection.config_path.as_deref(), Some(ps51.as_path()));
         assert!(detection.extra_config_paths.is_empty());
     }

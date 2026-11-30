@@ -22,14 +22,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use kiseki_adapters::{
+    patch_gemini_cli_settings, patch_settings, restore_settings, unhook_gemini_cli_settings,
+    WtBaseline,
+};
+use kiseki_adapters::{
     AdapterPlan, AdapterRegistry, DetectionReport, FileOperation, PlanContext, PlanOptions,
     ValidationReport,
 };
 use kiseki_compiler::marker;
-use kiseki_adapters::{
-    patch_gemini_cli_settings, patch_settings, restore_settings,
-    unhook_gemini_cli_settings, WtBaseline,
-};
 use kiseki_compiler::ArtifactMap;
 use kiseki_platform::{PathKind, Platform, ReloadOutcome, SyncMode, WriteOutcome, LOCK_TIMEOUT};
 use kiseki_schema::ResolvedTheme;
@@ -380,7 +380,11 @@ impl<'a> TransactionManager<'a> {
         let mut generated_dirs_to_sync = BTreeSet::new();
 
         for plan in &plans {
-            for operation in plan.operations.iter().filter(|operation| !operation.is_host_write()) {
+            for operation in plan
+                .operations
+                .iter()
+                .filter(|operation| !operation.is_host_write())
+            {
                 let target = resolve_target(paths, operation);
                 let (mut status, mut notes) = self.apply_generated(operation, generated_sync);
                 if status == TargetStatus::Applied && durability == Durability::Batch {
@@ -392,10 +396,8 @@ impl<'a> TransactionManager<'a> {
                     // Generated files live under Kiseki's own directory, but a
                     // failed atomic write can still have removed a Windows
                     // destination; restore from the same journal backup if one exists.
-                    if let Some(entry) = manifest
-                        .entries
-                        .iter()
-                        .find(|entry| entry.target == target)
+                    if let Some(entry) =
+                        manifest.entries.iter().find(|entry| entry.target == target)
                     {
                         if matches!(
                             journal::restore_entry(
@@ -442,12 +444,20 @@ impl<'a> TransactionManager<'a> {
                             adapter: plan.adapter.to_string(),
                             target: path.to_path_buf(),
                             status: TargetStatus::RenderOnly,
-                            notes: vec![format!("{} was not modified ({})", path.display(), kind.label())],
+                            notes: vec![format!(
+                                "{} was not modified ({})",
+                                path.display(),
+                                kind.label()
+                            )],
                         });
                     }
                 }
             }
-            for operation in plan.operations.iter().filter(|operation| operation.is_host_write()) {
+            for operation in plan
+                .operations
+                .iter()
+                .filter(|operation| operation.is_host_write())
+            {
                 let target = resolve_target(paths, operation);
                 let backup = manifest
                     .entries
@@ -479,8 +489,12 @@ impl<'a> TransactionManager<'a> {
                         let restored = backup
                             .as_ref()
                             .map(|entry| {
-                            journal::restore_entry(self.platform, &paths.journal_dir().join(&tx_id), entry)
-                        })
+                                journal::restore_entry(
+                                    self.platform,
+                                    &paths.journal_dir().join(&tx_id),
+                                    entry,
+                                )
+                            })
                             .transpose()?
                             .is_some();
                         rollback_records.push(target.clone());
@@ -502,9 +516,9 @@ impl<'a> TransactionManager<'a> {
 
         // --- 5. Strict target gate (`recover --safe`) + commit state ---------
         if request.options.require_all_targets {
-            let has_blocking = targets.iter().any(|target| {
-                target.status.blocks_recovery(request.options.render_only)
-            });
+            let has_blocking = targets
+                .iter()
+                .any(|target| target.status.blocks_recovery(request.options.render_only));
             if has_blocking {
                 manifest.state_after = state_before.clone();
                 journal::finalize_manifest_with_durability(
@@ -675,10 +689,11 @@ impl<'a> TransactionManager<'a> {
                 {
                     return Ok(false);
                 }
-                match self
-                    .platform
-                    .write_preserving_symlinks_with_sync(&path, contents.as_bytes(), sync)?
-                {
+                match self.platform.write_preserving_symlinks_with_sync(
+                    &path,
+                    contents.as_bytes(),
+                    sync,
+                )? {
                     WriteOutcome::Written { .. } => Ok(true),
                     WriteOutcome::SkippedReadOnly { reason, .. } => Err(KisekiError::other(reason)),
                 }
@@ -693,7 +708,10 @@ impl<'a> TransactionManager<'a> {
                 Err(error) => {
                     diagnostics.push(Diagnostic::warning(
                         "deps.vendor-zsh",
-                        format!("failed to write vendored Zsh plugin {} ({error})", path.display()),
+                        format!(
+                            "failed to write vendored Zsh plugin {} ({error})",
+                            path.display()
+                        ),
                     ));
                     break;
                 }
@@ -712,7 +730,10 @@ impl<'a> TransactionManager<'a> {
         sync: SyncMode,
     ) -> (TargetStatus, Vec<String>) {
         let FileOperation::WriteGenerated { relative, content } = operation else {
-            return (TargetStatus::Skipped, vec!["not a generated write".to_string()]);
+            return (
+                TargetStatus::Skipped,
+                vec!["not a generated write".to_string()],
+            );
         };
         let path = self.platform.paths().generated(relative.as_str());
         if let Ok(Some(existing)) = self.platform.read_bytes(&path) {
@@ -728,7 +749,9 @@ impl<'a> TransactionManager<'a> {
             // `generated/` is owned by Kiseki, not a user host config, so a
             // read-only destination is a real failure: silently degrading to
             // render-only would leave a stale live shader on disk.
-            Ok(WriteOutcome::SkippedReadOnly { reason, .. }) => (TargetStatus::Failed, vec![reason]),
+            Ok(WriteOutcome::SkippedReadOnly { reason, .. }) => {
+                (TargetStatus::Failed, vec![reason])
+            }
             Err(error) => (TargetStatus::Failed, vec![error.to_string()]),
         }
     }
@@ -775,7 +798,9 @@ impl<'a> TransactionManager<'a> {
             }
             FileOperation::AppleTerminalProfile { target, .. } => backup
                 .and_then(|entry| entry.apple_profile.as_ref())
-                .ok_or_else(|| KisekiError::state("Missing Terminal profile journal / 缺少终端配置事务记录"))?
+                .ok_or_else(|| {
+                    KisekiError::state("Missing Terminal profile journal / 缺少终端配置事务记录")
+                })?
                 .apply(self.platform, target),
             FileOperation::PatchWindowsTerminal {
                 target,
@@ -784,7 +809,12 @@ impl<'a> TransactionManager<'a> {
             } => {
                 let original = self.platform.read_to_string(target)?.unwrap_or_default();
                 let patched = patch_settings(&original, payload)?;
-                kiseki_adapters::WindowsTerminalAdapter::ensure_baseline(self.platform, baseline, target, &original)?;
+                kiseki_adapters::WindowsTerminalAdapter::ensure_baseline(
+                    self.platform,
+                    baseline,
+                    target,
+                    &original,
+                )?;
                 if patched == original && self.platform.exists(target) {
                     return self.unchanged_host(target);
                 }
@@ -792,8 +822,13 @@ impl<'a> TransactionManager<'a> {
             }
             FileOperation::RestoreWindowsTerminal { target, baseline } => {
                 let mut baselines = WtBaseline::load_all(baseline, self.platform)?;
-                let Some(index) = baselines.iter().position(|entry| same_file(&entry.source, target)) else {
-                    return Ok(HostApply::Skipped("no Windows Terminal baseline was recorded for this file".into()));
+                let Some(index) = baselines
+                    .iter()
+                    .position(|entry| same_file(&entry.source, target))
+                else {
+                    return Ok(HostApply::Skipped(
+                        "no Windows Terminal baseline was recorded for this file".into(),
+                    ));
                 };
                 let outcome = match self.platform.read_to_string(target)? {
                     Some(original) => {
@@ -808,7 +843,11 @@ impl<'a> TransactionManager<'a> {
                 }
                 Ok(outcome)
             }
-            FileOperation::SyncITerm2Profile { target, profile, content } => {
+            FileOperation::SyncITerm2Profile {
+                target,
+                profile,
+                content,
+            } => {
                 // The journal only captures missing install targets and owned profiles.
                 // Recheck the snapshot in case the user replaced the file since then.
                 let kind = self.platform.inspect(target);
@@ -817,7 +856,10 @@ impl<'a> TransactionManager<'a> {
                     Err(error) => return Ok(HostApply::RenderOnly(error.to_string())),
                 };
                 if kind.is_symlink() && (current.is_none() || content.is_none()) {
-                    return Ok(HostApply::RenderOnly(format!("Keeping symbolic link {}", target.display())));
+                    return Ok(HostApply::RenderOnly(format!(
+                        "Keeping symbolic link {}",
+                        target.display()
+                    )));
                 }
                 let Some(entry) = backup else {
                     if let Some(bytes) = current.as_deref().filter(|b| profile.owns(b)) {
@@ -825,17 +867,30 @@ impl<'a> TransactionManager<'a> {
                             return Ok(HostApply::RenderOnly(error.to_string()));
                         }
                     }
-                    return Ok(HostApply::Skipped(format!("No managed profile {}", target.display())));
+                    return Ok(HostApply::Skipped(format!(
+                        "No managed profile {}",
+                        target.display()
+                    )));
                 };
-                if current.as_deref().map(sha256_hex) != entry.sha256_before || (!entry.existed && kind != PathKind::Missing) {
-                    return Ok(HostApply::Skipped(format!("Profile changed {}", target.display())));
+                if current.as_deref().map(sha256_hex) != entry.sha256_before
+                    || (!entry.existed && kind != PathKind::Missing)
+                {
+                    return Ok(HostApply::Skipped(format!(
+                        "Profile changed {}",
+                        target.display()
+                    )));
                 }
                 if !kind.is_writable() {
-                    return Ok(HostApply::RenderOnly(format!("Read-only profile {}", target.display())));
+                    return Ok(HostApply::RenderOnly(format!(
+                        "Read-only profile {}",
+                        target.display()
+                    )));
                 }
                 let desired = content.as_ref().map(|s| s.as_bytes());
                 if desired.is_some_and(|bytes| !profile.owns(bytes)) {
-                    return Err(KisekiError::State("Invalid generated iTerm2 profile".into()));
+                    return Err(KisekiError::State(
+                        "Invalid generated iTerm2 profile".into(),
+                    ));
                 }
                 if current.as_deref() == desired {
                     iterm2::record(self.platform, target, desired, None)?;
@@ -864,7 +919,10 @@ impl<'a> TransactionManager<'a> {
                 if !backup.is_some_and(|e| e.vim_unhook && e.sha256_before.as_ref() == Some(sha256))
                     || vim::file_digest(self.platform, target).as_ref() != Some(sha256)
                 {
-                    return Ok(HostApply::Skipped(format!("{} no longer matches the installed Vim theme", target.display())));
+                    return Ok(HostApply::Skipped(format!(
+                        "{} no longer matches the installed Vim theme",
+                        target.display()
+                    )));
                 }
                 self.remove_host(target)
             }
@@ -967,10 +1025,16 @@ impl<'a> TransactionManager<'a> {
 
     fn remove_host(&self, target: &Path) -> Result<HostApply> {
         if !self.platform.exists(target) {
-            return Ok(HostApply::Skipped(format!("{} does not exist", target.display())));
+            return Ok(HostApply::Skipped(format!(
+                "{} does not exist",
+                target.display()
+            )));
         }
         if !self.platform.inspect(target).is_writable() {
-            return Ok(HostApply::RenderOnly(format!("{} is read-only; could not remove", target.display())));
+            return Ok(HostApply::RenderOnly(format!(
+                "{} is read-only; could not remove",
+                target.display()
+            )));
         }
         self.platform.remove_file(target)?;
         Ok(HostApply::Applied(format!("removed {}", target.display())))
@@ -998,7 +1062,12 @@ impl<'a> TransactionManager<'a> {
         }
     }
 
-    fn write_host(&self, target: &Path, contents: &[u8], durability: Durability) -> Result<HostApply> {
+    fn write_host(
+        &self,
+        target: &Path,
+        contents: &[u8],
+        durability: Durability,
+    ) -> Result<HostApply> {
         let sync = match durability {
             Durability::Full | Durability::Batch => SyncMode::Full,
             Durability::None => SyncMode::AtomicNoSync,
@@ -1027,12 +1096,17 @@ impl<'a> TransactionManager<'a> {
         let lock = if dry_run {
             None
         } else {
-            Some(self.platform.acquire_lock(&paths.lock_file(), LOCK_TIMEOUT)?)
+            Some(
+                self.platform
+                    .acquire_lock(&paths.lock_file(), LOCK_TIMEOUT)?,
+            )
         };
         if command == "uninstall" {
             // Read all channel snapshots under the same lock used for host writes.
             plans.retain(|plan| plan.adapter != "windows-terminal");
-            plans.push(kiseki_adapters::WindowsTerminalAdapter::plan_restore_all(self.platform)?);
+            plans.push(kiseki_adapters::WindowsTerminalAdapter::plan_restore_all(
+                self.platform,
+            )?);
             if self.platform.os() == kiseki_types::OsKind::Windows {
                 if let Some(plan) = plans.iter_mut().find(|plan| plan.adapter == "vim") {
                     plan.operations = vim::uninstall_operations(self.platform)?;
@@ -1369,7 +1443,7 @@ mod tests {
     use kiseki_adapters::AdapterRegistry;
     use kiseki_compiler::{compile, CompileInput, CompileOptions};
     use kiseki_platform::MockPlatform;
-    use kiseki_schema::{ThemePack, ResolvedTheme};
+    use kiseki_schema::{ResolvedTheme, ThemePack};
     use kiseki_state::{Config, State};
     use kiseki_types::ThemeId;
 
@@ -1378,8 +1452,10 @@ mod tests {
 
     fn pack() -> ThemePack {
         ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         }
     }
 
@@ -1414,14 +1490,21 @@ mod tests {
         let zshrc = dir.path().join("dotfiles").join(".zshrc");
         let ghostty_config = dir.path().join("ghostty").join("config");
         platform.create_dir_all(zshrc.parent().unwrap()).unwrap();
-        platform.create_dir_all(ghostty_config.parent().unwrap()).unwrap();
-        platform.write_preserving_symlinks(&zshrc, b"# user zshrc\nexport FOO=1\n").unwrap();
+        platform
+            .create_dir_all(ghostty_config.parent().unwrap())
+            .unwrap();
+        platform
+            .write_preserving_symlinks(&zshrc, b"# user zshrc\nexport FOO=1\n")
+            .unwrap();
         platform
             .write_preserving_symlinks(&ghostty_config, b"# user ghostty\nfont-size = 12\n")
             .unwrap();
         platform.set_env("KISEKI_ZSHRC", &zshrc.to_string_lossy());
         platform.set_env("KISEKI_GHOSTTY_CONFIG", &ghostty_config.to_string_lossy());
-        platform.set_env("KISEKI_PWSH_PROFILE", &dir.path().join("profile.ps1").to_string_lossy());
+        platform.set_env(
+            "KISEKI_PWSH_PROFILE",
+            &dir.path().join("profile.ps1").to_string_lossy(),
+        );
         Fixture {
             _dir: dir,
             platform,
@@ -1479,17 +1562,42 @@ mod tests {
             .unwrap();
 
         assert!(!report.has_failures(), "{:?}", report.targets);
-        assert!(report.targets.iter().any(|target| target.target.ends_with("generated/env.zsh") && target.status == TargetStatus::Applied));
-        assert!(report.targets.iter().any(|target| target.target == fixture.zshrc && target.status == TargetStatus::Applied));
-        assert!(report.targets.iter().any(|target| target.target == fixture.ghostty_config && target.status == TargetStatus::Applied));
+        assert!(report
+            .targets
+            .iter()
+            .any(|target| target.target.ends_with("generated/env.zsh")
+                && target.status == TargetStatus::Applied));
+        assert!(
+            report
+                .targets
+                .iter()
+                .any(|target| target.target == fixture.zshrc
+                    && target.status == TargetStatus::Applied)
+        );
+        assert!(report
+            .targets
+            .iter()
+            .any(|target| target.target == fixture.ghostty_config
+                && target.status == TargetStatus::Applied));
         assert!(report.state.generation >= 2);
-        assert_eq!(State::read_gen(&fixture.platform, fixture.platform.paths()).unwrap(), Some(report.state.generation));
+        assert_eq!(
+            State::read_gen(&fixture.platform, fixture.platform.paths()).unwrap(),
+            Some(report.state.generation)
+        );
 
-        let zshrc = fixture.platform.read_to_string(&fixture.zshrc).unwrap().unwrap();
+        let zshrc = fixture
+            .platform
+            .read_to_string(&fixture.zshrc)
+            .unwrap()
+            .unwrap();
         assert!(zshrc.contains("# user zshrc"));
         assert!(zshrc.contains("# >>> kiseki >>>"));
         assert!(zshrc.contains("_kiseki_sync_hook"));
-        let ghostty = fixture.platform.read_to_string(&fixture.ghostty_config).unwrap().unwrap();
+        let ghostty = fixture
+            .platform
+            .read_to_string(&fixture.ghostty_config)
+            .unwrap()
+            .unwrap();
         assert!(ghostty.contains("# user ghostty"));
         assert!(ghostty.contains("config-file = ?"));
         assert!(!ghostty.contains("shell-integration"));
@@ -1502,11 +1610,22 @@ mod tests {
 
         let manifest_path = report.journal_dir.join(&report.tx_id).join("manifest.json");
         assert!(fixture.platform.exists(&manifest_path));
-        let raw = fixture.platform.read_to_string(&manifest_path).unwrap().unwrap();
+        let raw = fixture
+            .platform
+            .read_to_string(&manifest_path)
+            .unwrap()
+            .unwrap();
         let manifest = JournalManifest::from_json(&raw).unwrap();
         assert_eq!(manifest.tx_id, report.tx_id);
-        assert!(manifest.entries.iter().any(|entry| entry.target == fixture.zshrc && entry.backup.is_some()));
-        assert!(manifest.entries.iter().all(|entry| entry.sha256_before.is_none() || entry.sha256_before.as_ref().unwrap().len() == 64));
+        assert!(manifest
+            .entries
+            .iter()
+            .any(|entry| entry.target == fixture.zshrc && entry.backup.is_some()));
+        assert!(manifest
+            .entries
+            .iter()
+            .all(|entry| entry.sha256_before.is_none()
+                || entry.sha256_before.as_ref().unwrap().len() == 64));
     }
 
     #[test]
@@ -1520,7 +1639,8 @@ mod tests {
         let active = fixture._dir.path().join("kiseki-terminal.json");
         let agent = active.with_file_name("kiseki-agent.json");
         platform.set_env("KISEKI_ITERM2_DYNAMIC_PROFILE", &active.to_string_lossy());
-        let personal = br#"{"Profiles":[{"Name":"Kiseki Agent","Guid":"personal","Command":"work"}]}"#;
+        let personal =
+            br#"{"Profiles":[{"Name":"Kiseki Agent","Guid":"personal","Command":"work"}]}"#;
         let mixed = br#"{"Profiles":[{"Name":"Kiseki Active","Guid":"kiseki-v2-active","Tags":["Kiseki","nerv-eva"]},{"Name":"Work","Guid":"personal"}]}"#;
         let env = EnvContext {
             os: OsKind::MacOs,
@@ -1532,55 +1652,93 @@ mod tests {
         let output = compiled(platform.paths().config_dir());
         let manager = TransactionManager::new(platform, AdapterRegistry::standard());
         let apply = |agent_terminal_profile| {
-            manager.apply(request(
-                &theme, &output.artifacts, state.clone(), state.clone(), &env,
-                TransactionOptions {
-                    only: vec!["iterm2".into()],
-                    explicit_only: true,
-                    agent_terminal_profile,
-                    ..TransactionOptions::default()
-                },
-            )).unwrap()
+            manager
+                .apply(request(
+                    &theme,
+                    &output.artifacts,
+                    state.clone(),
+                    state.clone(),
+                    &env,
+                    TransactionOptions {
+                        only: vec!["iterm2".into()],
+                        explicit_only: true,
+                        agent_terminal_profile,
+                        ..TransactionOptions::default()
+                    },
+                ))
+                .unwrap()
         };
         let unhook = || {
             let detection = ITerm2Adapter.detect(&env, platform).unwrap();
-            let plan = ITerm2Adapter.plan_unhook(&detection, platform.paths()).unwrap();
-            manager.apply_unhooks(&state, vec![plan], "uninstall", false).unwrap()
+            let plan = ITerm2Adapter
+                .plan_unhook(&detection, platform.paths())
+                .unwrap();
+            manager
+                .apply_unhooks(&state, vec![plan], "uninstall", false)
+                .unwrap()
         };
         platform.write_preserving_symlinks(&active, mixed).unwrap();
-        platform.write_preserving_symlinks(&agent, personal).unwrap();
+        platform
+            .write_preserving_symlinks(&agent, personal)
+            .unwrap();
         for report in [apply(false), apply(true), unhook()] {
             let journal = manager.read_journal(&report.tx_id).unwrap();
-            assert!(journal.entries.iter().all(|e| e.target != agent && e.target != active));
+            assert!(journal
+                .entries
+                .iter()
+                .all(|e| e.target != agent && e.target != active));
             for path in [&active, &agent] {
-                assert!(report.targets.iter().any(|t| t.target == *path && t.status == TargetStatus::Skipped));
+                assert!(report
+                    .targets
+                    .iter()
+                    .any(|t| t.target == *path && t.status == TargetStatus::Skipped));
             }
         }
         assert_eq!(platform.read_bytes(&agent).unwrap().unwrap(), personal);
         assert_eq!(platform.read_bytes(&active).unwrap().unwrap(), mixed);
 
         // An actual pre-upgrade Active profile lacked these later optional visual keys.
-        let generated = output.artifacts.get(kiseki_compiler::artifact_names::ITERM2_DYNAMIC_PROFILE).unwrap();
+        let generated = output
+            .artifacts
+            .get(kiseki_compiler::artifact_names::ITERM2_DYNAMIC_PROFILE)
+            .unwrap();
         let mut legacy: serde_json::Value = serde_json::from_str(generated).unwrap();
         let p = legacy["Profiles"][0].as_object_mut().unwrap();
         p.remove("Vertical Spacing");
         p.remove("Blinking Cursor");
-        p.insert("Tags".into(), serde_json::json!(["Kiseki", "previous-theme"]));
+        p.insert(
+            "Tags".into(),
+            serde_json::json!(["Kiseki", "previous-theme"]),
+        );
         let legacy = serde_json::to_vec(&legacy).unwrap();
-        platform.write_preserving_symlinks(&active, &legacy).unwrap();
+        platform
+            .write_preserving_symlinks(&active, &legacy)
+            .unwrap();
         platform.remove_file(&agent).unwrap();
         let unknown = apply(true);
-        assert_eq!(platform.read_bytes(&active).unwrap().as_deref(), Some(legacy.as_slice()));
+        assert_eq!(
+            platform.read_bytes(&active).unwrap().as_deref(),
+            Some(legacy.as_slice())
+        );
         // Old installations have the SHA of the actual host write in their journal.
         let mut old = serde_json::to_value(manager.read_journal(&unknown.tx_id).unwrap()).unwrap();
         old["entries"].as_array_mut().unwrap().push(serde_json::json!({
             "adapter": "iterm2", "target": active, "existed": false,
             "sha256After": sha256_hex(&legacy), "notes": [format!("applied: wrote {}", active.display())],
         }));
-        let old_manifest = platform.paths().journal_dir().join(&unknown.tx_id).join("manifest.json");
-        platform.write_preserving_symlinks(&old_manifest, &serde_json::to_vec(&old).unwrap()).unwrap();
+        let old_manifest = platform
+            .paths()
+            .journal_dir()
+            .join(&unknown.tx_id)
+            .join("manifest.json");
+        platform
+            .write_preserving_symlinks(&old_manifest, &serde_json::to_vec(&old).unwrap())
+            .unwrap();
         apply(true);
-        assert_eq!(platform.read_to_string(&active).unwrap().as_deref(), Some(generated));
+        assert_eq!(
+            platform.read_to_string(&active).unwrap().as_deref(),
+            Some(generated)
+        );
         assert!(platform.exists(&agent));
         apply(false);
         assert!(!platform.exists(&agent));
@@ -1590,15 +1748,25 @@ mod tests {
         assert!(!platform.exists(&active));
         // Even an older uninstall journal cannot replace a later installation.
         let ctx = platform.paths().journal_dir().join(&removed.tx_id);
-        let mut old_removal = manager.read_journal(&removed.tx_id).unwrap().entries.into_iter()
-            .find(|entry| entry.target == active).unwrap();
+        let mut old_removal = manager
+            .read_journal(&removed.tx_id)
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|entry| entry.target == active)
+            .unwrap();
         old_removal.iterm2_profile = None;
         iterm2::replace(platform, &active, None, &legacy, true).unwrap();
         assert!(!journal::restore_entry(platform, &ctx, &old_removal).unwrap());
-        assert_eq!(platform.read_bytes(&active).unwrap().as_deref(), Some(legacy.as_slice()));
+        assert_eq!(
+            platform.read_bytes(&active).unwrap().as_deref(),
+            Some(legacy.as_slice())
+        );
         platform.remove_file(&active).unwrap();
         // Rollback of an uninstall must also respect a newly created personal file.
-        platform.write_preserving_symlinks(&agent, personal).unwrap();
+        platform
+            .write_preserving_symlinks(&agent, personal)
+            .unwrap();
         manager.rollback(&removed.tx_id).unwrap();
         assert_eq!(platform.read_bytes(&agent).unwrap().unwrap(), personal);
         assert!(platform.exists(&active));
@@ -1608,16 +1776,26 @@ mod tests {
         let mut edited: serde_json::Value = serde_json::from_str(generated).unwrap();
         edited["Profiles"][0]["Normal Font"] = serde_json::json!("Personal-Regular 37");
         let edited = serde_json::to_vec(&edited).unwrap();
-        platform.write_preserving_symlinks(&active, &edited).unwrap();
+        platform
+            .write_preserving_symlinks(&active, &edited)
+            .unwrap();
         apply(false);
         unhook();
         manager.rollback(&removed.tx_id).unwrap();
-        assert_eq!(platform.read_bytes(&active).unwrap().as_deref(), Some(edited.as_slice()));
+        assert_eq!(
+            platform.read_bytes(&active).unwrap().as_deref(),
+            Some(edited.as_slice())
+        );
         platform.remove_file(&active).unwrap();
         manager.rollback(&applied.tx_id).unwrap();
         assert!(!platform.exists(&active));
-        let mut unfinished = manager.read_journal(&applied.tx_id).unwrap().entries.into_iter()
-            .find(|entry| entry.target == active).unwrap();
+        let mut unfinished = manager
+            .read_journal(&applied.tx_id)
+            .unwrap()
+            .entries
+            .into_iter()
+            .find(|entry| entry.target == active)
+            .unwrap();
         unfinished.iterm2_profile = None;
         unfinished.sha256_after = None;
         unfinished.notes.clear();
@@ -1630,12 +1808,20 @@ mod tests {
             // Kiseki creates regular drop-ins. A link supplied by the user is
             // still theirs even when it points to a generated profile.
             let backing = fixture._dir.path().join("shared-profile.json");
-            platform.write_preserving_symlinks(&backing, generated.as_bytes()).unwrap();
+            platform
+                .write_preserving_symlinks(&backing, generated.as_bytes())
+                .unwrap();
             std::os::unix::fs::symlink(&backing, &active).unwrap();
             let report = unhook();
-            assert!(report.targets.iter().any(|t| t.target == active && t.status == TargetStatus::RenderOnly));
+            assert!(report
+                .targets
+                .iter()
+                .any(|t| t.target == active && t.status == TargetStatus::RenderOnly));
             assert_eq!(std::fs::read_link(&active).unwrap(), backing);
-            assert_eq!(platform.read_to_string(&backing).unwrap().as_deref(), Some(generated));
+            assert_eq!(
+                platform.read_to_string(&backing).unwrap().as_deref(),
+                Some(generated)
+            );
         }
     }
 
@@ -1646,27 +1832,51 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let platform = MockPlatform::new(dir.path());
-        platform.set_os(OsKind::Windows).set_env("USERPROFILE", dir.path().to_str().unwrap());
+        platform
+            .set_os(OsKind::Windows)
+            .set_env("USERPROFILE", dir.path().to_str().unwrap());
         let old = dir.path().join(".vim/colors/kiseki.vim");
         let new = dir.path().join("vimfiles/colors/kiseki.vim");
-        let env = EnvContext { os: OsKind::Windows, ..EnvContext::local() };
+        let env = EnvContext {
+            os: OsKind::Windows,
+            ..EnvContext::local()
+        };
         let state = initial_state(&platform);
         let theme = theme();
         let output = compiled(platform.paths().config_dir());
-        let generated = output.artifacts.get(kiseki_compiler::artifact_names::VIM_VIM).unwrap().as_bytes();
-        let manager = TransactionManager::new(&platform, AdapterRegistry::from_adapters(vec![Box::new(VimAdapter)]));
-        let apply = |opt_in| manager.apply(request(
-            &theme, &output.artifacts, state.clone(), state.clone(), &env,
-            TransactionOptions {
-                only: if opt_in { vec!["vim".into()] } else { vec![] },
-                explicit_only: opt_in,
-                ..TransactionOptions::default()
-            },
-        )).unwrap();
+        let generated = output
+            .artifacts
+            .get(kiseki_compiler::artifact_names::VIM_VIM)
+            .unwrap()
+            .as_bytes();
+        let manager = TransactionManager::new(
+            &platform,
+            AdapterRegistry::from_adapters(vec![Box::new(VimAdapter)]),
+        );
+        let apply = |opt_in| {
+            manager
+                .apply(request(
+                    &theme,
+                    &output.artifacts,
+                    state.clone(),
+                    state.clone(),
+                    &env,
+                    TransactionOptions {
+                        only: if opt_in { vec!["vim".into()] } else { vec![] },
+                        explicit_only: opt_in,
+                        ..TransactionOptions::default()
+                    },
+                ))
+                .unwrap()
+        };
         let unhook = || {
             let detection = VimAdapter.detect(&env, &platform).unwrap();
-            let plan = VimAdapter.plan_unhook(&detection, platform.paths()).unwrap();
-            manager.apply_unhooks(&state, vec![plan], "uninstall", false).unwrap()
+            let plan = VimAdapter
+                .plan_unhook(&detection, platform.paths())
+                .unwrap();
+            manager
+                .apply_unhooks(&state, vec![plan], "uninstall", false)
+                .unwrap()
         };
 
         // An older installation used this exact target with the same journal format.
@@ -1677,35 +1887,57 @@ mod tests {
         platform.write_preserving_symlinks(&new, generated).unwrap();
         assert!(!apply(false).has_failures());
         assert!(!apply(true).has_failures()); // Even an explicit no-op did not install this copy.
-        assert_eq!(platform.read_bytes(&old).unwrap().as_deref(), Some(generated));
+        assert_eq!(
+            platform.read_bytes(&old).unwrap().as_deref(),
+            Some(generated)
+        );
         let removed = unhook();
-        assert_eq!(platform.read_bytes(&new).unwrap().as_deref(), Some(generated));
+        assert_eq!(
+            platform.read_bytes(&new).unwrap().as_deref(),
+            Some(generated)
+        );
         assert!(!platform.exists(&old));
         let journal = manager.read_journal(&removed.tx_id).unwrap();
-        assert!(journal.entries.iter().any(|e| e.target == old && e.backup.is_some()));
+        assert!(journal
+            .entries
+            .iter()
+            .any(|e| e.target == old && e.backup.is_some()));
         assert!(journal.entries.iter().all(|e| e.target != new));
 
         // A user can take over the old name after removal, including before rollback.
-        platform.write_preserving_symlinks(&old, b"let g:colors_name = 'personal'\n").unwrap();
+        platform
+            .write_preserving_symlinks(&old, b"let g:colors_name = 'personal'\n")
+            .unwrap();
         manager.rollback(&removed.tx_id).unwrap();
-        assert_eq!(platform.read_bytes(&old).unwrap().unwrap(), b"let g:colors_name = 'personal'\n");
+        assert_eq!(
+            platform.read_bytes(&old).unwrap().unwrap(),
+            b"let g:colors_name = 'personal'\n"
+        );
 
         // Opt into the new path, edit the generated file, then try uninstalling again.
-        platform.write_preserving_symlinks(&new, b"previous\n").unwrap();
+        platform
+            .write_preserving_symlinks(&new, b"previous\n")
+            .unwrap();
         assert!(!apply(true).has_failures());
         let mut edited = generated.to_vec();
         edited.extend_from_slice(b"hi Comment guifg=#123456\n");
         platform.write_preserving_symlinks(&new, &edited).unwrap();
         unhook();
         assert_eq!(platform.read_bytes(&new).unwrap().unwrap(), edited);
-        assert_eq!(platform.read_bytes(&old).unwrap().unwrap(), b"let g:colors_name = 'personal'\n");
+        assert_eq!(
+            platform.read_bytes(&old).unwrap().unwrap(),
+            b"let g:colors_name = 'personal'\n"
+        );
         assert!(!apply(true).has_failures());
         let writable = std::fs::metadata(&new).unwrap().permissions();
         let mut read_only = writable.clone();
         read_only.set_readonly(true);
         std::fs::set_permissions(&new, read_only).unwrap();
         let delayed = unhook();
-        assert!(delayed.targets.iter().any(|r| r.target == new && r.status == TargetStatus::RenderOnly));
+        assert!(delayed
+            .targets
+            .iter()
+            .any(|r| r.target == new && r.status == TargetStatus::RenderOnly));
         std::fs::set_permissions(&new, writable).unwrap();
         unhook();
         assert!(!platform.exists(&new));
@@ -1718,26 +1950,54 @@ mod tests {
         let manager = TransactionManager::new(&platform, AdapterRegistry::standard());
         let target = dir.path().join("kiseki.vim");
         let installed = b"previously installed bytes";
-        platform.write_preserving_symlinks(&target, installed).unwrap();
+        platform
+            .write_preserving_symlinks(&target, installed)
+            .unwrap();
         let mut plan = AdapterPlan::new("vim");
-        plan.push(FileOperation::RemoveInstalledVimColors { target: target.clone(), sha256: sha256_hex(installed) });
+        plan.push(FileOperation::RemoveInstalledVimColors {
+            target: target.clone(),
+            sha256: sha256_hex(installed),
+        });
         let state = initial_state(&platform);
-        let manifest = journal::build_manifest(&platform, platform.paths(), "race", &journal::ManifestContext {
-            command: "uninstall", theme: state.active_theme.as_str(), profile: state.rendering.profile,
-            render_only: true, durability: Durability::Batch, state_before: &state, state_after: &state,
-        }, std::slice::from_ref(&plan)).unwrap();
+        let manifest = journal::build_manifest(
+            &platform,
+            platform.paths(),
+            "race",
+            &journal::ManifestContext {
+                command: "uninstall",
+                theme: state.active_theme.as_str(),
+                profile: state.rendering.profile,
+                render_only: true,
+                durability: Durability::Batch,
+                state_before: &state,
+                state_after: &state,
+            },
+            std::slice::from_ref(&plan),
+        )
+        .unwrap();
         let snapshot = &manifest.entries[0];
-        let remove = || manager.apply_host(&plan.operations[0], Durability::Batch, Some(snapshot)).unwrap();
+        let remove = || {
+            manager
+                .apply_host(&plan.operations[0], Durability::Batch, Some(snapshot))
+                .unwrap()
+        };
 
-        platform.write_preserving_symlinks(&target, b"new user bytes").unwrap();
+        platform
+            .write_preserving_symlinks(&target, b"new user bytes")
+            .unwrap();
         assert!(matches!(remove(), HostApply::Skipped(_)));
-        assert_eq!(platform.read_bytes(&target).unwrap().unwrap(), b"new user bytes");
+        assert_eq!(
+            platform.read_bytes(&target).unwrap().unwrap(),
+            b"new user bytes"
+        );
 
         #[cfg(unix)]
         {
             // The replacement can be a user's link even when its target has identical bytes.
             let backing = dir.path().join("shared.vim");
-            platform.write_preserving_symlinks(&backing, installed).unwrap();
+            platform
+                .write_preserving_symlinks(&backing, installed)
+                .unwrap();
             platform.remove_file(&target).unwrap();
             std::os::unix::fs::symlink(&backing, &target).unwrap();
             assert!(matches!(remove(), HostApply::Skipped(_)));
@@ -1771,10 +2031,18 @@ mod tests {
             ))
             .unwrap_err();
         assert!(error.to_string().contains("failed validation"), "{error}");
-        assert!(!fixture.platform.exists(&fixture.platform.paths().generated("ghostty.conf")));
-        assert!(!fixture.platform.exists(&fixture.platform.paths().journal_dir()));
+        assert!(!fixture
+            .platform
+            .exists(&fixture.platform.paths().generated("ghostty.conf")));
+        assert!(!fixture
+            .platform
+            .exists(&fixture.platform.paths().journal_dir()));
         assert_eq!(
-            fixture.platform.read_to_string(&fixture.zshrc).unwrap().unwrap(),
+            fixture
+                .platform
+                .read_to_string(&fixture.zshrc)
+                .unwrap()
+                .unwrap(),
             "# user zshrc\nexport FOO=1\n"
         );
     }
@@ -1801,13 +2069,22 @@ mod tests {
             ))
             .unwrap();
         assert!(report.dry_run);
-        assert!(report.targets.iter().all(|target| target.status == TargetStatus::DryRun));
-        assert!(!fixture.platform.exists(&fixture.platform.paths().generated("env.zsh")));
+        assert!(report
+            .targets
+            .iter()
+            .all(|target| target.status == TargetStatus::DryRun));
+        assert!(!fixture
+            .platform
+            .exists(&fixture.platform.paths().generated("env.zsh")));
         assert!(!fixture.platform.exists(&before_gen_path(&fixture.platform)));
-        assert!(!fixture.platform.exists(&fixture.platform.paths().journal_dir()));
+        assert!(!fixture
+            .platform
+            .exists(&fixture.platform.paths().journal_dir()));
         // Not even `<config>/` (created by the lock) may appear.
         assert!(
-            !fixture.platform.exists(fixture.platform.paths().config_dir()),
+            !fixture
+                .platform
+                .exists(fixture.platform.paths().config_dir()),
             "a dry run must not create the config directory"
         );
         assert!(!fixture
@@ -1827,8 +2104,12 @@ mod tests {
             .apply_unhooks(&state, Vec::new(), "uninstall", true)
             .unwrap();
         assert!(report.dry_run);
-        assert!(!fixture.platform.exists(fixture.platform.paths().config_dir()));
-        assert!(!fixture.platform.exists(&fixture.platform.paths().lock_file()));
+        assert!(!fixture
+            .platform
+            .exists(fixture.platform.paths().config_dir()));
+        assert!(!fixture
+            .platform
+            .exists(&fixture.platform.paths().lock_file()));
     }
 
     fn before_gen_path(platform: &MockPlatform) -> PathBuf {
@@ -1867,12 +2148,19 @@ mod tests {
             0
         );
         assert_eq!(
-            fixture.platform.read_to_string(&fixture.zshrc).unwrap().unwrap(),
+            fixture
+                .platform
+                .read_to_string(&fixture.zshrc)
+                .unwrap()
+                .unwrap(),
             "# user zshrc\nexport FOO=1\n"
         );
-        assert!(fixture
-            .platform
-            .exists(&fixture.platform.paths().generated(kiseki_compiler::artifact_names::ENV_ZSH)));
+        assert!(fixture.platform.exists(
+            &fixture
+                .platform
+                .paths()
+                .generated(kiseki_compiler::artifact_names::ENV_ZSH)
+        ));
     }
 
     #[test]
@@ -1899,8 +2187,15 @@ mod tests {
             ))
             .unwrap();
 
-        let zsh = report.targets.iter().find(|target| target.target == fixture.zshrc).unwrap();
-        assert!(matches!(zsh.status, TargetStatus::RolledBack | TargetStatus::Failed));
+        let zsh = report
+            .targets
+            .iter()
+            .find(|target| target.target == fixture.zshrc)
+            .unwrap();
+        assert!(matches!(
+            zsh.status,
+            TargetStatus::RolledBack | TargetStatus::Failed
+        ));
         let ghostty = report
             .targets
             .iter()
@@ -1913,7 +2208,10 @@ mod tests {
             .unwrap()
             .unwrap()
             .contains("config-file = ?"));
-        assert_eq!(State::read_gen(&fixture.platform, fixture.platform.paths()).unwrap(), Some(report.state.generation));
+        assert_eq!(
+            State::read_gen(&fixture.platform, fixture.platform.paths()).unwrap(),
+            Some(report.state.generation)
+        );
     }
 
     #[test]
@@ -1942,14 +2240,29 @@ mod tests {
         // Content is restored, but the generation stays strictly monotonic so
         // shell hooks always reload `env.*`.
         assert_eq!(rollback.state.active_theme, state_before.active_theme);
-        assert_eq!(rollback.state.rendering.profile, state_before.rendering.profile);
-        assert!(rollback.state.generation > applied_generation, "{}", rollback.state.generation);
         assert_eq!(
-            fixture.platform.read_to_string(&fixture.zshrc).unwrap().unwrap(),
+            rollback.state.rendering.profile,
+            state_before.rendering.profile
+        );
+        assert!(
+            rollback.state.generation > applied_generation,
+            "{}",
+            rollback.state.generation
+        );
+        assert_eq!(
+            fixture
+                .platform
+                .read_to_string(&fixture.zshrc)
+                .unwrap()
+                .unwrap(),
             "# user zshrc\nexport FOO=1\n"
         );
         assert_eq!(
-            fixture.platform.read_to_string(&fixture.ghostty_config).unwrap().unwrap(),
+            fixture
+                .platform
+                .read_to_string(&fixture.ghostty_config)
+                .unwrap()
+                .unwrap(),
             "# user ghostty\nfont-size = 12\n"
         );
         assert_eq!(
@@ -2006,8 +2319,12 @@ mod tests {
         let manager = TransactionManager::new(&fixture.platform, AdapterRegistry::milestone1());
         let mut stale = initial_state(&fixture.platform);
         stale.generation = 98;
-        stale.save(&fixture.platform, fixture.platform.paths()).unwrap();
-        stale.write_gen(&fixture.platform, fixture.platform.paths()).unwrap();
+        stale
+            .save(&fixture.platform, fixture.platform.paths())
+            .unwrap();
+        stale
+            .write_gen(&fixture.platform, fixture.platform.paths())
+            .unwrap();
         // A caller that assembled `state_after` from an older snapshot.
         let mut state_after = initial_state(&fixture.platform);
         state_after.generation = 3;
@@ -2081,7 +2398,11 @@ mod tests {
             .iter()
             .all(|target| target.adapter == "generated"));
         assert_eq!(
-            fixture.platform.read_to_string(&fixture.zshrc).unwrap().unwrap(),
+            fixture
+                .platform
+                .read_to_string(&fixture.zshrc)
+                .unwrap()
+                .unwrap(),
             "# user zshrc\nexport FOO=1\n"
         );
         assert!(!fixture
@@ -2111,7 +2432,11 @@ mod tests {
         let env = EnvContext::local();
         let state = initial_state(&fixture.platform);
         let manager = TransactionManager::new(&fixture.platform, AdapterRegistry::milestone1());
-        let baseline = fixture.platform.paths().journal_dir().join("wt-baseline.json");
+        let baseline = fixture
+            .platform
+            .paths()
+            .journal_dir()
+            .join("wt-baseline.json");
 
         manager
             .apply(request(
@@ -2127,7 +2452,9 @@ mod tests {
                 },
             ))
             .unwrap();
-        let captured = WtBaseline::load(&baseline, &fixture.platform).unwrap().unwrap();
+        let captured = WtBaseline::load(&baseline, &fixture.platform)
+            .unwrap()
+            .unwrap();
         assert_eq!(captured.source, std::fs::canonicalize(&settings).unwrap());
 
         // A baseline recorded for a *different* settings file is recaptured.
@@ -2151,13 +2478,14 @@ mod tests {
                 },
             ))
             .unwrap();
-        let recaptured = WtBaseline::load(&baseline, &fixture.platform).unwrap().unwrap();
+        let recaptured = WtBaseline::load(&baseline, &fixture.platform)
+            .unwrap()
+            .unwrap();
         assert_eq!(recaptured.source, std::fs::canonicalize(&settings).unwrap());
         assert_eq!(
             recaptured.defaults.get("font.face"),
             Some(&Some(serde_json::json!("JetBrainsMono Nerd Font")))
         );
-
     }
 
     #[test]
@@ -2179,7 +2507,11 @@ mod tests {
         let env = EnvContext::local();
         let state = initial_state(&fixture.platform);
         let manager = TransactionManager::new(&fixture.platform, AdapterRegistry::milestone1());
-        let baseline = fixture.platform.paths().journal_dir().join("wt-baseline.json");
+        let baseline = fixture
+            .platform
+            .paths()
+            .journal_dir()
+            .join("wt-baseline.json");
 
         manager
             .apply(request(
@@ -2202,7 +2534,11 @@ mod tests {
         for adapter in AdapterRegistry::milestone1().iter() {
             let detection = adapter.detect(&env, &fixture.platform).unwrap();
             if detection.installed || detection.config_path.is_some() {
-                plans.push(adapter.plan_unhook(&detection, fixture.platform.paths()).unwrap());
+                plans.push(
+                    adapter
+                        .plan_unhook(&detection, fixture.platform.paths())
+                        .unwrap(),
+                );
             }
         }
         manager
@@ -2234,22 +2570,38 @@ mod tests {
             ))
             .unwrap();
         let zshrc_before = fixture.platform.read_to_string(&fixture.zshrc).unwrap();
-        let ghostty_before = fixture.platform.read_to_string(&fixture.ghostty_config).unwrap();
+        let ghostty_before = fixture
+            .platform
+            .read_to_string(&fixture.ghostty_config)
+            .unwrap();
         let mut plans = Vec::new();
         for adapter in AdapterRegistry::milestone1().iter() {
             let detection = adapter.detect(&env, &fixture.platform).unwrap();
             if detection.installed || detection.config_path.is_some() {
-                plans.push(adapter.plan_unhook(&detection, fixture.platform.paths()).unwrap());
+                plans.push(
+                    adapter
+                        .plan_unhook(&detection, fixture.platform.paths())
+                        .unwrap(),
+                );
             }
         }
         let report = manager
             .apply_unhooks(&state, plans, "uninstall", true)
             .unwrap();
         assert!(report.dry_run);
-        assert!(report.targets.iter().all(|target| target.status == TargetStatus::DryRun));
-        assert_eq!(fixture.platform.read_to_string(&fixture.zshrc).unwrap(), zshrc_before);
+        assert!(report
+            .targets
+            .iter()
+            .all(|target| target.status == TargetStatus::DryRun));
         assert_eq!(
-            fixture.platform.read_to_string(&fixture.ghostty_config).unwrap(),
+            fixture.platform.read_to_string(&fixture.zshrc).unwrap(),
+            zshrc_before
+        );
+        assert_eq!(
+            fixture
+                .platform
+                .read_to_string(&fixture.ghostty_config)
+                .unwrap(),
             ghostty_before
         );
     }
@@ -2259,13 +2611,19 @@ mod tests {
         let fixture = fixture();
         let mut state = initial_state(&fixture.platform);
         state.rendering.profile = RenderingProfile::Ultra;
-        state.save(&fixture.platform, fixture.platform.paths()).unwrap();
-        state.write_gen(&fixture.platform, fixture.platform.paths()).unwrap();
+        state
+            .save(&fixture.platform, fixture.platform.paths())
+            .unwrap();
+        state
+            .write_gen(&fixture.platform, fixture.platform.paths())
+            .unwrap();
         let manager = TransactionManager::new(&fixture.platform, AdapterRegistry::milestone1());
         manager.prepare_safe_state(&mut state).unwrap();
         assert_eq!(state.rendering.profile, RenderingProfile::Static);
         // Nothing was written: the previous document is still authoritative.
-        let loaded = State::load(&fixture.platform, fixture.platform.paths()).unwrap().unwrap();
+        let loaded = State::load(&fixture.platform, fixture.platform.paths())
+            .unwrap()
+            .unwrap();
         assert_eq!(loaded.rendering.profile, RenderingProfile::Ultra);
     }
 
@@ -2309,14 +2667,20 @@ mod tests {
         let mut state = initial_state(&fixture.platform);
         state.rendering.profile = RenderingProfile::Ultra;
         state.rendering.bg_opacity_override = Some(0.4);
-        state.save(&fixture.platform, fixture.platform.paths()).unwrap();
-        state.write_gen(&fixture.platform, fixture.platform.paths()).unwrap();
+        state
+            .save(&fixture.platform, fixture.platform.paths())
+            .unwrap();
+        state
+            .write_gen(&fixture.platform, fixture.platform.paths())
+            .unwrap();
 
         let manager = TransactionManager::new(&fixture.platform, AdapterRegistry::milestone1());
         manager.recover_safe(&mut state).unwrap();
         assert_eq!(state.rendering.profile, RenderingProfile::Static);
         assert_eq!(state.rendering.bg_opacity_override, None);
-        let loaded = State::load(&fixture.platform, fixture.platform.paths()).unwrap().unwrap();
+        let loaded = State::load(&fixture.platform, fixture.platform.paths())
+            .unwrap()
+            .unwrap();
         assert_eq!(loaded.rendering.profile, RenderingProfile::Static);
     }
 
@@ -2326,7 +2690,9 @@ mod tests {
         let platform = MockPlatform::new(dir.path());
         let target = dir.path().join("dotfiles").join("zshrc");
         platform.create_dir_all(target.parent().unwrap()).unwrap();
-        platform.write_preserving_symlinks(&target, b"# dotfiles zshrc\n").unwrap();
+        platform
+            .write_preserving_symlinks(&target, b"# dotfiles zshrc\n")
+            .unwrap();
         let link = dir.path().join(".zshrc");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&target, &link).unwrap();
@@ -2357,8 +2723,15 @@ mod tests {
             ))
             .unwrap();
 
-        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
-        assert!(platform.read_to_string(&target).unwrap().unwrap().contains("kiseki"));
+        assert!(std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(platform
+            .read_to_string(&target)
+            .unwrap()
+            .unwrap()
+            .contains("kiseki"));
     }
 
     #[test]
@@ -2439,7 +2812,10 @@ mod tests {
             .platform
             .paths()
             .generated(kiseki_compiler::artifact_names::GHOSTTY_CONF);
-        fixture.platform.create_dir_all(generated.parent().unwrap()).unwrap();
+        fixture
+            .platform
+            .create_dir_all(generated.parent().unwrap())
+            .unwrap();
         fixture
             .platform
             .write_preserving_symlinks(&generated, b"# old\n")
@@ -2472,7 +2848,10 @@ mod tests {
             .find(|target| target.target == generated)
             .expect("the generated ghostty.conf is planned");
         assert!(
-            matches!(target.status, TargetStatus::Failed | TargetStatus::RolledBack),
+            matches!(
+                target.status,
+                TargetStatus::Failed | TargetStatus::RolledBack
+            ),
             "{:?}",
             target.status
         );
@@ -2520,7 +2899,11 @@ mod tests {
                 },
             ))
             .unwrap();
-        let baseline = fixture.platform.paths().journal_dir().join("wt-baseline.json");
+        let baseline = fixture
+            .platform
+            .paths()
+            .journal_dir()
+            .join("wt-baseline.json");
         let captured = WtBaseline::load(&baseline, &fixture.platform)
             .unwrap()
             .expect("a baseline was captured");
@@ -2633,7 +3016,9 @@ mod tests {
             .targets
             .iter()
             .any(|target| target.target == ghostty_gen && target.status.is_failure()));
-        assert!(std::fs::read_to_string(&ghostty_gen).unwrap().contains("custom-shader"));
+        assert!(std::fs::read_to_string(&ghostty_gen)
+            .unwrap()
+            .contains("custom-shader"));
         let on_disk = State::load(&fixture.platform, &paths).unwrap().unwrap();
         assert_eq!(on_disk.rendering.profile, RenderingProfile::Ultra);
         assert_eq!(on_disk.generation, first.state.generation);
@@ -2678,13 +3063,18 @@ mod tests {
         std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o444)).unwrap();
         let result = manager.rollback(&first.tx_id);
         std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(result.is_err(), "read-only host cannot silently count as restored");
+        assert!(
+            result.is_err(),
+            "read-only host cannot silently count as restored"
+        );
     }
 
     fn kyoto_pack() -> ThemePack {
         ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/kyoto-sakura/manifest.json"))
-                .unwrap(),
+            manifest: serde_json::from_str(include_str!(
+                "../../../themes/kyoto-sakura/manifest.json"
+            ))
+            .unwrap(),
             tokens: serde_json::from_str(include_str!("../../../themes/kyoto-sakura/tokens.json"))
                 .unwrap(),
         }
@@ -2776,7 +3166,10 @@ mod tests {
             "expected many full_writes in Full mode, got {full_stats:?}"
         );
         assert_eq!(batch_stats.full_writes, 0, "unchanged hosts must not fsync");
-        assert_eq!(batch_stats.file_only_writes, 1, "only state.json uses FileOnly");
+        assert_eq!(
+            batch_stats.file_only_writes, 1,
+            "only state.json uses FileOnly"
+        );
         let distinct_artifact_dirs: std::collections::BTreeSet<&str> = nerv_output
             .artifacts
             .paths()
@@ -2977,8 +3370,13 @@ mod tests {
             &[plan],
         )
         .unwrap();
-        journal::write_manifest_with_durability(&fixture.platform, &paths, &manifest, Durability::Batch)
-            .unwrap();
+        journal::write_manifest_with_durability(
+            &fixture.platform,
+            &paths,
+            &manifest,
+            Durability::Batch,
+        )
+        .unwrap();
         fixture
             .platform
             .write_preserving_symlinks_with_sync(

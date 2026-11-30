@@ -96,7 +96,10 @@ impl Adapter for AlacrittyAdapter {
             || env.terminal_is("alacritty");
         let mut notes = Vec::new();
         if installed && path_kind == PathKind::Missing {
-            notes.push("no alacritty.toml found; generated alacritty.toml is ready for general.import".to_string());
+            notes.push(
+                "no alacritty.toml found; generated alacritty.toml is ready for general.import"
+                    .to_string(),
+            );
         } else if let Some(path) = config_path.as_deref() {
             if path_kind != PathKind::Missing {
                 if let Ok(Some(contents)) = platform.read_to_string(path) {
@@ -141,8 +144,13 @@ impl Adapter for AlacrittyAdapter {
         _caps: CapabilityFlags,
     ) -> Result<AdapterPlan> {
         let mut plan = AdapterPlan::new(self.id());
-        plan.add_generated(ctx.artifacts, kiseki_compiler::artifact_names::ALACRITTY_TOML);
-        let generated_path = ctx.paths.generated(kiseki_compiler::artifact_names::ALACRITTY_TOML);
+        plan.add_generated(
+            ctx.artifacts,
+            kiseki_compiler::artifact_names::ALACRITTY_TOML,
+        );
+        let generated_path = ctx
+            .paths
+            .generated(kiseki_compiler::artifact_names::ALACRITTY_TOML);
 
         let Some(config_path) = detection.config_path.as_ref() else {
             return Ok(plan);

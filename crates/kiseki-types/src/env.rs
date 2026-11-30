@@ -137,7 +137,9 @@ impl std::str::FromStr for Appearance {
         match s.trim().to_ascii_lowercase().as_str() {
             "dark" => Ok(Self::Dark),
             "light" => Ok(Self::Light),
-            other => Err(crate::error::KisekiError::invalid_appearance(other.to_string())),
+            other => Err(crate::error::KisekiError::invalid_appearance(
+                other.to_string(),
+            )),
         }
     }
 }

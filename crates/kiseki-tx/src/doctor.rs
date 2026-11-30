@@ -42,7 +42,11 @@ pub struct DoctorCheck {
 }
 
 impl DoctorCheck {
-    pub fn new(name: impl Into<String>, status: DoctorCheckStatus, message: impl Into<String>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        status: DoctorCheckStatus,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             name: name.into(),
             status,
@@ -84,7 +88,9 @@ impl DoctorReport {
     }
 
     pub fn items(&self, status: DoctorCheckStatus) -> impl Iterator<Item = &DoctorCheck> {
-        self.checks.iter().filter(move |check| check.status == status)
+        self.checks
+            .iter()
+            .filter(move |check| check.status == status)
     }
 }
 
@@ -96,7 +102,14 @@ pub fn doctor(
     state: Option<&State>,
     config: Result<Config>,
 ) -> Result<DoctorReport> {
-    doctor_for_lang(platform, registry, env, state, config, kiseki_types::Lang::En)
+    doctor_for_lang(
+        platform,
+        registry,
+        env,
+        state,
+        config,
+        kiseki_types::Lang::En,
+    )
 }
 
 /// Runs every read-only check with diagnostics localized for `lang`.
@@ -119,8 +132,14 @@ pub fn doctor_for_lang(
             "paths.config",
             DoctorCheckStatus::Info,
             match lang {
-                Lang::Zh => format!("{} 尚未创建；运行 `kiseki init` 后会自动生成", paths.config_dir().display()),
-                Lang::En => format!("{} does not exist yet; `kiseki init` will create it", paths.config_dir().display()),
+                Lang::Zh => format!(
+                    "{} 尚未创建；运行 `kiseki init` 后会自动生成",
+                    paths.config_dir().display()
+                ),
+                Lang::En => format!(
+                    "{} does not exist yet; `kiseki init` will create it",
+                    paths.config_dir().display()
+                ),
             },
         )),
         kind if kind.is_writable() => report.push(DoctorCheck::new(
@@ -173,12 +192,11 @@ pub fn doctor_for_lang(
             }
         }
         Err(error) => report.push(
-            DoctorCheck::new("config.parse", DoctorCheckStatus::Error, error.to_string()).with_hint(
-                lang.pick(
+            DoctorCheck::new("config.parse", DoctorCheckStatus::Error, error.to_string())
+                .with_hint(lang.pick(
                     "请修复或删除 config.toml，随后将恢复默认配置",
                     "fix or delete config.toml; defaults will be used",
-                ),
-            ),
+                )),
         ),
     }
 
@@ -200,14 +218,16 @@ pub fn doctor_for_lang(
                 },
             ));
             match State::read_gen(platform, paths)? {
-                Some(generation) if generation == state.generation => report.push(DoctorCheck::new(
-                    "state.gen",
-                    DoctorCheckStatus::Ok,
-                    match lang {
-                        Lang::Zh => format!("state.gen 与状态代数 {generation} 一致"),
-                        Lang::En => format!("state.gen matches generation {generation}"),
-                    },
-                )),
+                Some(generation) if generation == state.generation => {
+                    report.push(DoctorCheck::new(
+                        "state.gen",
+                        DoctorCheckStatus::Ok,
+                        match lang {
+                            Lang::Zh => format!("state.gen 与状态代数 {generation} 一致"),
+                            Lang::En => format!("state.gen matches generation {generation}"),
+                        },
+                    ))
+                }
                 Some(generation) => report.push(DoctorCheck::new(
                     "state.gen",
                     DoctorCheckStatus::Warning,
@@ -332,13 +352,21 @@ pub fn doctor_for_lang(
                         Lang::Zh => format!(
                             "{}：{}（{}）",
                             adapter.display_name(),
-                            if detection.installed { "已安装" } else { "未安装" },
+                            if detection.installed {
+                                "已安装"
+                            } else {
+                                "未安装"
+                            },
                             detection.path_kind.label()
                         ),
                         Lang::En => format!(
                             "{}: {} ({})",
                             adapter.display_name(),
-                            if detection.installed { "installed" } else { "not installed" },
+                            if detection.installed {
+                                "installed"
+                            } else {
+                                "not installed"
+                            },
                             detection.path_kind.label()
                         ),
                     },
@@ -362,8 +390,14 @@ pub fn doctor_for_lang(
                                 format!("{name}.read-only"),
                                 DoctorCheckStatus::Warning,
                                 match lang {
-                                    Lang::Zh => format!("{} 为只读，适配器将按 render-only 模式运行", path.display()),
-                                    Lang::En => format!("{} is read-only; adapter runs render-only", path.display()),
+                                    Lang::Zh => format!(
+                                        "{} 为只读，适配器将按 render-only 模式运行",
+                                        path.display()
+                                    ),
+                                    Lang::En => format!(
+                                        "{} is read-only; adapter runs render-only",
+                                        path.display()
+                                    ),
                                 },
                             )
                             .with_hint(lang.pick(
@@ -510,10 +544,7 @@ mod tests {
         .unwrap();
         assert!(!report.has_errors(), "{:?}", report.checks);
         assert!(report.count(DoctorCheckStatus::Info) > 0);
-        assert!(report
-            .checks
-            .iter()
-            .any(|check| check.name == "state.load"));
+        assert!(report.checks.iter().any(|check| check.name == "state.load"));
     }
 
     #[test]

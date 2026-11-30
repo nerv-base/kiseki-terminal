@@ -46,10 +46,7 @@ pub fn title_case_id(id: &str) -> String {
 }
 
 /// Creates a new starter theme pack at `target_dir`.
-pub fn scaffold_theme_pack(
-    target_dir: &Path,
-    options: &ScaffoldOptions,
-) -> Result<ScaffoldResult> {
+pub fn scaffold_theme_pack(target_dir: &Path, options: &ScaffoldOptions) -> Result<ScaffoldResult> {
     for agent in &options.tuned_for {
         if !KNOWN_CODING_AGENTS.contains(&agent.as_str()) {
             return Err(KisekiError::other(format!(
@@ -95,7 +92,8 @@ pub fn scaffold_theme_pack(
         if let Some(parent) = dest.parent() {
             std::fs::create_dir_all(parent).map_err(|error| KisekiError::io(parent, error))?;
         }
-        std::fs::write(&dest, contents.as_bytes()).map_err(|error| KisekiError::io(&dest, error))?;
+        std::fs::write(&dest, contents.as_bytes())
+            .map_err(|error| KisekiError::io(&dest, error))?;
         written.push(relative.to_string());
     }
 
@@ -127,12 +125,24 @@ fn render_manifest(options: &ScaffoldOptions) -> String {
     layers.push("overrides");
     let (subtitle_en, subtitle_zh) = match options.category {
         ThemeCategory::Agent => (
-            format!("{} — Coding Agent TUI theme for Kiseki Terminal v2", options.name),
-            format!("{} — Kiseki Terminal v2 Coding Agent 社区主题", options.name),
+            format!(
+                "{} — Coding Agent TUI theme for Kiseki Terminal v2",
+                options.name
+            ),
+            format!(
+                "{} — Kiseki Terminal v2 Coding Agent 社区主题",
+                options.name
+            ),
         ),
         ThemeCategory::Universal => (
-            format!("{} — Universal terminal & Coding Agent theme for Kiseki v2", options.name),
-            format!("{} — Kiseki Terminal v2 通用终端与 Agent 主题", options.name),
+            format!(
+                "{} — Universal terminal & Coding Agent theme for Kiseki v2",
+                options.name
+            ),
+            format!(
+                "{} — Kiseki Terminal v2 通用终端与 Agent 主题",
+                options.name
+            ),
         ),
         ThemeCategory::Terminal => (
             format!("{} — Community theme for Kiseki Terminal v2", options.name),
@@ -676,10 +686,34 @@ mod tests {
     #[test]
     fn scaffolded_packs_pass_full_validation_in_all_modes() {
         for (id, appearance, category, tuned_for, with_shader) in [
-            ("starter-dark", Appearance::Dark, ThemeCategory::Terminal, vec![], false),
-            ("starter-light", Appearance::Light, ThemeCategory::Terminal, vec![], false),
-            ("starter-dark-live", Appearance::Dark, ThemeCategory::Terminal, vec![], true),
-            ("starter-light-live", Appearance::Light, ThemeCategory::Terminal, vec![], true),
+            (
+                "starter-dark",
+                Appearance::Dark,
+                ThemeCategory::Terminal,
+                vec![],
+                false,
+            ),
+            (
+                "starter-light",
+                Appearance::Light,
+                ThemeCategory::Terminal,
+                vec![],
+                false,
+            ),
+            (
+                "starter-dark-live",
+                Appearance::Dark,
+                ThemeCategory::Terminal,
+                vec![],
+                true,
+            ),
+            (
+                "starter-light-live",
+                Appearance::Light,
+                ThemeCategory::Terminal,
+                vec![],
+                true,
+            ),
             (
                 "starter-agent-dark",
                 Appearance::Dark,

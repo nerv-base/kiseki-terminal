@@ -74,12 +74,15 @@ pub fn compile_glsl_with_origin(
     template: &str,
     y_origin: GlslYOrigin,
 ) -> GlslProgram {
-    let mut source = String::with_capacity(header.len() + template.len() + HELPERS_GLSL.len() + 512);
+    let mut source =
+        String::with_capacity(header.len() + template.len() + HELPERS_GLSL.len() + 512);
     source.push_str(header);
     source.push_str(HELPERS_GLSL);
     match y_origin {
         GlslYOrigin::TopLeft => {
-            source.push_str("\n// --- Theme template ------------------------------------------------\n");
+            source.push_str(
+                "\n// --- Theme template ------------------------------------------------\n",
+            );
             source.push_str(template);
         }
         GlslYOrigin::BottomLeft => {
@@ -108,7 +111,9 @@ pub fn compile_glsl_with_origin(
                      }\n",
                 );
             }
-            source.push_str("\n// --- Theme template ------------------------------------------------\n");
+            source.push_str(
+                "\n// --- Theme template ------------------------------------------------\n",
+            );
             source.push_str(&rewritten.source);
             if !source.ends_with('\n') {
                 source.push('\n');
@@ -311,10 +316,7 @@ pub fn compile_glsl_for_origin(
 /// Runs, in order: source lint (UB + budgets), `naga` parse & validate for both
 /// top-left (macOS Metal) and bottom-left (Linux OpenGL) host origins, and
 /// entry-point / quality-contract checks.
-pub fn validate_glsl(
-    theme: &kiseki_schema::ResolvedTheme,
-    template: &str,
-) -> ShaderReport {
+pub fn validate_glsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> ShaderReport {
     let budget = Budget::for_profile(theme.profile);
     let program = compile_glsl_for(theme, template);
     let top_header = crate::header::build_header_with_origin(
@@ -360,7 +362,9 @@ pub fn validate_glsl(
     }
 
     if crate::parity::template_mentions_ultra_tier(template)
-        && !theme.declared_shader_profiles.contains(&RenderingProfile::Ultra)
+        && !theme
+            .declared_shader_profiles
+            .contains(&RenderingProfile::Ultra)
     {
         report.diagnostics.push(
             Diagnostic::warning(
@@ -373,13 +377,21 @@ pub fn validate_glsl(
 
     if report.lint.has_fatal() {
         // Parse errors after a known-fatal lint would only add noise.
-        report.diagnostics.extend(report.lint.diagnostics.items.clone());
+        report
+            .diagnostics
+            .extend(report.lint.diagnostics.items.clone());
         return report;
     }
 
-    report.diagnostics.extend(report.lint.diagnostics.items.clone());
+    report
+        .diagnostics
+        .extend(report.lint.diagnostics.items.clone());
 
-    match parse_and_validate(&validation_source(&top_header, template, GlslYOrigin::TopLeft)) {
+    match parse_and_validate(&validation_source(
+        &top_header,
+        template,
+        GlslYOrigin::TopLeft,
+    )) {
         Ok(entry_points) => {
             if !entry_points.iter().any(|name| name == "main") {
                 report.diagnostics.push(Diagnostic::error(
@@ -405,7 +417,9 @@ pub fn validate_glsl(
             }
         }
         Err(message) => {
-            report.diagnostics.push(Diagnostic::error("shader.glsl.invalid", message));
+            report
+                .diagnostics
+                .push(Diagnostic::error("shader.glsl.invalid", message));
         }
     }
 
@@ -447,15 +461,17 @@ pub fn lint_glsl_source(source: &str, budget: Budget) -> SourceLint {
 mod tests {
     use super::*;
     use crate::report::ShaderStage;
-    use kiseki_schema::{ThemePack, ResolvedTheme};
+    use kiseki_schema::{ResolvedTheme, ThemePack};
     use kiseki_types::RenderingProfile;
 
     const NERV_EVA_GLSL: &str = include_str!("../../../themes/nerv-eva/shaders/live.glsl");
 
     fn pack() -> ThemePack {
         let mut pack = ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         };
         if let Some(shader) = pack
             .tokens
@@ -501,14 +517,22 @@ mod tests {
     fn compiled_program_is_a_ghostty_template() {
         let program = compile_glsl_for(&theme(RenderingProfile::Balanced), NERV_EVA_GLSL);
         // Ghostty wraps `mainImage` with its own preamble and `main()`.
-        assert!(!program.source.contains("#version"), "{}...", &program.source[..80]);
+        assert!(
+            !program.source.contains("#version"),
+            "{}...",
+            &program.source[..80]
+        );
         assert!(!program.source.contains("void main()"));
         assert!(!program.source.contains("kiseki_fragColor"));
         assert!(!program.source.contains("layout(set = 0, binding = 0)"));
         assert!(program.source.contains("mainImage"));
         assert!(program.source.contains("#define KISEKI_QUALITY_LEVEL 2"));
-        assert!(program.source.contains("float kiseki_bg_mask(vec4 term, vec2 uv)"));
-        assert!(program.source.contains("float kiseki_narrow_factor(vec2 res)"));
+        assert!(program
+            .source
+            .contains("float kiseki_bg_mask(vec4 term, vec2 uv)"));
+        assert!(program
+            .source
+            .contains("float kiseki_narrow_factor(vec2 res)"));
         assert!(program.header.contains("KISEKI_ACCENT_PRIMARY"));
         assert!(program.source.starts_with("// === Auto-generated"));
     }
@@ -583,7 +607,10 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
     #[test]
     fn missing_entry_point_is_rejected() {
-        let report = validate_glsl(&theme(RenderingProfile::Balanced), "float unused() { return 1.0; }");
+        let report = validate_glsl(
+            &theme(RenderingProfile::Balanced),
+            "float unused() { return 1.0; }",
+        );
         assert!(report.has_fatal());
         assert!(report
             .diagnostics
@@ -678,11 +705,20 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
         let program = compile_glsl_for_origin(&resolved, NERV_EVA_GLSL, GlslYOrigin::BottomLeft);
         assert!(program.source.contains("#define KISEKI_Y_IS_DOWN 0\n"));
         assert!(program.source.contains("vec4 kiseki_sample_ch0(vec2 uv)"));
-        assert!(program.source.contains("void kiseki_theme_mainImage(out vec4 fragColor, in vec2 fragCoord)"));
-        assert!(program.source.contains("kiseki_theme_mainImage(fragColor, vec2(fragCoord.x, kiseki_res.y - fragCoord.y))"));
-        assert!(program.source.contains("kiseki_sample_ch0( uv)") || program.source.contains("kiseki_sample_ch0(uv)"));
+        assert!(program
+            .source
+            .contains("void kiseki_theme_mainImage(out vec4 fragColor, in vec2 fragCoord)"));
+        assert!(program.source.contains(
+            "kiseki_theme_mainImage(fragColor, vec2(fragCoord.x, kiseki_res.y - fragCoord.y))"
+        ));
+        assert!(
+            program.source.contains("kiseki_sample_ch0( uv)")
+                || program.source.contains("kiseki_sample_ch0(uv)")
+        );
         // Comments stay untouched.
-        assert!(program.source.contains("wrapped by the generated main() shim"));
+        assert!(program
+            .source
+            .contains("wrapped by the generated main() shim"));
 
         // Every official theme validates through naga for both Metal (TopLeft) and OpenGL (BottomLeft).
         for (manifest, tokens, glsl) in [
@@ -713,7 +749,12 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
             };
             let t = ResolvedTheme::from_pack(&p, RenderingProfile::Balanced);
             let report = validate_glsl(&t, glsl);
-            assert!(report.is_ok(), "{}: {:?}", p.manifest.id, report.diagnostics);
+            assert!(
+                report.is_ok(),
+                "{}: {:?}",
+                p.manifest.id,
+                report.diagnostics
+            );
         }
     }
 

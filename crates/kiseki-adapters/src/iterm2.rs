@@ -62,7 +62,10 @@ impl ITerm2Adapter {
             return None;
         }
         let output = platform
-            .run("plutil", &["-convert", "json", "-o", "-", &plist.to_string_lossy()])
+            .run(
+                "plutil",
+                &["-convert", "json", "-o", "-", &plist.to_string_lossy()],
+            )
             .ok()?;
         if !output.success() {
             return None;
@@ -219,7 +222,10 @@ impl Adapter for ITerm2Adapter {
                 self.id(),
                 target,
                 detection.path_kind.label(),
-                format!("link generated/iterm2-dynamic-profile.json to {}", target.display()),
+                format!(
+                    "link generated/iterm2-dynamic-profile.json to {}",
+                    target.display()
+                ),
             ));
             return Ok(plan);
         }

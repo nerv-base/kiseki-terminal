@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use kiseki_adapters::AdapterRegistry;
 use kiseki_compiler::{compile, CompileInput, CompileOptions};
 use kiseki_platform::{MockPlatform, PathKind, Platform};
-use kiseki_schema::{ThemePack, ResolvedTheme};
+use kiseki_schema::{ResolvedTheme, ThemePack};
 use kiseki_state::{Config, PreviewRecovery, PreviewSession, State};
 use kiseki_tx::{ApplyRequest, TargetStatus, TransactionManager, TransactionOptions};
 use kiseki_types::{EnvContext, PromptPolicy, RenderingProfile, ThemeId};
@@ -27,7 +27,8 @@ struct Host {
 
 fn theme_pack() -> ThemePack {
     ThemePack {
-        manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
+        manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+            .unwrap(),
         tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
     }
 }
@@ -87,7 +88,10 @@ fn host() -> Host {
         .unwrap();
     platform.set_env("KISEKI_ZSHRC", &zshrc.to_string_lossy());
     platform.set_env("KISEKI_GHOSTTY_CONFIG", &ghostty_config.to_string_lossy());
-    platform.set_env("KISEKI_PWSH_PROFILE", &dir.path().join("profile.ps1").to_string_lossy());
+    platform.set_env(
+        "KISEKI_PWSH_PROFILE",
+        &dir.path().join("profile.ps1").to_string_lossy(),
+    );
     platform.set_env("KISEKI_WT_SETTINGS", &wt_settings.to_string_lossy());
     Host {
         _dir: dir,
@@ -99,10 +103,7 @@ fn host() -> Host {
 }
 
 fn state(platform: &MockPlatform) -> State {
-    State::new(
-        ThemeId::new("nerv-eva").unwrap(),
-        &platform.now_rfc3339(),
-    )
+    State::new(ThemeId::new("nerv-eva").unwrap(), &platform.now_rfc3339())
 }
 
 #[test]
@@ -119,21 +120,29 @@ fn unidentified_windows_terminal_reports_render_only_and_blocks_strict_recovery(
     let mut after = before.clone();
     after.rendering.profile = RenderingProfile::Static;
     let manager = TransactionManager::new(&host.platform, AdapterRegistry::milestone1());
-    let report = manager.apply(ApplyRequest {
-        theme: &theme,
-        artifacts: &output.artifacts,
-        state_before: before.clone(),
-        state_after: after,
-        env: &env,
-        options: TransactionOptions {
-            only: vec!["windows-terminal".into()],
-            require_all_targets: true,
-            ..TransactionOptions::default()
-        },
-    }).unwrap();
-    assert!(report.targets.iter().any(|target| target.adapter == "windows-terminal"
-        && target.status == TargetStatus::RenderOnly
-        && target.notes.iter().any(|note| note.contains("KISEKI_WT_SETTINGS"))));
+    let report = manager
+        .apply(ApplyRequest {
+            theme: &theme,
+            artifacts: &output.artifacts,
+            state_before: before.clone(),
+            state_after: after,
+            env: &env,
+            options: TransactionOptions {
+                only: vec!["windows-terminal".into()],
+                require_all_targets: true,
+                ..TransactionOptions::default()
+            },
+        })
+        .unwrap();
+    assert!(report
+        .targets
+        .iter()
+        .any(|target| target.adapter == "windows-terminal"
+            && target.status == TargetStatus::RenderOnly
+            && target
+                .notes
+                .iter()
+                .any(|note| note.contains("KISEKI_WT_SETTINGS"))));
     assert_eq!(report.state.rendering.profile, before.rendering.profile);
 }
 
@@ -205,7 +214,9 @@ fn full_transaction_touches_every_host_and_is_reversible() {
     let parsed_fastfetch = kiseki_compiler::fastfetch::parse_body(&fastfetch).unwrap();
     let logo_source = parsed_fastfetch["logo"]["source"].as_str().unwrap();
     assert!(
-        logo_source.replace('\\', "/").ends_with("/themes/nerv-eva/assets/logo.txt"),
+        logo_source
+            .replace('\\', "/")
+            .ends_with("/themes/nerv-eva/assets/logo.txt"),
         "{logo_source}"
     );
 
@@ -239,7 +250,11 @@ fn full_transaction_touches_every_host_and_is_reversible() {
     assert!(!ghostty_generated.contains("shell-integration"));
 
     // --- Windows Terminal JSONC patch ------------------------------------
-    let settings = host.platform.read_to_string(&host.wt_settings).unwrap().unwrap();
+    let settings = host
+        .platform
+        .read_to_string(&host.wt_settings)
+        .unwrap()
+        .unwrap();
     assert!(settings.contains("// user comment that must survive"));
     assert!(settings.contains("// pinned"));
     assert!(settings.contains("\"JetBrainsMono Nerd Font\""));
@@ -264,11 +279,21 @@ fn full_transaction_touches_every_host_and_is_reversible() {
         host.platform.read_to_string(&host.zshrc).unwrap().unwrap(),
         "# user zshrc\nexport EDITOR=nvim\nalias ll='ls -l'\n"
     );
-    let settings_after = host.platform.read_to_string(&host.wt_settings).unwrap().unwrap();
+    let settings_after = host
+        .platform
+        .read_to_string(&host.wt_settings)
+        .unwrap()
+        .unwrap();
     assert!(settings_after.contains("// user comment that must survive"));
     assert!(!settings_after.contains("Kiseki: NERV UNIT-02"));
     assert!(settings_after.contains("One Half Dark"));
-    assert_eq!(host.platform.read_to_string(&host.ghostty_config).unwrap().unwrap(), "# user ghostty\nfont-size = 12\n");
+    assert_eq!(
+        host.platform
+            .read_to_string(&host.ghostty_config)
+            .unwrap()
+            .unwrap(),
+        "# user ghostty\nfont-size = 12\n"
+    );
     assert_eq!(
         State::read_gen(&host.platform, paths).unwrap(),
         Some(rollback.state.generation)
@@ -282,8 +307,12 @@ fn read_only_dotfile_downgrades_but_keeps_generated_output() {
     let host = host();
     // Replace the zshrc with a read-only symlink (Nix/Home Manager scenario).
     let target = host._dir.path().join("nix-store").join("zshrc");
-    host.platform.create_dir_all(target.parent().unwrap()).unwrap();
-    host.platform.write_preserving_symlinks(&target, b"# nix managed\n").unwrap();
+    host.platform
+        .create_dir_all(target.parent().unwrap())
+        .unwrap();
+    host.platform
+        .write_preserving_symlinks(&target, b"# nix managed\n")
+        .unwrap();
     let mut permissions = std::fs::metadata(&target).unwrap().permissions();
     permissions.set_readonly(true);
     std::fs::set_permissions(&target, permissions).unwrap();
@@ -316,12 +345,16 @@ fn read_only_dotfile_downgrades_but_keeps_generated_output() {
     assert!(report
         .targets
         .iter()
-        .any(|target| target.adapter == "zsh" && target.status == kiseki_tx::TargetStatus::RenderOnly));
+        .any(|target| target.adapter == "zsh"
+            && target.status == kiseki_tx::TargetStatus::RenderOnly));
     assert!(std::fs::symlink_metadata(&host.zshrc)
         .unwrap()
         .file_type()
         .is_symlink());
-    assert_eq!(host.platform.read_to_string(&target).unwrap().unwrap(), "# nix managed\n");
+    assert_eq!(
+        host.platform.read_to_string(&target).unwrap().unwrap(),
+        "# nix managed\n"
+    );
     assert!(host
         .platform
         .exists(&host.platform.paths().generated("env.zsh")));
@@ -341,10 +374,15 @@ fn safe_recovery_requires_both_windows_powershell_profiles() {
         platform.set_env("USERPROFILE", dir.path().to_str().unwrap());
         let mut profiles = Vec::new();
         for shell in ["PowerShell", "WindowsPowerShell"] {
-            let path = dir.path().join("Documents").join(shell)
+            let path = dir
+                .path()
+                .join("Documents")
+                .join(shell)
                 .join("Microsoft.PowerShell_profile.ps1");
             platform.create_dir_all(path.parent().unwrap()).unwrap();
-            platform.write_preserving_symlinks(&path, b"# personal\r\n").unwrap();
+            platform
+                .write_preserving_symlinks(&path, b"# personal\r\n")
+                .unwrap();
             let permissions = std::fs::metadata(&path).unwrap().permissions();
             if shell == read_only_shell {
                 let mut read_only = permissions.clone();
@@ -362,29 +400,40 @@ fn safe_recovery_requires_both_windows_powershell_profiles() {
         let theme = ResolvedTheme::from_pack(&theme_pack(), RenderingProfile::Static);
         let options = CompileOptions::new(paths.config_dir(), "/themes/nerv-eva");
         let output = compile(&CompileInput::new(&theme, options)).unwrap();
-        let env = EnvContext { os: platform.os(), ..EnvContext::local() };
+        let env = EnvContext {
+            os: platform.os(),
+            ..EnvContext::local()
+        };
         let manager = TransactionManager::new(&platform, AdapterRegistry::milestone1());
         let recover = || {
-            manager.apply(ApplyRequest {
-                theme: &theme,
-                artifacts: &output.artifacts,
-                state_before: before.clone(),
-                state_after: after.clone(),
-                env: &env,
-                options: TransactionOptions {
-                    command: "recover --safe".into(),
-                    only: vec!["pwsh".into()],
-                    explicit_only: true,
-                    require_all_targets: true,
-                    ..TransactionOptions::default()
-                },
-            }).unwrap()
+            manager
+                .apply(ApplyRequest {
+                    theme: &theme,
+                    artifacts: &output.artifacts,
+                    state_before: before.clone(),
+                    state_after: after.clone(),
+                    env: &env,
+                    options: TransactionOptions {
+                        command: "recover --safe".into(),
+                        only: vec!["pwsh".into()],
+                        explicit_only: true,
+                        require_all_targets: true,
+                        ..TransactionOptions::default()
+                    },
+                })
+                .unwrap()
         };
         let blocked = recover();
         for (shell, path, permissions) in &profiles {
             let read_only = *shell == read_only_shell;
-            let expected = if read_only { TargetStatus::RenderOnly } else { TargetStatus::Applied };
-            let status = blocked.targets.iter()
+            let expected = if read_only {
+                TargetStatus::RenderOnly
+            } else {
+                TargetStatus::Applied
+            };
+            let status = blocked
+                .targets
+                .iter()
                 .find(|target| target.target == *path)
                 .map(|target| target.status);
             assert_eq!(status, Some(expected), "{path:?}");
@@ -395,14 +444,18 @@ fn safe_recovery_requires_both_windows_powershell_profiles() {
         assert!(blocked.reload.is_empty());
         assert_eq!(blocked.state, before);
         assert_eq!(State::load(&platform, paths).unwrap(), Some(before.clone()));
-        assert_eq!(State::read_gen(&platform, paths).unwrap(), Some(before.generation));
+        assert_eq!(
+            State::read_gen(&platform, paths).unwrap(),
+            Some(before.generation)
+        );
         let retried = recover();
         assert_eq!(retried.state.rendering.profile, RenderingProfile::Static);
         assert_eq!(retried.state.generation, before.generation + 1);
         for (_, path, _) in profiles {
-            assert!(retried.targets.iter().any(|target| {
-                target.target == path && target.status == TargetStatus::Applied
-            }));
+            assert!(retried
+                .targets
+                .iter()
+                .any(|target| { target.target == path && target.status == TargetStatus::Applied }));
         }
     }
 }
@@ -431,10 +484,7 @@ fn preview_crash_is_recovered_before_the_next_transaction() {
         .expect("stale preview recovered");
     assert_eq!(recovered.previous_state, before);
     assert!(!PreviewSession::is_active(&host.platform, paths).unwrap());
-    assert_eq!(
-        State::load(&host.platform, paths).unwrap().unwrap(),
-        before
-    );
+    assert_eq!(State::load(&host.platform, paths).unwrap().unwrap(), before);
 }
 
 #[test]
@@ -449,7 +499,11 @@ fn config_is_round_tripped_through_the_real_toml_file() {
     };
     config.save(&host.platform, paths).unwrap();
     assert_eq!(Config::load(&host.platform, paths).unwrap(), config);
-    let raw = host.platform.read_to_string(&paths.config_file()).unwrap().unwrap();
+    let raw = host
+        .platform
+        .read_to_string(&paths.config_file())
+        .unwrap()
+        .unwrap();
     assert!(raw.contains("palette-only"));
 }
 

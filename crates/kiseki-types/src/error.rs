@@ -169,7 +169,10 @@ mod tests {
     #[test]
     fn messages_are_actionable() {
         let error = KisekiError::invalid_color("#FFF");
-        assert_eq!(error.to_string(), "invalid color \"#FFF\": expected #RRGGBB");
+        assert_eq!(
+            error.to_string(),
+            "invalid color \"#FFF\": expected #RRGGBB"
+        );
 
         let error = KisekiError::unsafe_path("../etc/passwd", "contains '..'");
         assert!(error.to_string().contains("unsafe relative path"));

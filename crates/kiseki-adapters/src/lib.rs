@@ -23,7 +23,9 @@ use std::path::PathBuf;
 use kiseki_compiler::ArtifactMap;
 use kiseki_platform::{PathKind, Platform};
 use kiseki_schema::ResolvedTheme;
-use kiseki_types::{CapabilityFlags, Diagnostic, DiagnosticReport, EnvContext, PromptPolicy, Result};
+use kiseki_types::{
+    CapabilityFlags, Diagnostic, DiagnosticReport, EnvContext, PromptPolicy, Result,
+};
 
 pub use alacritty::AlacrittyAdapter;
 pub use apple_terminal::AppleTerminalAdapter;
@@ -42,8 +44,8 @@ pub use tier2::{
 };
 pub use wezterm::WezTermAdapter;
 pub use windows_terminal::{
-    capture_baseline, detect_profile_conflicts, patch_settings, restore_settings, ProfileConflict, WtBaseline,
-    WindowsTerminalAdapter,
+    capture_baseline, detect_profile_conflicts, patch_settings, restore_settings, ProfileConflict,
+    WindowsTerminalAdapter, WtBaseline,
 };
 
 /// Broad category an adapter belongs to.
@@ -172,7 +174,10 @@ pub enum FileOperation {
         end: String,
     },
     /// Merge the visual payload into the existing default profile, or restore our fields on uninstall.
-    AppleTerminalProfile { target: PathBuf, visual: Option<String> },
+    AppleTerminalProfile {
+        target: PathBuf,
+        visual: Option<String>,
+    },
     /// Comment-preserving JSONC patch of a Windows Terminal settings file.
     PatchWindowsTerminal {
         target: PathBuf,
@@ -217,10 +222,7 @@ pub enum FileOperation {
         generated_path: PathBuf,
     },
     /// Losslessly patch `ui.customThemes.Kiseki` and `ui.theme` inside Gemini CLI's `settings.json` (RFC-0007 §7).
-    PatchGeminiCliSettings {
-        target: PathBuf,
-        theme_json: String,
-    },
+    PatchGeminiCliSettings { target: PathBuf, theme_json: String },
     /// Losslessly remove Kiseki's `ui.customThemes.Kiseki` from Gemini CLI's `settings.json`.
     UnhookGeminiCliSettings { target: PathBuf },
 }
@@ -237,11 +239,23 @@ impl FileOperation {
             Self::WriteGenerated { relative, .. } => format!("generated/{relative}"),
             Self::UpsertMarkerBlock { target, .. } => format!("anchor:{}", target.display()),
             Self::RemoveMarkerBlock { target, .. } => format!("unanchor:{}", target.display()),
-            Self::AppleTerminalProfile { target, .. } => format!("terminal-profile:{}", target.display()),
-            Self::PatchWindowsTerminal { target, .. } => format!("jsonc-patch:{}", target.display()),
-            Self::RestoreWindowsTerminal { target, .. } => format!("jsonc-restore:{}", target.display()),
-            Self::SyncITerm2Profile { target, content, .. } => {
-                let action = if content.is_some() { "dropin" } else { "remove-dropin" };
+            Self::AppleTerminalProfile { target, .. } => {
+                format!("terminal-profile:{}", target.display())
+            }
+            Self::PatchWindowsTerminal { target, .. } => {
+                format!("jsonc-patch:{}", target.display())
+            }
+            Self::RestoreWindowsTerminal { target, .. } => {
+                format!("jsonc-restore:{}", target.display())
+            }
+            Self::SyncITerm2Profile {
+                target, content, ..
+            } => {
+                let action = if content.is_some() {
+                    "dropin"
+                } else {
+                    "remove-dropin"
+                };
                 format!("{action}:{}", target.display())
             }
             Self::WriteHostFile { target, .. } => format!("dropin:{}", target.display()),
@@ -249,10 +263,18 @@ impl FileOperation {
                 format!("remove-dropin:{}", target.display())
             }
             Self::PatchWezTermLua { target, .. } => format!("wezterm-patch:{}", target.display()),
-            Self::PatchAlacrittyToml { target, .. } => format!("alacritty-patch:{}", target.display()),
-            Self::UnhookAlacrittyToml { target, .. } => format!("alacritty-unhook:{}", target.display()),
-            Self::PatchGeminiCliSettings { target, .. } => format!("gemini-patch:{}", target.display()),
-            Self::UnhookGeminiCliSettings { target } => format!("gemini-unhook:{}", target.display()),
+            Self::PatchAlacrittyToml { target, .. } => {
+                format!("alacritty-patch:{}", target.display())
+            }
+            Self::UnhookAlacrittyToml { target, .. } => {
+                format!("alacritty-unhook:{}", target.display())
+            }
+            Self::PatchGeminiCliSettings { target, .. } => {
+                format!("gemini-patch:{}", target.display())
+            }
+            Self::UnhookGeminiCliSettings { target } => {
+                format!("gemini-unhook:{}", target.display())
+            }
         }
     }
 }
@@ -367,16 +389,20 @@ impl AdapterPlan {
     }
 
     pub fn host_writes(&self) -> impl Iterator<Item = &FileOperation> {
-        self.operations.iter().filter(|operation| operation.is_host_write())
+        self.operations
+            .iter()
+            .filter(|operation| operation.is_host_write())
     }
 
     pub fn generated_writes(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.operations.iter().filter_map(|operation| match operation {
-            FileOperation::WriteGenerated { relative, content } => {
-                Some((relative.as_str(), content.as_str()))
-            }
-            _ => None,
-        })
+        self.operations
+            .iter()
+            .filter_map(|operation| match operation {
+                FileOperation::WriteGenerated { relative, content } => {
+                    Some((relative.as_str(), content.as_str()))
+                }
+                _ => None,
+            })
     }
 
     /// Adds a write for an artefact produced by the compiler, when present.
@@ -395,8 +421,7 @@ impl AdapterPlan {
 
     /// True when a generated artefact is already planned.
     pub fn has_generated(&self, relative: &str) -> bool {
-        self.generated_writes()
-            .any(|(path, _)| path == relative)
+        self.generated_writes().any(|(path, _)| path == relative)
     }
 }
 

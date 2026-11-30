@@ -129,9 +129,7 @@ pub(crate) fn detect_color_mode_from(
         let lower = ct.to_ascii_lowercase();
         lower.contains("truecolor") || lower.contains("24bit")
     });
-    if !has_truecolor
-        && term_program.is_some_and(|tp| tp.eq_ignore_ascii_case("apple_terminal"))
-    {
+    if !has_truecolor && term_program.is_some_and(|tp| tp.eq_ignore_ascii_case("apple_terminal")) {
         return TuiColorMode::Ansi256;
     }
     TuiColorMode::TrueColor
@@ -182,16 +180,16 @@ impl Default for ThemeSwatch {
     /// Starlight 8-Bit brand defaults matching `assets/logo.svg`.
     fn default() -> Self {
         Self {
-            bg: (10, 15, 37),         // #0A0F25
-            surface: (23, 32, 70),    // #172046
-            border: (122, 162, 247),  // #7AA2F7
-            fg: (232, 236, 255),      // #E8ECFF
-            muted: (92, 101, 153),    // #5C6599
-            accent: (255, 130, 184),  // #FF82B8
-            secondary: (102, 240, 255), // #66F0FF
-            tertiary: (180, 142, 254),  // #B48EFE
-            star: (255, 229, 163),    // #FFE5A3
-            dot_red: (255, 107, 139), // #FF6B8B
+            bg: (10, 15, 37),            // #0A0F25
+            surface: (23, 32, 70),       // #172046
+            border: (122, 162, 247),     // #7AA2F7
+            fg: (232, 236, 255),         // #E8ECFF
+            muted: (92, 101, 153),       // #5C6599
+            accent: (255, 130, 184),     // #FF82B8
+            secondary: (102, 240, 255),  // #66F0FF
+            tertiary: (180, 142, 254),   // #B48EFE
+            star: (255, 229, 163),       // #FFE5A3
+            dot_red: (255, 107, 139),    // #FF6B8B
             dot_yellow: (255, 213, 128), // #FFD580
             dot_green: (114, 241, 184),  // #72F1B8
         }
@@ -373,10 +371,7 @@ fn pixel_color(ch: char, s: &ThemeSwatch) -> Option<(u8, u8, u8)> {
 }
 
 /// Renders the Kiseki logo for Ratatui, honoring [`TuiColorMode`].
-pub fn logo_ratatui_lines_for_mode(
-    swatch: &ThemeSwatch,
-    mode: TuiColorMode,
-) -> Vec<Line<'static>> {
+pub fn logo_ratatui_lines_for_mode(swatch: &ThemeSwatch, mode: TuiColorMode) -> Vec<Line<'static>> {
     if mode != TuiColorMode::TrueColor {
         return ascii_logo_ratatui_lines_for_mode(swatch, mode);
     }
@@ -439,12 +434,8 @@ pub fn ascii_logo_ratatui_lines_for_mode(
             Style::default()
                 .fg(pal.secondary)
                 .add_modifier(Modifier::BOLD),
-            Style::default()
-                .fg(pal.accent)
-                .add_modifier(Modifier::BOLD),
-            Style::default()
-                .fg(pal.star)
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
+            Style::default().fg(pal.star).add_modifier(Modifier::BOLD),
             Style::default().fg(pal.red),
             Style::default().fg(pal.yellow),
             Style::default().fg(pal.green),
@@ -605,7 +596,12 @@ mod tests {
     #[test]
     fn detects_apple_terminal_and_no_color_modes() {
         assert_eq!(
-            detect_color_mode_from(true, Some("xterm-256color"), Some("ghostty"), Some("truecolor")),
+            detect_color_mode_from(
+                true,
+                Some("xterm-256color"),
+                Some("ghostty"),
+                Some("truecolor")
+            ),
             TuiColorMode::Plain
         );
         assert_eq!(
@@ -617,7 +613,12 @@ mod tests {
             TuiColorMode::Ansi256
         );
         assert_eq!(
-            detect_color_mode_from(false, Some("xterm-256color"), Some("ghostty"), Some("truecolor")),
+            detect_color_mode_from(
+                false,
+                Some("xterm-256color"),
+                Some("ghostty"),
+                Some("truecolor")
+            ),
             TuiColorMode::TrueColor
         );
 

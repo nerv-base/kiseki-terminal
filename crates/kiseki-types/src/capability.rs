@@ -77,7 +77,10 @@ impl CapabilityFlags {
             (CapabilityFlags::HOT_RELOAD_WATCH, "hot_reload_watch"),
             (CapabilityFlags::SESSION_LIVE_OSC, "session_live_osc"),
             (CapabilityFlags::SUPPORTS_INCLUDE, "supports_include"),
-            (CapabilityFlags::REQUIRES_JSONC_PATCH, "requires_jsonc_patch"),
+            (
+                CapabilityFlags::REQUIRES_JSONC_PATCH,
+                "requires_jsonc_patch",
+            ),
             (CapabilityFlags::PARENT_INHERITANCE, "parent_inheritance"),
         ];
         NAMES

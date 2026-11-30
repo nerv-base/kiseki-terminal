@@ -18,11 +18,11 @@ use std::time::UNIX_EPOCH;
 
 use clap::builder::styling::{AnsiColor, Effects, Styles};
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
-use kiseki_adapters::{AdapterKind, AdapterRegistry, DetectionReport, IntegrationTier, PlanOptions};
-use kiseki_compiler::{compile, CompileInput, CompileOptions};
-use kiseki_gallery::{
-    filter_and_sort, GalleryClient, GalleryFilter, GallerySort, OriginRegistry,
+use kiseki_adapters::{
+    AdapterKind, AdapterRegistry, DetectionReport, IntegrationTier, PlanOptions,
 };
+use kiseki_compiler::{compile, CompileInput, CompileOptions};
+use kiseki_gallery::{filter_and_sort, GalleryClient, GalleryFilter, GallerySort, OriginRegistry};
 use kiseki_pkg::{ThemeEntry, ThemeLibrary, ThemeSource};
 use kiseki_platform::{
     capture_env, default_font_dirs, deps, detect, detect_system_lang, font_status,
@@ -897,7 +897,12 @@ fn run_tracked(cli: Cli, ui: Ui) -> (Result<()>, bool) {
         }
     });
     // The shell already captured the ledger. Decoding it needs no host or theme state.
-    if matches!(command, Command::Agent(AgentArgs { command: AgentCommand::SessionPids })) {
+    if matches!(
+        command,
+        Command::Agent(AgentArgs {
+            command: AgentCommand::SessionPids
+        })
+    ) {
         return (print_agent_session_pids(), false);
     }
     // Rescue, update, and dependency diagnostics can start even when state is unparseable.
@@ -948,7 +953,11 @@ fn print_agent_session_pids() -> Result<()> {
     let doc: agent_switch::AgentSessionsFile = serde_json::from_str(&snapshot)?;
     // Unix signal zero accepts process groups as well. Only pass strictly positive
     // process IDs through to the shell, after validating the entire document.
-    if doc.sessions.iter().all(|lease| (1..=i32::MAX as u32).contains(&lease.pid)) {
+    if doc
+        .sessions
+        .iter()
+        .all(|lease| (1..=i32::MAX as u32).contains(&lease.pid))
+    {
         let mut stdout = std::io::stdout().lock();
         for lease in doc.sessions {
             writeln!(stdout, "{}", lease.pid)?;
@@ -1147,7 +1156,8 @@ impl App {
             AgentSlotMode::Follow => self.composition(state),
             AgentSlotMode::Independent => composition_from_state(&state.agent.composition),
         };
-        let donors = self.load_composition_donors(&composition, agent_profile, Some(agent_loaded))?;
+        let donors =
+            self.load_composition_donors(&composition, agent_profile, Some(agent_loaded))?;
         let mut sources = Vec::new();
         for id in composition.referenced_themes() {
             let donor = donors
@@ -1233,7 +1243,8 @@ impl App {
         shader_validated_for_profile: bool,
     ) -> Result<kiseki_compiler::CompileOutput> {
         let agent_resolved = if state.agent.mode == AgentSlotMode::Independent {
-            self.resolve_agent_theme(state, Some(loaded), Some(theme)).ok()
+            self.resolve_agent_theme(state, Some(loaded), Some(theme))
+                .ok()
         } else {
             None
         };
@@ -1266,7 +1277,10 @@ impl App {
         // names the donor's assets, so the compile options must point at the
         // donor's roots as well.
         let composition = &state.composition;
-        let atmosphere = composition.atmosphere.as_ref().and_then(|id| donors.get(id));
+        let atmosphere = composition
+            .atmosphere
+            .as_ref()
+            .and_then(|id| donors.get(id));
         let overrides = composition.overrides.as_ref().and_then(|id| donors.get(id));
         let atmosphere_dir = atmosphere.map(|donor| donor.root.clone());
         let overrides_dir = overrides.map(|donor| donor.root.clone());
@@ -1288,7 +1302,8 @@ impl App {
         let mut agent_logo: Option<String> = None;
         if let Some(ag) = agent_theme {
             if ag.id != theme.id || state.agent.mode == AgentSlotMode::Independent {
-                let ag_statuses = font_status(&ag.typography.families, &inventory, self.platform.os());
+                let ag_statuses =
+                    font_status(&ag.typography.families, &inventory, self.platform.os());
                 agent_font_families = kiseki_platform::config_families(&ag_statuses);
                 let ag_loaded = if ag.id == loaded.pack.manifest.id {
                     None
@@ -1523,7 +1538,8 @@ impl App {
             let profile = state.rendering.profile;
             if let Ok(loaded) = self.load_theme_for_profile(&state.active_theme, profile) {
                 let composition = self.composition(state);
-                if let Ok(donors) = self.load_composition_donors(&composition, profile, Some(&loaded))
+                if let Ok(donors) =
+                    self.load_composition_donors(&composition, profile, Some(&loaded))
                 {
                     if let Ok(resolved) = self.resolve_with_donors(&loaded, state, profile, &donors)
                     {
@@ -1644,19 +1660,29 @@ impl App {
                     }
                 }
                 let opts = deps_install::DepsInstallOptions {
-                    version: install_args
-                        .version
-                        .or_else(|| self.platform.env_var("KISEKI_VERSION").filter(|s| !s.is_empty())),
+                    version: install_args.version.or_else(|| {
+                        self.platform
+                            .env_var("KISEKI_VERSION")
+                            .filter(|s| !s.is_empty())
+                    }),
                     repo: install_args
                         .repo
-                        .or_else(|| self.platform.env_var("KISEKI_REPO").filter(|s| !s.is_empty()))
+                        .or_else(|| {
+                            self.platform
+                                .env_var("KISEKI_REPO")
+                                .filter(|s| !s.is_empty())
+                        })
                         .unwrap_or_else(|| deps_install::DEFAULT_REPO.to_string()),
-                    dl_base: install_args
-                        .dl_base
-                        .or_else(|| self.platform.env_var("KISEKI_DL_BASE").filter(|s| !s.is_empty())),
-                    mirror: install_args
-                        .mirror
-                        .or_else(|| self.platform.env_var("KISEKI_MIRROR").filter(|s| !s.is_empty())),
+                    dl_base: install_args.dl_base.or_else(|| {
+                        self.platform
+                            .env_var("KISEKI_DL_BASE")
+                            .filter(|s| !s.is_empty())
+                    }),
+                    mirror: install_args.mirror.or_else(|| {
+                        self.platform
+                            .env_var("KISEKI_MIRROR")
+                            .filter(|s| !s.is_empty())
+                    }),
                     skip_fonts: install_args.skip_fonts,
                     only_fonts: install_args.only_fonts,
                     only_tools: install_args.only_tools,
@@ -1687,7 +1713,10 @@ impl App {
         } else if report.dry_run {
             let title = match lang {
                 Lang::Zh => format!("依赖安装预览 ({} · {})", report.tag, report.platform),
-                Lang::En => format!("Dependency Install Preview ({} · {})", report.tag, report.platform),
+                Lang::En => format!(
+                    "Dependency Install Preview ({} · {})",
+                    report.tag, report.platform
+                ),
             };
             self.ui.header(&title);
             for item in &report.items {
@@ -1793,13 +1822,8 @@ impl App {
                 state.agent.rendering.profile = profile;
             }
             let command = format!("use {} --target agent", loaded.pack.manifest.id);
-            let outcome = self.apply_agent_slot(
-                state,
-                &loaded,
-                &command,
-                args.only.as_deref(),
-                args.select,
-            )?;
+            let outcome =
+                self.apply_agent_slot(state, &loaded, &command, args.only.as_deref(), args.select)?;
             let Some((report, resolved, targets)) = outcome else {
                 if self.json {
                     self.emit_json(json!({ "cancelled": true }));
@@ -1835,11 +1859,8 @@ impl App {
                 let detected = self.detect_agent_adapters();
                 let preview_resolved = ResolvedTheme::from_pack(&loaded.pack, profile);
                 let swatch = ui::swatch_from_resolved(&preview_resolved);
-                let Some(chosen) = self.prompt_agent_targets(
-                    &loaded.pack.manifest.name,
-                    swatch,
-                    &detected,
-                )?
+                let Some(chosen) =
+                    self.prompt_agent_targets(&loaded.pack.manifest.name, swatch, &detected)?
                 else {
                     self.ui.info(self.ui.lang().pick(
                         "已取消，未修改当前主题",
@@ -1927,22 +1948,23 @@ impl App {
         if self.json {
             self.emit_json(transaction_json(&report));
         } else {
-            let fallback_note = resolved.profile_fallback().map(|(requested, effective)| {
-                match self.ui.lang() {
-                    Lang::Zh => format!(
-                        "主题 `{}` 未声明 `{}` 档位，已自动使用 `{}`",
-                        resolved.id,
-                        requested.as_str(),
-                        effective.as_str()
-                    ),
-                    Lang::En => format!(
-                        "Theme '{}' does not declare profile '{}'; switched to '{}'",
-                        resolved.id,
-                        requested.as_str(),
-                        effective.as_str()
-                    ),
-                }
-            });
+            let fallback_note =
+                resolved
+                    .profile_fallback()
+                    .map(|(requested, effective)| match self.ui.lang() {
+                        Lang::Zh => format!(
+                            "主题 `{}` 未声明 `{}` 档位，已自动使用 `{}`",
+                            resolved.id,
+                            requested.as_str(),
+                            effective.as_str()
+                        ),
+                        Lang::En => format!(
+                            "Theme '{}' does not declare profile '{}'; switched to '{}'",
+                            resolved.id,
+                            requested.as_str(),
+                            effective.as_str()
+                        ),
+                    });
             let interactive_showcase = !self.dry_run
                 && !report.render_only
                 && !self.ui.quiet()
@@ -1953,10 +1975,8 @@ impl App {
                 // Clear only the visible viewport (`\x1b[2J\x1b[H`) so the user's
                 // scrollback history is preserved (never emit `\x1b[3J`).
                 print!("\x1b[2J\x1b[H");
-                self.ui.use_banner(
-                    &resolved,
-                    loaded.pack.manifest.subtitle_for(self.ui.lang()),
-                );
+                self.ui
+                    .use_banner(&resolved, loaded.pack.manifest.subtitle_for(self.ui.lang()));
                 let _ = self.exec_fastfetch_interactive();
             } else {
                 self.ui.use_report(&report, &resolved, self.dry_run);
@@ -2062,7 +2082,12 @@ impl App {
         kiseki_tui::run_agent_targets_picker(title, items, swatch, lang)
     }
 
-    fn unhook_agent_adapters(&self, state: &State, removed: &[String], command: &str) -> Result<()> {
+    fn unhook_agent_adapters(
+        &self,
+        state: &State,
+        removed: &[String],
+        command: &str,
+    ) -> Result<()> {
         if removed.is_empty() {
             return Ok(());
         }
@@ -2134,19 +2159,18 @@ impl App {
             chosen
         } else if let Some(saved) = self.config.agent_targets.clone() {
             if !self.json && !self.ui.quiet() {
-                let newly_detected: Vec<String> = self
-                    .detect_agent_adapters()
-                    .into_iter()
-                    .filter(|(id, _, rep)| {
-                        rep.installed
-                            && !saved.iter().any(|s| s == id)
-                            && self
-                                .registry
-                                .by_id(id)
-                                .is_some_and(|a| a.tier() != IntegrationTier::Tier3AnsiPassthrough)
-                    })
-                    .map(|(id, _, _)| id)
-                    .collect();
+                let newly_detected: Vec<String> =
+                    self.detect_agent_adapters()
+                        .into_iter()
+                        .filter(|(id, _, rep)| {
+                            rep.installed
+                                && !saved.iter().any(|s| s == id)
+                                && self.registry.by_id(id).is_some_and(|a| {
+                                    a.tier() != IntegrationTier::Tier3AnsiPassthrough
+                                })
+                        })
+                        .map(|(id, _, _)| id)
+                        .collect();
                 if !newly_detected.is_empty() {
                     let list = newly_detected.join(", ");
                     let msg = match self.ui.lang() {
@@ -2189,7 +2213,13 @@ impl App {
     ) -> Result<(TransactionReport, ResolvedTheme)> {
         let state_before = self.state_or_initial();
         let agent_resolved = self.resolve_agent_theme(&state_after, None, None)?;
-        self.sync_agent_slot_with_resolved(state_before, state_after, agent_resolved, command, targets)
+        self.sync_agent_slot_with_resolved(
+            state_before,
+            state_after,
+            agent_resolved,
+            command,
+            targets,
+        )
     }
 
     fn sync_agent_slot_with_resolved(
@@ -2256,7 +2286,12 @@ impl App {
 
     fn agent(&mut self, args: AgentArgs) -> Result<()> {
         let lang = self.ui.lang();
-        if self.render_only && matches!(args.command, AgentCommand::Enter { .. } | AgentCommand::Leave { .. }) {
+        if self.render_only
+            && matches!(
+                args.command,
+                AgentCommand::Enter { .. } | AgentCommand::Leave { .. }
+            )
+        {
             if self.json {
                 self.emit_json(json!({ "action": "noop", "reason": "render-only" }));
             }
@@ -2340,8 +2375,13 @@ impl App {
                     );
                     if !removed.is_empty() {
                         let msg = match lang {
-                            Lang::Zh => format!("已移除取消勾选的 Agent 主题文件：{}", removed.join(", ")),
-                            Lang::En => format!("Removed theme drop-in files for unchecked agents: {}", removed.join(", ")),
+                            Lang::Zh => {
+                                format!("已移除取消勾选的 Agent 主题文件：{}", removed.join(", "))
+                            }
+                            Lang::En => format!(
+                                "Removed theme drop-in files for unchecked agents: {}",
+                                removed.join(", ")
+                            ),
                         };
                         self.ui.info(&msg);
                     }
@@ -2353,8 +2393,11 @@ impl App {
                 let mut state = self.state_or_initial();
                 state.agent.surface_mode = parsed;
                 let targets = self.config.agent_targets.clone().unwrap_or_default();
-                let (report, resolved) =
-                    self.sync_agent_slot(state, &format!("agent surface {}", parsed.as_str()), &targets)?;
+                let (report, resolved) = self.sync_agent_slot(
+                    state,
+                    &format!("agent surface {}", parsed.as_str()),
+                    &targets,
+                )?;
                 if self.json {
                     self.emit_json(json!({
                         "surfaceMode": parsed.as_str(),
@@ -2383,8 +2426,7 @@ impl App {
                 let mut state = self.state_or_initial();
                 state.agent.set_follow();
                 let targets = self.config.agent_targets.clone().unwrap_or_default();
-                let (report, resolved) =
-                    self.sync_agent_slot(state, "agent follow", &targets)?;
+                let (report, resolved) = self.sync_agent_slot(state, "agent follow", &targets)?;
                 if self.json {
                     self.emit_json(json!({
                         "mode": "follow",
@@ -2394,10 +2436,9 @@ impl App {
                     }));
                 } else {
                     let msg = match lang {
-                        Lang::Zh => format!(
-                            "Coding Agent 已恢复跟随当前终端主题（{}）",
-                            resolved.id
-                        ),
+                        Lang::Zh => {
+                            format!("Coding Agent 已恢复跟随当前终端主题（{}）", resolved.id)
+                        }
                         Lang::En => format!(
                             "Coding Agent slot now follows the active terminal theme ({})",
                             resolved.id
@@ -2434,15 +2475,47 @@ impl App {
                             self.ui.kv(
                                 lang.pick("托管状态", "Managed Status"),
                                 if self.config.agent_terminal_profile {
-                                    lang.pick("已开启（自动同步 Windows Terminal / iTerm2）", "enabled (synced to Windows Terminal / iTerm2)")
+                                    lang.pick(
+                                        "已开启（自动同步 Windows Terminal / iTerm2）",
+                                        "enabled (synced to Windows Terminal / iTerm2)",
+                                    )
                                 } else {
-                                    lang.pick("关闭（运行 `kiseki agent profile on` 开启）", "disabled (run `kiseki agent profile on` to enable)")
+                                    lang.pick(
+                                        "关闭（运行 `kiseki agent profile on` 开启）",
+                                        "disabled (run `kiseki agent profile on` to enable)",
+                                    )
                                 },
                             );
-                            self.ui.kv("Kitty", &gen_dir.join(kiseki_compiler::artifact_names::AGENTS_KITTY_CONF).display().to_string());
-                            self.ui.kv("WezTerm", &gen_dir.join(kiseki_compiler::artifact_names::AGENTS_WEZTERM_LUA).display().to_string());
-                            self.ui.kv("iTerm2", &gen_dir.join(kiseki_compiler::artifact_names::AGENTS_ITERM2_PROFILE_JSON).display().to_string());
-                            self.ui.kv("Windows Terminal", &gen_dir.join(kiseki_compiler::artifact_names::AGENTS_WT_PROFILE_JSON).display().to_string());
+                            self.ui.kv(
+                                "Kitty",
+                                &gen_dir
+                                    .join(kiseki_compiler::artifact_names::AGENTS_KITTY_CONF)
+                                    .display()
+                                    .to_string(),
+                            );
+                            self.ui.kv(
+                                "WezTerm",
+                                &gen_dir
+                                    .join(kiseki_compiler::artifact_names::AGENTS_WEZTERM_LUA)
+                                    .display()
+                                    .to_string(),
+                            );
+                            self.ui.kv(
+                                "iTerm2",
+                                &gen_dir
+                                    .join(
+                                        kiseki_compiler::artifact_names::AGENTS_ITERM2_PROFILE_JSON,
+                                    )
+                                    .display()
+                                    .to_string(),
+                            );
+                            self.ui.kv(
+                                "Windows Terminal",
+                                &gen_dir
+                                    .join(kiseki_compiler::artifact_names::AGENTS_WT_PROFILE_JSON)
+                                    .display()
+                                    .to_string(),
+                            );
                         }
                     }
                     "on" | "enable" | "true" | "off" | "disable" | "false" => {
@@ -2450,13 +2523,14 @@ impl App {
                         self.config.agent_terminal_profile = enable;
                         self.save_config()?;
                         let state = self.state_or_initial();
-                        let targets = vec![
-                            "windows-terminal".to_string(),
-                            "iterm2".to_string(),
-                        ];
+                        let targets = vec!["windows-terminal".to_string(), "iterm2".to_string()];
                         let (report, resolved) = self.sync_agent_slot(
                             state,
-                            if enable { "agent profile on" } else { "agent profile off" },
+                            if enable {
+                                "agent profile on"
+                            } else {
+                                "agent profile off"
+                            },
                             &targets,
                         )?;
                         if self.json {
@@ -2536,7 +2610,11 @@ impl App {
                             self.ui.kv(
                                 lang.pick("托管目标", "Wrapped Targets"),
                                 &if targets.is_empty() {
-                                    lang.pick("无（请先运行 `kiseki agent targets`）", "none (run `kiseki agent targets`)").to_string()
+                                    lang.pick(
+                                        "无（请先运行 `kiseki agent targets`）",
+                                        "none (run `kiseki agent targets`)",
+                                    )
+                                    .to_string()
                                 } else {
                                     targets.join(", ")
                                 },
@@ -2563,7 +2641,11 @@ impl App {
                         }
                         let (report, resolved) = self.sync_agent_slot(
                             state.clone(),
-                            if enable { "agent switch on" } else { "agent switch off" },
+                            if enable {
+                                "agent switch on"
+                            } else {
+                                "agent switch off"
+                            },
                             &targets,
                         )?;
                         if self.json {
@@ -2636,15 +2718,27 @@ impl App {
                             self.ui.kv(
                                 lang.pick("HUD 状态", "HUD Status"),
                                 if self.config.agent_hud {
-                                    lang.pick("已开启（Pi 内可用 `/kiseki-hud` 随时切换）", "enabled (toggle inside Pi with `/kiseki-hud`)")
+                                    lang.pick(
+                                        "已开启（Pi 内可用 `/kiseki-hud` 随时切换）",
+                                        "enabled (toggle inside Pi with `/kiseki-hud`)",
+                                    )
                                 } else {
-                                    lang.pick("关闭（运行 `kiseki agent hud on` 开启）", "disabled (run `kiseki agent hud on` to enable)")
+                                    lang.pick(
+                                        "关闭（运行 `kiseki agent hud on` 开启）",
+                                        "disabled (run `kiseki agent hud on` to enable)",
+                                    )
                                 },
                             );
                             if let Some(ext) = pi_ext_path.as_ref() {
-                                self.ui.kv(lang.pick("Pi 扩展路径", "Pi Extension"), &ext.display().to_string());
+                                self.ui.kv(
+                                    lang.pick("Pi 扩展路径", "Pi Extension"),
+                                    &ext.display().to_string(),
+                                );
                             }
-                            self.ui.kv(lang.pick("元数据", "Metadata"), &pi_hud_meta.display().to_string());
+                            self.ui.kv(
+                                lang.pick("元数据", "Metadata"),
+                                &pi_hud_meta.display().to_string(),
+                            );
                         }
                     }
                     "on" | "enable" | "true" | "off" | "disable" | "false" => {
@@ -2658,7 +2752,11 @@ impl App {
                         }
                         let (report, resolved) = self.sync_agent_slot(
                             state,
-                            if enable { "agent hud on" } else { "agent hud off" },
+                            if enable {
+                                "agent hud on"
+                            } else {
+                                "agent hud off"
+                            },
                             &targets,
                         )?;
                         if self.json {
@@ -2691,7 +2789,9 @@ impl App {
                     }
                 }
             }
-            AgentCommand::SessionPids => unreachable!("session-pids is dispatched before host detection"),
+            AgentCommand::SessionPids => {
+                unreachable!("session-pids is dispatched before host detection")
+            }
             AgentCommand::Enter { agent, pid } => {
                 let state = self.state_or_initial();
                 let agent_name = agent.as_deref().unwrap_or("agent");
@@ -2699,12 +2799,15 @@ impl App {
                 // Ensure pre-compiled agent visuals exist if switching for the first time.
                 if state.agent.mode == AgentSlotMode::Independent
                     && state.agent.effective_theme(&state.active_theme) != &state.active_theme
-                    && (!self
-                        .platform
-                        .exists(&self.paths.generated(kiseki_compiler::artifact_names::AGENTS_WT_VISUAL))
-                        || !self.platform.exists(
-                            &self.paths.generated(kiseki_compiler::artifact_names::AGENTS_GHOSTTY_CONF),
-                        ))
+                    && (!self.platform.exists(
+                        &self
+                            .paths
+                            .generated(kiseki_compiler::artifact_names::AGENTS_WT_VISUAL),
+                    ) || !self.platform.exists(
+                        &self
+                            .paths
+                            .generated(kiseki_compiler::artifact_names::AGENTS_GHOSTTY_CONF),
+                    ))
                     && !self.dry_run
                 {
                     let targets = self.config.agent_targets.clone().unwrap_or_default();
@@ -2899,8 +3002,8 @@ impl App {
                             repo: theme.repo,
                             stars: theme.metrics.stars,
                             downloads: theme.metrics.downloads,
-                            trending_milli: (theme.metrics.trending_score.max(0.0) * 1000.0)
-                                .round() as u64,
+                            trending_milli: (theme.metrics.trending_score.max(0.0) * 1000.0).round()
+                                as u64,
                             updated_at: theme.updated_at,
                             has_wallpaper: theme.capabilities.has_wallpaper,
                             has_shader: theme.capabilities.has_shader,
@@ -2954,7 +3057,9 @@ impl App {
                     if !self.json {
                         let msg = match lang {
                             Lang::Zh => format!("正在从 Kiseki Gallery 安装社区主题 `{id}`..."),
-                            Lang::En => format!("Installing community theme `{id}` from Kiseki Gallery..."),
+                            Lang::En => {
+                                format!("Installing community theme `{id}` from Kiseki Gallery...")
+                            }
                         };
                         self.ui.info(&msg);
                     }
@@ -3090,9 +3195,9 @@ impl App {
         let active_id = state.active_theme.clone();
         let Some(raw) = profile else {
             let current = self.resolve_profile(None)?;
-            let loaded = self
-                .library
-                .load_readonly_for_profile(&self.platform, &active_id, current)?;
+            let loaded =
+                self.library
+                    .load_readonly_for_profile(&self.platform, &active_id, current)?;
             let resolved = self.resolve(&loaded, &state, current)?;
             let available: Vec<&str> = resolved
                 .available_profiles()
@@ -3172,8 +3277,12 @@ impl App {
         let target = match action.as_deref().unwrap_or("toggle") {
             "on" | "enable" => preferred_dynamic.ok_or_else(|| {
                 KisekiError::other(match self.ui.lang() {
-                    Lang::Zh => format!("主题 `{id}` 未包含动态 Shader，仅支持 static / accessibility"),
-                    Lang::En => format!("theme '{id}' ships no live shader (supports static / accessibility)"),
+                    Lang::Zh => {
+                        format!("主题 `{id}` 未包含动态 Shader，仅支持 static / accessibility")
+                    }
+                    Lang::En => format!(
+                        "theme '{id}' ships no live shader (supports static / accessibility)"
+                    ),
                 })
             })?,
             "off" | "disable" => RenderingProfile::Static,
@@ -3215,7 +3324,10 @@ impl App {
             .to_string()
         } else {
             match lang {
-                Lang::Zh => format!("动态 Shader：开启（{}）", ui::profile_label_for(target, lang)),
+                Lang::Zh => format!(
+                    "动态 Shader：开启（{}）",
+                    ui::profile_label_for(target, lang)
+                ),
                 Lang::En => format!("Live shader: on ({})", ui::profile_label_for(target, lang)),
             }
         };
@@ -3235,7 +3347,10 @@ impl App {
             }
             "reset" | "default" => {
                 bg_label = lang
-                    .pick("壁纸透明度：恢复主题默认", "Wallpaper opacity: reset to theme default")
+                    .pick(
+                        "壁纸透明度：恢复主题默认",
+                        "Wallpaper opacity: reset to theme default",
+                    )
                     .to_string();
                 None
             }
@@ -3334,9 +3449,11 @@ impl App {
             }
             None => {
                 if args.lock {
-                    lang.pick("字体锁定：已开启", "Font lock: enabled").to_string()
+                    lang.pick("字体锁定：已开启", "Font lock: enabled")
+                        .to_string()
                 } else {
-                    lang.pick("字体锁定：已解除", "Font lock: disabled").to_string()
+                    lang.pick("字体锁定：已解除", "Font lock: disabled")
+                        .to_string()
                 }
             }
         };
@@ -3431,8 +3548,12 @@ impl App {
                 theme
             } else {
                 self.ui.warn(&match lang {
-                    Lang::Zh => format!("v1 主题 `{theme}` 在 v2 中不可用，已改用 {fallback_theme}"),
-                    Lang::En => format!("v1 theme '{theme}' is not available in v2; using {fallback_theme}"),
+                    Lang::Zh => {
+                        format!("v1 主题 `{theme}` 在 v2 中不可用，已改用 {fallback_theme}")
+                    }
+                    Lang::En => {
+                        format!("v1 theme '{theme}' is not available in v2; using {fallback_theme}")
+                    }
                 });
                 fallback_theme.clone()
             }
@@ -3444,7 +3565,9 @@ impl App {
             } else {
                 self.ui.warn(&match lang {
                     Lang::Zh => format!("已配置的主题 `{id}` 不可用，已改用 {fallback_theme}"),
-                    Lang::En => format!("configured theme '{id}' is not available; using {fallback_theme}"),
+                    Lang::En => {
+                        format!("configured theme '{id}' is not available; using {fallback_theme}")
+                    }
                 });
                 fallback_theme.clone()
             }
@@ -3641,10 +3764,9 @@ impl App {
                 state = State::load(&self.platform, &self.paths)?;
                 fixed.push(match lang {
                     Lang::Zh => format!("已从异常退出的预览会话恢复状态（pid {}）", recovery.pid),
-                    Lang::En => format!(
-                        "restored state from crashed preview (pid {})",
-                        recovery.pid
-                    ),
+                    Lang::En => {
+                        format!("restored state from crashed preview (pid {})", recovery.pid)
+                    }
                 });
             }
             if self_update::cleanup_current_stale_old_binary() {
@@ -3683,7 +3805,9 @@ impl App {
                         "theme.validate",
                         kiseki_tx::DoctorCheckStatus::Error,
                         match lang {
-                            Lang::Zh => format!("当前主题 `{}` 无法加载：{error}", state.active_theme),
+                            Lang::Zh => {
+                                format!("当前主题 `{}` 无法加载：{error}", state.active_theme)
+                            }
                             Lang::En => format!(
                                 "active theme '{}' cannot be loaded: {error}",
                                 state.active_theme
@@ -3702,7 +3826,9 @@ impl App {
                     "theme.validate",
                     kiseki_tx::DoctorCheckStatus::Ok,
                     match lang {
-                        Lang::Zh => format!("当前主题包校验通过（{} 个文件）", validation.file_count),
+                        Lang::Zh => {
+                            format!("当前主题包校验通过（{} 个文件）", validation.file_count)
+                        }
                         Lang::En => format!(
                             "active theme pack is valid ({} files)",
                             validation.file_count
@@ -4202,10 +4328,11 @@ impl App {
                 .first()
                 .map(|summary| summary.tx_id.clone())
                 .ok_or_else(|| {
-                    KisekiError::other(self.ui.lang().pick(
-                        "没有可回滚的历史事务",
-                        "no transaction to roll back",
-                    ))
+                    KisekiError::other(
+                        self.ui
+                            .lang()
+                            .pick("没有可回滚的历史事务", "no transaction to roll back"),
+                    )
                 })?,
         };
         if self.dry_run {
@@ -4214,7 +4341,9 @@ impl App {
             } else {
                 let msg = match self.ui.lang() {
                     Lang::Zh => format!("预览变更（未写入）：将回滚事务 {tx_id}"),
-                    Lang::En => format!("Dry-run preview (not written): would roll back transaction {tx_id}"),
+                    Lang::En => format!(
+                        "Dry-run preview (not written): would roll back transaction {tx_id}"
+                    ),
                 };
                 self.ui.info(&msg);
             }
@@ -4322,9 +4451,9 @@ impl App {
             }
             self.ui.warn(&match self.ui.lang() {
                 Lang::Zh => format!("按层混搭无法解析（{error}），恢复前已自动清除"),
-                Lang::En => format!(
-                    "composition cannot be resolved ({error}); clearing it before recovery"
-                ),
+                Lang::En => {
+                    format!("composition cannot be resolved ({error}); clearing it before recovery")
+                }
             });
             state.composition.clear();
             if let Err(error) = self.resolve(&loaded, &state, RenderingProfile::Static) {
@@ -4362,7 +4491,10 @@ impl App {
                 }));
             } else {
                 let msg = match self.ui.lang() {
-                    Lang::Zh => format!("预览变更（未写入）：将恢复为 {} · static", state.active_theme),
+                    Lang::Zh => format!(
+                        "预览变更（未写入）：将恢复为 {} · static",
+                        state.active_theme
+                    ),
                     Lang::En => format!(
                         "Dry-run preview (not written): would recover {} · static",
                         state.active_theme
@@ -4431,8 +4563,13 @@ impl App {
                         .as_ref()
                         .map(|state| state.active_theme.as_str().to_string());
                     let active_agent = self.state.as_ref().and_then(|state| {
-                        (state.agent.mode == AgentSlotMode::Independent)
-                            .then(|| state.agent.effective_theme(&state.active_theme).as_str().to_string())
+                        (state.agent.mode == AgentSlotMode::Independent).then(|| {
+                            state
+                                .agent
+                                .effective_theme(&state.active_theme)
+                                .as_str()
+                                .to_string()
+                        })
                     });
                     self.ui
                         .theme_list(&entries, active.as_deref(), active_agent.as_deref());
@@ -4453,11 +4590,9 @@ impl App {
                 } else {
                     RenderingProfile::Balanced
                 };
-                let loaded = self.library.load_readonly_for_profile(
-                    &self.platform,
-                    &id,
-                    probe_profile,
-                )?;
+                let loaded =
+                    self.library
+                        .load_readonly_for_profile(&self.platform, &id, probe_profile)?;
                 let resolved = if is_active {
                     self.resolve(&loaded, &state, state.rendering.profile)?
                 } else {
@@ -4469,7 +4604,9 @@ impl App {
                     || loaded.pack.tokens.markdown.is_some()
                     || loaded.pack.tokens.agent.is_some()
                 {
-                    contrast.checks.extend(resolved.agent_contrast_report().checks);
+                    contrast
+                        .checks
+                        .extend(resolved.agent_contrast_report().checks);
                 }
                 if self.json {
                     let shader_decl = loaded
@@ -4918,14 +5055,14 @@ impl App {
                     // stop before deleting anything.
                     let path = self.paths.community_themes_dir().join(id.store_rel_path());
                     if self.json {
-                        self.emit_json(json!({ "dryRun": true, "removed": id.as_str(), "path": path }));
+                        self.emit_json(
+                            json!({ "dryRun": true, "removed": id.as_str(), "path": path }),
+                        );
                     } else {
                         let msg = match self.ui.lang() {
-                            Lang::Zh => format!(
-                                "预览变更（未写入）：将从 {} 移除 {}",
-                                path.display(),
-                                id
-                            ),
+                            Lang::Zh => {
+                                format!("预览变更（未写入）：将从 {} 移除 {}", path.display(), id)
+                            }
                             Lang::En => format!(
                                 "Dry-run preview (not written): would remove {} from {}",
                                 id,
@@ -4969,15 +5106,14 @@ impl App {
                     }));
                 } else {
                     let lang = self.ui.lang();
-                    self.ui.header(lang.pick(
-                        "Kiseki Gallery 索引源",
-                        "Kiseki Gallery Index Sources",
-                    ));
+                    self.ui
+                        .header(lang.pick("Kiseki Gallery 索引源", "Kiseki Gallery Index Sources"));
                     for (idx, src) in sources.iter().enumerate() {
                         self.ui.bullet(&format!("[{}] {src}", idx + 1));
                     }
                     if let Some(proxy) = self.config.gallery.github_proxy.as_deref() {
-                        self.ui.kv(lang.pick("GitHub 代理前缀", "GitHub Proxy"), proxy);
+                        self.ui
+                            .kv(lang.pick("GitHub 代理前缀", "GitHub Proxy"), proxy);
                     }
                 }
             }
@@ -5122,16 +5258,12 @@ impl App {
                 let loaded = client.load_index(refresh)?;
                 let theme = loaded.index.resolve_unique(&id)?;
                 let canonical_id = theme.canonical_id();
-                let updates = client
-                    .load_updates()
-                    .ok()
-                    .flatten()
-                    .and_then(|u| {
-                        u.themes
-                            .get(&canonical_id)
-                            .or_else(|| u.themes.get(&theme.id))
-                            .cloned()
-                    });
+                let updates = client.load_updates().ok().flatten().and_then(|u| {
+                    u.themes
+                        .get(&canonical_id)
+                        .or_else(|| u.themes.get(&theme.id))
+                        .cloned()
+                });
                 let installed = self
                     .library
                     .list(&self.platform)
@@ -5155,11 +5287,8 @@ impl App {
                         && std::io::stdout().is_terminal()
                         && !kiseki_tui::preview_img::is_preview_disabled_by_env()
                     {
-                        if let Some(thumb_url) = theme
-                            .preview
-                            .thumb_url
-                            .as_deref()
-                            .filter(|u| !u.is_empty())
+                        if let Some(thumb_url) =
+                            theme.preview.thumb_url.as_deref().filter(|u| !u.is_empty())
                         {
                             if let Ok(bytes) =
                                 client.fetch_thumbnail_bytes(&canonical_id, thumb_url)
@@ -5193,11 +5322,12 @@ impl App {
         if no_fonts || self.dry_run {
             return None;
         }
-        if self
-            .platform
-            .env_var("KISEKI_AUTO_FONTS")
-            .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "0" | "false" | "off"))
-        {
+        if self.platform.env_var("KISEKI_AUTO_FONTS").is_some_and(|v| {
+            matches!(
+                v.trim().to_ascii_lowercase().as_str(),
+                "0" | "false" | "off"
+            )
+        }) {
             return None;
         }
         let Ok(id) = self.theme_id(theme_id) else {
@@ -5360,10 +5490,9 @@ impl App {
                     }));
                 } else {
                     let lang = self.ui.lang();
-                    self.ui.header(lang.pick(
-                        "Kiseki 开源字体目录",
-                        "Kiseki Open-Source Font Catalog",
-                    ));
+                    self.ui.header(
+                        lang.pick("Kiseki 开源字体目录", "Kiseki Open-Source Font Catalog"),
+                    );
                     for (entry, installed) in &rows {
                         let mark = if *installed { "✓" } else { "○" };
                         let tier = if entry.core {
@@ -5389,18 +5518,22 @@ impl App {
                 manifest,
                 checksums,
             } => {
-                let effective_dl_base = dl_base
-                    .or_else(|| self.platform.env_var("KISEKI_DL_BASE").filter(|s| !s.is_empty()));
-                let effective_mirror = mirror
-                    .or_else(|| self.platform.env_var("KISEKI_MIRROR").filter(|s| !s.is_empty()));
+                let effective_dl_base = dl_base.or_else(|| {
+                    self.platform
+                        .env_var("KISEKI_DL_BASE")
+                        .filter(|s| !s.is_empty())
+                });
+                let effective_mirror = mirror.or_else(|| {
+                    self.platform
+                        .env_var("KISEKI_MIRROR")
+                        .filter(|s| !s.is_empty())
+                });
                 let fonts = if target.eq_ignore_ascii_case("all") {
                     Vec::new()
                 } else if target.eq_ignore_ascii_case("theme") {
                     let state = self.state_or_initial();
-                    let loaded = self.load_theme_for_profile(
-                        &state.active_theme,
-                        state.rendering.profile,
-                    )?;
+                    let loaded =
+                        self.load_theme_for_profile(&state.active_theme, state.rendering.profile)?;
                     let theme = self.resolve(&loaded, &state, state.rendering.profile)?;
                     let timeouts = release_net::IoTimeouts::from_env(&self.platform);
                     let mirrors = release_net::build_mirror_origins(
@@ -5461,10 +5594,17 @@ impl App {
                 };
 
                 let opts = deps_install::DepsInstallOptions {
-                    version: version
-                        .or_else(|| self.platform.env_var("KISEKI_VERSION").filter(|s| !s.is_empty())),
+                    version: version.or_else(|| {
+                        self.platform
+                            .env_var("KISEKI_VERSION")
+                            .filter(|s| !s.is_empty())
+                    }),
                     repo: repo
-                        .or_else(|| self.platform.env_var("KISEKI_REPO").filter(|s| !s.is_empty()))
+                        .or_else(|| {
+                            self.platform
+                                .env_var("KISEKI_REPO")
+                                .filter(|s| !s.is_empty())
+                        })
                         .unwrap_or_else(|| deps_install::DEFAULT_REPO.to_string()),
                     dl_base: effective_dl_base,
                     mirror: effective_mirror,
@@ -5493,10 +5633,11 @@ impl App {
             if self.json {
                 self.emit_json(json!({ "detected": false }));
             } else {
-                self.ui.info(self.ui.lang().pick(
-                    "未检测到 v1 旧版安装",
-                    "No v1 installation detected",
-                ));
+                self.ui.info(
+                    self.ui
+                        .lang()
+                        .pick("未检测到 v1 旧版安装", "No v1 installation detected"),
+                );
             }
             return Ok(());
         };
@@ -5648,22 +5789,16 @@ impl App {
                                     .filter(|s| !s.is_empty())
                             })
                             .unwrap_or_else(|| release_net::DEFAULT_REPO.to_string()),
-                        dl_base: ch_args
-                            .dl_base
-                            .or(args.dl_base)
-                            .or_else(|| {
-                                self.platform
-                                    .env_var("KISEKI_DL_BASE")
-                                    .filter(|s| !s.is_empty())
-                            }),
-                        mirror: ch_args
-                            .mirror
-                            .or(args.mirror)
-                            .or_else(|| {
-                                self.platform
-                                    .env_var("KISEKI_MIRROR")
-                                    .filter(|s| !s.is_empty())
-                            }),
+                        dl_base: ch_args.dl_base.or(args.dl_base).or_else(|| {
+                            self.platform
+                                .env_var("KISEKI_DL_BASE")
+                                .filter(|s| !s.is_empty())
+                        }),
+                        mirror: ch_args.mirror.or(args.mirror).or_else(|| {
+                            self.platform
+                                .env_var("KISEKI_MIRROR")
+                                .filter(|s| !s.is_empty())
+                        }),
                         check_only: false,
                         force: ch_args.force || args.force,
                         skip_deps: args.skip_deps,
@@ -5795,12 +5930,9 @@ impl App {
             self.ui.update_report(&report);
         }
         if !report.ok {
-            let err_msg = report.hint.unwrap_or_else(|| {
-                format!(
-                    "update did not complete (status: {})",
-                    report.status
-                )
-            });
+            let err_msg = report
+                .hint
+                .unwrap_or_else(|| format!("update did not complete (status: {})", report.status));
             return Err(KisekiError::other(err_msg));
         }
         Ok(())

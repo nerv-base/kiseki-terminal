@@ -16,7 +16,10 @@ use crate::tokens::{
 const COMMENT_MIN_CONTRAST: f64 = 3.0;
 
 /// Derives the complete syntax layer, preferring author-provided values.
-pub fn derive_syntax(palette: &PaletteTokens, authored: Option<&PartialSyntaxTokens>) -> SyntaxTokens {
+pub fn derive_syntax(
+    palette: &PaletteTokens,
+    authored: Option<&PartialSyntaxTokens>,
+) -> SyntaxTokens {
     let authored = authored.cloned().unwrap_or_default();
     let accent = palette.accents.primary;
     let accent2 = palette.accents.secondary;
@@ -43,7 +46,10 @@ pub fn derive_syntax(palette: &PaletteTokens, authored: Option<&PartialSyntaxTok
         boolean: pick(authored.boolean, ansi.yellow),
         constant: pick(authored.constant, ansi.bright_magenta),
         // Comments must stay readable: clamp upward until they clear 3.0:1.
-        comment: pick(authored.comment, text.muted.boost_contrast_to(base, COMMENT_MIN_CONTRAST)),
+        comment: pick(
+            authored.comment,
+            text.muted.boost_contrast_to(base, COMMENT_MIN_CONTRAST),
+        ),
         punctuation: pick(authored.punctuation, palette.surfaces.overlay1),
         tag: pick(authored.tag, accent2),
         attribute: pick(authored.attribute, ansi.yellow),
@@ -66,8 +72,14 @@ pub fn derive_diff(palette: &PaletteTokens, authored: Option<&PartialDiffTokens>
         delete_bg: pick(authored.delete_bg, base.mix_oklch(semantic.error, 0.16)),
         change_fg: pick(authored.change_fg, semantic.warning),
         change_bg: pick(authored.change_bg, base.mix_oklch(semantic.warning, 0.16)),
-        inline_add_bg: pick(authored.inline_add_bg, base.mix_oklch(semantic.success, 0.28)),
-        inline_delete_bg: pick(authored.inline_delete_bg, base.mix_oklch(semantic.error, 0.28)),
+        inline_add_bg: pick(
+            authored.inline_add_bg,
+            base.mix_oklch(semantic.success, 0.28),
+        ),
+        inline_delete_bg: pick(
+            authored.inline_delete_bg,
+            base.mix_oklch(semantic.error, 0.28),
+        ),
         context_fg: pick(authored.context_fg, palette.text.secondary),
         hunk_header_fg: pick(authored.hunk_header_fg, semantic.info),
     }
@@ -91,7 +103,10 @@ pub fn derive_markdown(
         code_block_bg: pick(authored.code_block_bg, palette.surfaces.mantle),
         blockquote: pick(
             authored.blockquote,
-            palette.text.muted.boost_contrast_to(base, COMMENT_MIN_CONTRAST),
+            palette
+                .text
+                .muted
+                .boost_contrast_to(base, COMMENT_MIN_CONTRAST),
         ),
         link: pick(authored.link, palette.semantic.info),
         strong: pick(authored.strong, palette.text.primary),
@@ -124,13 +139,22 @@ pub fn derive_agent(
         user_message_fg: pick(authored.user_message_fg, palette.text.primary),
         thinking_fg: pick(
             authored.thinking_fg,
-            palette.text.muted.boost_contrast_to(base, COMMENT_MIN_CONTRAST),
+            palette
+                .text
+                .muted
+                .boost_contrast_to(base, COMMENT_MIN_CONTRAST),
         ),
         permission_accent: pick(authored.permission_accent, semantic.warning),
         prompt_border: pick(authored.prompt_border, ui.border_focused),
         shell_border: pick(authored.shell_border, palette.accents.secondary),
-        tool_pending_bg: pick(authored.tool_pending_bg, base.mix_oklch(semantic.info, 0.14)),
-        tool_success_bg: pick(authored.tool_success_bg, base.mix_oklch(semantic.success, 0.12)),
+        tool_pending_bg: pick(
+            authored.tool_pending_bg,
+            base.mix_oklch(semantic.info, 0.14),
+        ),
+        tool_success_bg: pick(
+            authored.tool_success_bg,
+            base.mix_oklch(semantic.success, 0.12),
+        ),
         tool_error_bg: pick(authored.tool_error_bg, base.mix_oklch(semantic.error, 0.14)),
         tool_title_fg: pick(authored.tool_title_fg, semantic.info),
     }
@@ -157,7 +181,10 @@ pub fn derive_ui(palette: &PaletteTokens, authored: Option<&PartialUiTokens>) ->
 
     UiTokens {
         window_frame: pick(authored.window_frame, surfaces.surface2),
-        window_frame_unfocused: pick(authored.window_frame_unfocused, surfaces.surface2.mix_oklch(surfaces.base, 0.5)),
+        window_frame_unfocused: pick(
+            authored.window_frame_unfocused,
+            surfaces.surface2.mix_oklch(surfaces.base, 0.5),
+        ),
         tab_bar_bg: pick(authored.tab_bar_bg, surfaces.crust),
         tab_bar_unfocused_bg: pick(authored.tab_bar_unfocused_bg, unfocused_tab_bar),
         tab_active_bg: pick(authored.tab_active_bg, surfaces.surface0),
@@ -168,7 +195,10 @@ pub fn derive_ui(palette: &PaletteTokens, authored: Option<&PartialUiTokens>) ->
         statusline_fg: pick(authored.statusline_fg, text.primary),
         border: pick(authored.border, surfaces.surface2),
         border_focused: pick(authored.border_focused, palette.accents.primary),
-        panel_bg: pick(authored.panel_bg, surfaces.base.mix_oklch(surfaces.mantle, 0.5)),
+        panel_bg: pick(
+            authored.panel_bg,
+            surfaces.base.mix_oklch(surfaces.mantle, 0.5),
+        ),
     }
 }
 

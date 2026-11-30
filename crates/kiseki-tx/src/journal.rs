@@ -81,8 +81,7 @@ pub struct JournalManifest {
 
 impl JournalManifest {
     pub fn to_json(&self) -> Result<String> {
-        serde_json::to_string_pretty(self)
-            .map_err(|error| KisekiError::Json(error.to_string()))
+        serde_json::to_string_pretty(self).map_err(|error| KisekiError::Json(error.to_string()))
     }
 
     pub fn from_json(raw: &str) -> Result<Self> {
@@ -183,7 +182,12 @@ pub fn build_manifest(
         let regenerable = !is_host;
         let apple_profile = match operation {
             FileOperation::AppleTerminalProfile { visual, .. } => {
-                Some(crate::apple_terminal::AppleProfileChange::prepare(platform, &target, visual.as_deref(), tx_id))
+                Some(crate::apple_terminal::AppleProfileChange::prepare(
+                    platform,
+                    &target,
+                    visual.as_deref(),
+                    tx_id,
+                ))
             }
             _ => None,
         };
@@ -215,10 +219,20 @@ pub fn build_manifest(
             }
         };
         // A skipped personal file must never become a rollback target either.
-        if let FileOperation::SyncITerm2Profile { profile, content, .. } = operation {
+        if let FileOperation::SyncITerm2Profile {
+            profile, content, ..
+        } = operation
+        {
             let eligible = match &bytes {
-                Some(bytes) => profile.owns(bytes) && crate::iterm2::recorded(platform, &target, bytes).unwrap_or(false),
-                None => !existed && content.is_some() && platform.inspect(&target) == kiseki_platform::PathKind::Missing,
+                Some(bytes) => {
+                    profile.owns(bytes)
+                        && crate::iterm2::recorded(platform, &target, bytes).unwrap_or(false)
+                }
+                None => {
+                    !existed
+                        && content.is_some()
+                        && platform.inspect(&target) == kiseki_platform::PathKind::Missing
+                }
             };
             if !eligible {
                 continue;
@@ -265,7 +279,9 @@ pub fn build_manifest(
             vim_unhook,
             sha256_before,
             sha256_after: match operation {
-                FileOperation::SyncITerm2Profile { content, .. } => content.as_ref().map(|s| sha256_hex(s.as_bytes())),
+                FileOperation::SyncITerm2Profile { content, .. } => {
+                    content.as_ref().map(|s| sha256_hex(s.as_bytes()))
+                }
                 _ => None,
             },
             notes,
@@ -349,10 +365,19 @@ pub fn finalize_manifest_with_durability(
                 .as_deref()
                 .map(sha256_hex);
         }
-        for target in targets.iter().filter(|target| target.target == entry.target) {
-            entry.notes.push(format!("{}: {}", target.status.as_str(), target.notes.join(", ")));
+        for target in targets
+            .iter()
+            .filter(|target| target.target == entry.target)
+        {
+            entry.notes.push(format!(
+                "{}: {}",
+                target.status.as_str(),
+                target.notes.join(", ")
+            ));
             if target.status == TargetStatus::RenderOnly {
-                entry.notes.push("host write skipped (render-only)".to_string());
+                entry
+                    .notes
+                    .push("host write skipped (render-only)".to_string());
             }
         }
     }
@@ -369,9 +394,12 @@ pub fn read_manifest(
     tx_id: &str,
 ) -> Result<JournalManifest> {
     let path = paths.journal_dir().join(tx_id).join("manifest.json");
-    let raw = platform
-        .read_to_string(&path)?
-        .ok_or_else(|| KisekiError::State(format!("transaction {tx_id} not found at {}", path.display())))?;
+    let raw = platform.read_to_string(&path)?.ok_or_else(|| {
+        KisekiError::State(format!(
+            "transaction {tx_id} not found at {}",
+            path.display()
+        ))
+    })?;
     JournalManifest::from_json(&raw)
 }
 
@@ -405,23 +433,33 @@ pub fn restore_entry_with_artifacts(
         // Pre-upgrade manifests only recorded the result at finalization.
         if entry.iterm2_profile.is_none() {
             let completed = if entry.sha256_after.is_none() {
-                entry.notes.contains(&format!("applied: removed {}", entry.target.display()))
+                entry
+                    .notes
+                    .contains(&format!("applied: removed {}", entry.target.display()))
             } else {
                 entry.notes.iter().any(|note| note.starts_with("applied: "))
             };
-            if !completed { return Ok(false); }
+            if !completed {
+                return Ok(false);
+            }
         }
         let kind = platform.inspect(&entry.target);
         let current = platform.read_bytes(&entry.target)?;
         if current.as_deref().map(sha256_hex) != entry.sha256_after
             || (current.is_none() && kind != kiseki_platform::PathKind::Missing)
-            || (!entry.existed && kind.is_symlink()) {
+            || (!entry.existed && kind.is_symlink())
+        {
             return Ok(false);
         }
         if let Some(backup) = entry.backup_path(journal_dir) {
-            let bytes = platform.read_bytes(&backup)?.ok_or_else(|| KisekiError::State(format!("journal backup missing: {}", backup.display())))?;
+            let bytes = platform.read_bytes(&backup)?.ok_or_else(|| {
+                KisekiError::State(format!("journal backup missing: {}", backup.display()))
+            })?;
             if entry.sha256_before.as_ref() != Some(&sha256_hex(&bytes)) {
-                return Err(KisekiError::State(format!("iTerm2 backup changed / iTerm2 备份已更改 {}", backup.display())));
+                return Err(KisekiError::State(format!(
+                    "iTerm2 backup changed / iTerm2 备份已更改 {}",
+                    backup.display()
+                )));
             }
             let owned = entry.iterm2_profile.is_some_and(|p| p.owns(&bytes));
             crate::iterm2::replace(platform, &entry.target, current.as_deref(), &bytes, owned)?;

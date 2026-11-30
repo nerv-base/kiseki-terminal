@@ -23,9 +23,15 @@ impl ArtifactPath {
             return Err(KisekiError::unsafe_path(&raw, "path must be relative"));
         }
         if raw.contains('\\') {
-            return Err(KisekiError::unsafe_path(&raw, "path must use '/' separators"));
+            return Err(KisekiError::unsafe_path(
+                &raw,
+                "path must use '/' separators",
+            ));
         }
-        if raw.split('/').any(|segment| segment == ".." || segment == "." || segment.is_empty()) {
+        if raw
+            .split('/')
+            .any(|segment| segment == ".." || segment == "." || segment.is_empty())
+        {
             return Err(KisekiError::unsafe_path(
                 &raw,
                 "path must not contain '.', '..' or empty segments",
@@ -76,7 +82,8 @@ impl ArtifactMap {
     }
 
     pub fn insert(&mut self, path: impl Into<String>, content: impl Into<String>) -> Result<()> {
-        self.entries.insert(ArtifactPath::new(path)?, content.into());
+        self.entries
+            .insert(ArtifactPath::new(path)?, content.into());
         Ok(())
     }
 

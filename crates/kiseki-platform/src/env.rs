@@ -245,7 +245,11 @@ fn detect_os_ui_lang() -> Option<Lang> {
 /// Reads the environment through a [`Platform`].
 pub fn snapshot(platform: &dyn Platform, keys: &[&str]) -> EnvSnapshot {
     keys.iter()
-        .filter_map(|key| platform.env_var(key).map(|value| ((*key).to_string(), value)))
+        .filter_map(|key| {
+            platform
+                .env_var(key)
+                .map(|value| ((*key).to_string(), value))
+        })
         .collect()
 }
 
@@ -260,16 +264,24 @@ pub fn detect_terminal(env: &EnvSnapshot) -> Option<String> {
     if env.contains_key("WT_SESSION") {
         return Some("windows-terminal".to_string());
     }
-    if env.get("TERM_PROGRAM").is_some_and(|value| value.eq_ignore_ascii_case("ghostty"))
+    if env
+        .get("TERM_PROGRAM")
+        .is_some_and(|value| value.eq_ignore_ascii_case("ghostty"))
         || env.get("GHOSTTY_RESOURCES_DIR").is_some()
         || env.get("GHOSTTY_BIN_DIR").is_some()
     {
         return Some("ghostty".to_string());
     }
-    if env.get("KITTY_WINDOW_ID").is_some() || env.get("TERM").is_some_and(|term| term.contains("kitty")) {
+    if env.get("KITTY_WINDOW_ID").is_some()
+        || env.get("TERM").is_some_and(|term| term.contains("kitty"))
+    {
         return Some("kitty".to_string());
     }
-    if env.get("WEZTERM_PANE").is_some() || env.get("TERM_PROGRAM").is_some_and(|v| v.eq_ignore_ascii_case("wezterm")) {
+    if env.get("WEZTERM_PANE").is_some()
+        || env
+            .get("TERM_PROGRAM")
+            .is_some_and(|v| v.eq_ignore_ascii_case("wezterm"))
+    {
         return Some("wezterm".to_string());
     }
     if env.get("ALACRITTY_WINDOW_ID").is_some()
@@ -281,13 +293,23 @@ pub fn detect_terminal(env: &EnvSnapshot) -> Option<String> {
     {
         return Some("alacritty".to_string());
     }
-    if env.get("ITERM_SESSION_ID").is_some() || env.get("TERM_PROGRAM").is_some_and(|v| v.eq_ignore_ascii_case("iterm.app")) {
+    if env.get("ITERM_SESSION_ID").is_some()
+        || env
+            .get("TERM_PROGRAM")
+            .is_some_and(|v| v.eq_ignore_ascii_case("iterm.app"))
+    {
         return Some("iterm2".to_string());
     }
-    if env.get("TERM_PROGRAM").is_some_and(|v| v.eq_ignore_ascii_case("apple_terminal")) {
+    if env
+        .get("TERM_PROGRAM")
+        .is_some_and(|v| v.eq_ignore_ascii_case("apple_terminal"))
+    {
         return Some("apple-terminal".to_string());
     }
-    if env.get("TERM_PROGRAM").is_some_and(|v| v.eq_ignore_ascii_case("vscode")) {
+    if env
+        .get("TERM_PROGRAM")
+        .is_some_and(|v| v.eq_ignore_ascii_case("vscode"))
+    {
         return Some("vscode".to_string());
     }
     if env.get("WARP_SESSION_ID").is_some() {
@@ -311,7 +333,9 @@ pub fn detect_multiplexer(env: &EnvSnapshot) -> Option<Multiplexer> {
 
 /// Detects SSH by the three variables OpenSSH exports.
 pub fn detect_ssh(env: &EnvSnapshot) -> bool {
-    env.contains_key("SSH_CONNECTION") || env.contains_key("SSH_TTY") || env.contains_key("SSH_CLIENT")
+    env.contains_key("SSH_CONNECTION")
+        || env.contains_key("SSH_TTY")
+        || env.contains_key("SSH_CLIENT")
 }
 
 /// Detects WSL from environment variables.
@@ -352,7 +376,10 @@ pub fn detect_power_source(platform: &dyn Platform, env: &EnvSnapshot) -> PowerS
         let base = Path::new("/sys/class/power_supply");
         if let Ok(entries) = platform.list_dir(base) {
             for entry in &entries {
-                let name = entry.file_name().and_then(|name| name.to_str()).unwrap_or("");
+                let name = entry
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("");
                 if name.starts_with("AC") || name.starts_with("ADP") {
                     if let Ok(Some(value)) = platform.read_to_string(&entry.join("online")) {
                         if value.trim() == "1" {
@@ -438,7 +465,11 @@ mod tests {
             (vec![("TERM_PROGRAM", "Apple_Terminal")], "apple-terminal"),
         ] {
             let env = snapshot_of(&pairs);
-            assert_eq!(detect_terminal(&env).as_deref(), Some(expected), "{pairs:?}");
+            assert_eq!(
+                detect_terminal(&env).as_deref(),
+                Some(expected),
+                "{pairs:?}"
+            );
         }
         assert_eq!(detect_terminal(&snapshot_of(&[])), None);
     }
@@ -489,7 +520,9 @@ mod tests {
     fn appearance_override_file_is_honoured() {
         let (_dir, platform) = platform();
         let path = platform.paths().config_dir().join("appearance");
-        platform.write_preserving_symlinks(&path, b"light\n").unwrap();
+        platform
+            .write_preserving_symlinks(&path, b"light\n")
+            .unwrap();
         let context = detect(&platform, &snapshot_of(&[]));
         assert_eq!(context.system_appearance, Appearance::Light);
     }
@@ -497,8 +530,11 @@ mod tests {
     #[test]
     fn detects_alacritty_wayland_and_gnu_language_list() {
         assert_eq!(
-            detect_terminal(&snapshot_of(&[("ALACRITTY_SOCKET", "/run/user/1000/Alacritty.sock")]))
-                .as_deref(),
+            detect_terminal(&snapshot_of(&[(
+                "ALACRITTY_SOCKET",
+                "/run/user/1000/Alacritty.sock"
+            )]))
+            .as_deref(),
             Some("alacritty")
         );
         assert_eq!(

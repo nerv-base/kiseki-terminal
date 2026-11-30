@@ -45,7 +45,8 @@ pub fn shell_single_quote(raw: &str) -> String {
 ///
 /// PowerShell accepts the ASCII apostrophe and the four Unicode "curly"
 /// single quotes as literal-string delimiters, so all five must be doubled.
-const POWERSHELL_QUOTE_DELIMITERS: &[char] = &['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
+const POWERSHELL_QUOTE_DELIMITERS: &[char] =
+    &['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
 
 /// Quotes a value for a PowerShell single-quoted string.
 pub fn powershell_single_quote(raw: &str) -> String {
@@ -108,7 +109,10 @@ pub fn powershell_ascii_string(raw: &str) -> String {
 /// Newlines, NULs and `#` are rejected because they can terminate the value or
 /// start a comment; spaces are allowed and common in font family names.
 pub fn conf_value(raw: &str) -> Result<String> {
-    if raw.chars().any(|ch| ch.is_control() || matches!(ch, '#' | '"')) {
+    if raw
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, '#' | '"'))
+    {
         return Err(KisekiError::compiler(format!(
             "value {raw:?} cannot be represented safely in a line-oriented config"
         )));
@@ -175,10 +179,7 @@ mod tests {
     #[test]
     fn powershell_single_quote_doubles_quotes() {
         assert_eq!(powershell_single_quote("it's"), "'it''s'");
-        assert_eq!(
-            powershell_single_quote("$(evil); `id`"),
-            "'$(evil); `id`'"
-        );
+        assert_eq!(powershell_single_quote("$(evil); `id`"), "'$(evil); `id`'");
         assert_eq!(powershell_single_quote("a\r\nb"), "'ab'");
     }
 
@@ -200,7 +201,10 @@ mod tests {
         for quote in ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'] {
             let payload = format!("Pilot{quote}s Console");
             let quoted = powershell_single_quote(&payload);
-            assert!(quoted.starts_with('\'') && quoted.ends_with('\''), "{quoted}");
+            assert!(
+                quoted.starts_with('\'') && quoted.ends_with('\''),
+                "{quoted}"
+            );
             let inner = &quoted[1..quoted.len() - 1];
             assert_eq!(inner.matches(quote).count(), 2, "{quoted}");
         }
@@ -227,7 +231,11 @@ mod tests {
                 let mut chars = inner.chars().peekable();
                 while let Some(ch) = chars.next() {
                     if ch == *quote {
-                        assert_eq!(chars.next(), Some(*quote), "{quoted} has an odd run of {quote:?}");
+                        assert_eq!(
+                            chars.next(),
+                            Some(*quote),
+                            "{quoted} has an odd run of {quote:?}"
+                        );
                     }
                 }
             }
@@ -236,13 +244,19 @@ mod tests {
 
     #[test]
     fn conf_value_rejects_breaks_but_allows_spaces() {
-        assert_eq!(conf_value("JetBrainsMono Nerd Font").unwrap(), "JetBrainsMono Nerd Font");
+        assert_eq!(
+            conf_value("JetBrainsMono Nerd Font").unwrap(),
+            "JetBrainsMono Nerd Font"
+        );
         assert!(conf_value("a\nb").is_err());
         assert!(conf_value("a#b").is_err());
         assert!(conf_value("a\"b").is_err());
         // Windows absolute paths contain backslashes; they are literal in a
         // line-oriented config and must not fail compilation.
-        assert_eq!(conf_value("C:\\Users\\zz\\wall.png").unwrap(), "C:\\Users\\zz\\wall.png");
+        assert_eq!(
+            conf_value("C:\\Users\\zz\\wall.png").unwrap(),
+            "C:\\Users\\zz\\wall.png"
+        );
     }
 
     #[test]

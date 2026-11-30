@@ -47,7 +47,7 @@ The tap normally updates on stable releases and can lag behind the scripts. Home
 # Cargo Binstall (does not auto-install external tools or fonts)
 cargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli
 
-# Or build from source (requires Rust 1.85+)
+# Or build from source (requires Rust 1.90+)
 git clone -b v2 https://github.com/nerv-base/kiseki-terminal.git
 cd kiseki-terminal
 cargo build --release -p kiseki-cli

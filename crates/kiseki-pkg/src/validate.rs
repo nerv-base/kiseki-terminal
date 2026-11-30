@@ -19,7 +19,9 @@ use kiseki_schema::{
     lint_agent_contrast, lint_contrast, security, validate_pack, ContrastReport, PackAssets,
     ResolvedTheme, ThemePack, ThemeTokens,
 };
-use kiseki_types::{Diagnostic, DiagnosticReport, KisekiError, RenderingProfile, Result, ThemeCategory};
+use kiseki_types::{
+    Diagnostic, DiagnosticReport, KisekiError, RenderingProfile, Result, ThemeCategory,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -162,8 +164,8 @@ pub fn collect_files(root: &Path) -> Result<Vec<ThemeFile>> {
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
             let path = entry.path();
-            let metadata = std::fs::symlink_metadata(&path)
-                .map_err(|error| KisekiError::io(&path, error))?;
+            let metadata =
+                std::fs::symlink_metadata(&path).map_err(|error| KisekiError::io(&path, error))?;
             let relative = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
@@ -234,13 +236,7 @@ pub fn allowed_file(relative: &str) -> std::result::Result<(), String> {
 
 /// Validates a complete theme directory (uncached, all dynamic profiles).
 pub fn validate_theme_dir(root: &Path) -> Result<ThemeValidation> {
-    Ok(validate_theme_dir_with_assets(
-        root,
-        None,
-        ValidationScope::AllProfiles,
-        false,
-    )?
-    .0)
+    Ok(validate_theme_dir_with_assets(root, None, ValidationScope::AllProfiles, false)?.0)
 }
 
 /// Validates a theme directory with optional content-hashed disk caching and
@@ -308,13 +304,18 @@ pub(crate) fn validate_theme_dir_with_assets(
         match allowed_file(&file.relative) {
             Ok(()) => {
                 if !regular_casefolded.insert(file.relative.to_ascii_lowercase()) {
-                    validation.diagnostics.push(Diagnostic::error(
-                        "security.case-collision",
-                        format!(
-                            "theme pack contains case-insensitive duplicate path: {}",
-                            file.relative
+                    validation.diagnostics.push(
+                        Diagnostic::error(
+                            "security.case-collision",
+                            format!(
+                                "theme pack contains case-insensitive duplicate path: {}",
+                                file.relative
+                            ),
+                        )
+                        .with_hint(
+                            "rename files so the pack is portable to case-insensitive filesystems",
                         ),
-                    ).with_hint("rename files so the pack is portable to case-insensitive filesystems"));
+                    );
                 }
                 regular.insert(file.relative.clone());
             }
@@ -744,11 +745,7 @@ fn write_validation_cache(
         }
     }
     if let Ok(encoded) = serde_json::to_vec(&entry) {
-        let _ = kiseki_platform::fs::atomic_write_with_sync(
-            path,
-            &encoded,
-            SyncMode::AtomicNoSync,
-        );
+        let _ = kiseki_platform::fs::atomic_write_with_sync(path, &encoded, SyncMode::AtomicNoSync);
     }
 }
 
@@ -847,7 +844,11 @@ fn read_head(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
 }
 
 /// Reads a UTF-8 pack file with a hard byte cap.
-pub(crate) fn read_text_bounded(root: &Path, relative: &str, limit: usize) -> Result<Option<String>> {
+pub(crate) fn read_text_bounded(
+    root: &Path,
+    relative: &str,
+    limit: usize,
+) -> Result<Option<String>> {
     if security::validate_relative_path(relative).is_err() {
         return Err(KisekiError::security(format!(
             "{relative:?} is not a safe pack-relative path"
@@ -1005,8 +1006,7 @@ fn jpeg_dimensions(bytes: &[u8]) -> std::result::Result<(u32, u32), String> {
         if length < 2 {
             return Err("JPEG segment length is invalid".to_string());
         }
-        let is_sof = (0xC0..=0xCF).contains(&marker)
-            && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
+        let is_sof = (0xC0..=0xCF).contains(&marker) && !matches!(marker, 0xC4 | 0xC8 | 0xCC);
         if is_sof {
             let height = u32::from(be_u16(bytes, index + 3).ok_or("truncated JPEG SOF height")?);
             let width = u32::from(be_u16(bytes, index + 5).ok_or("truncated JPEG SOF width")?);
@@ -1170,10 +1170,10 @@ fn verify_community_theme_target(
     destination: &Path,
     effective_id: &kiseki_types::ThemeId,
 ) -> Result<()> {
-    let canonical = std::fs::canonicalize(destination)
-        .map_err(|error| KisekiError::io(destination, error))?;
-    let canonical_root = std::fs::canonicalize(community)
-        .map_err(|error| KisekiError::io(community, error))?;
+    let canonical =
+        std::fs::canonicalize(destination).map_err(|error| KisekiError::io(destination, error))?;
+    let canonical_root =
+        std::fs::canonicalize(community).map_err(|error| KisekiError::io(community, error))?;
     let expected_parent = if let Some(owner) = effective_id.owner() {
         let scope_dir = community.join(format!("@{owner}"));
         let canonical_scope = std::fs::canonicalize(&scope_dir)
@@ -1209,8 +1209,7 @@ pub fn remove_installed(platform: &dyn Platform, id: &str) -> Result<PathBuf> {
         return Err(KisekiError::ThemeNotFound(id.to_string()));
     }
     verify_community_theme_target(&community, &destination, &theme_id)?;
-    std::fs::remove_dir_all(&destination)
-        .map_err(|error| KisekiError::io(&destination, error))?;
+    std::fs::remove_dir_all(&destination).map_err(|error| KisekiError::io(&destination, error))?;
     // Clean up an empty `@<owner>` scope directory after removing its last pack.
     if let Some(owner) = theme_id.owner() {
         let scope_dir = community.join(format!("@{owner}"));
@@ -1254,11 +1253,11 @@ mod tests {
         assert!(validation.contrast.as_ref().unwrap().is_compliant());
         // 2 declared dynamic profiles (`eco`, `balanced`) x 2 languages, no shader at static.
         assert_eq!(validation.shader_reports.len(), 4);
-        assert!(validation.shader_reports.iter().all(kiseki_shader::ShaderReport::is_ok));
-        assert_eq!(
-            validation.pack.unwrap().manifest.id.as_str(),
-            "nerv-eva"
-        );
+        assert!(validation
+            .shader_reports
+            .iter()
+            .all(kiseki_shader::ShaderReport::is_ok));
+        assert_eq!(validation.pack.unwrap().manifest.id.as_str(), "nerv-eva");
     }
 
     #[test]
@@ -1291,7 +1290,10 @@ mod tests {
             "assets/CON.png",
             "assets/wallpaper.",
         ] {
-            assert!(allowed_file(rejected).is_err(), "{rejected} must be rejected");
+            assert!(
+                allowed_file(rejected).is_err(),
+                "{rejected} must be rejected"
+            );
         }
     }
 
@@ -1308,7 +1310,9 @@ mod tests {
         assert!(validation
             .diagnostics
             .iter()
-            .any(|diagnostic| diagnostic.code == "security.case-collision" && diagnostic.is_fatal()));
+            .any(
+                |diagnostic| diagnostic.code == "security.case-collision" && diagnostic.is_fatal()
+            ));
         pack.close();
     }
 
@@ -1350,7 +1354,11 @@ mod tests {
     fn too_many_files_is_rejected() {
         let pack = copy_nerv_eva();
         for index in 0..(MAX_FILES + 1) {
-            std::fs::write(pack.path().join(format!("assets/extra-{index}.png")), b"png").unwrap();
+            std::fs::write(
+                pack.path().join(format!("assets/extra-{index}.png")),
+                b"png",
+            )
+            .unwrap();
         }
         let validation = validate_theme_dir(pack.path()).unwrap();
         assert!(validation
@@ -1397,7 +1405,9 @@ mod tests {
         let source = copy_nerv_eva();
         let installed = install_from_dir(&platform, source.path(), false).unwrap();
         assert_eq!(installed.id, "nerv-eva");
-        assert!(installed.path.starts_with(platform.paths().community_themes_dir()));
+        assert!(installed
+            .path
+            .starts_with(platform.paths().community_themes_dir()));
         assert!(installed.path.join("manifest.json").exists());
         assert!(installed.path.join("assets/wallpaper.png").exists());
         assert!(!installed.path.join("evil.lua").exists());
@@ -1492,7 +1502,11 @@ mod tests {
     #[test]
     fn spoofed_and_oversized_images_are_rejected() {
         let pack = copy_nerv_eva();
-        std::fs::write(pack.path().join("assets/wallpaper.png"), b"not a png at all").unwrap();
+        std::fs::write(
+            pack.path().join("assets/wallpaper.png"),
+            b"not a png at all",
+        )
+        .unwrap();
         let validation = validate_theme_dir(pack.path()).unwrap();
         assert!(validation
             .diagnostics
@@ -1508,7 +1522,11 @@ mod tests {
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.code == "security.image-dimensions"));
-        std::fs::write(pack.path().join("assets/wallpaper.png"), png_header(0, 1080)).unwrap();
+        std::fs::write(
+            pack.path().join("assets/wallpaper.png"),
+            png_header(0, 1080),
+        )
+        .unwrap();
         let validation = validate_theme_dir(pack.path()).unwrap();
         assert!(validation
             .diagnostics
@@ -1533,7 +1551,11 @@ mod tests {
             .find(|diagnostic| diagnostic.code == "security.image-header")
             .expect("a format/extension mismatch must be fatal");
         assert!(diagnostic.is_fatal());
-        assert!(diagnostic.message.contains("expects .png"), "{}", diagnostic.message);
+        assert!(
+            diagnostic.message.contains("expects .png"),
+            "{}",
+            diagnostic.message
+        );
         pack.close();
     }
 
@@ -1602,15 +1624,23 @@ mod tests {
         // `.` and `..` never parse as a theme id.
         for raw in [".", "..", "a/b", ""] {
             let error = remove_installed(&platform, raw).unwrap_err();
-            assert!(matches!(error, KisekiError::InvalidThemeId(_)), "{raw}: {error}");
+            assert!(
+                matches!(error, KisekiError::InvalidThemeId(_)),
+                "{raw}: {error}"
+            );
         }
         // A symlink that resolves back to the store itself is not a child.
         #[cfg(unix)]
         {
-            platform.create_dir_all(&community.join("real-theme")).unwrap();
+            platform
+                .create_dir_all(&community.join("real-theme"))
+                .unwrap();
             std::os::unix::fs::symlink(&community, community.join("evil")).unwrap();
             let error = remove_installed(&platform, "evil").unwrap_err();
-            assert!(error.to_string().contains("community theme store"), "{error}");
+            assert!(
+                error.to_string().contains("community theme store"),
+                "{error}"
+            );
             assert!(community.exists());
         }
     }
@@ -1649,7 +1679,10 @@ mod tests {
         )
         .unwrap();
         assert!(hit.is_valid());
-        assert_eq!(cache_file.metadata().unwrap().modified().unwrap(), mtime_before);
+        assert_eq!(
+            cache_file.metadata().unwrap().modified().unwrap(),
+            mtime_before
+        );
 
         // Requesting AllProfiles misses the single-profile cache, runs all 4 declared reports,
         // and upgrades the cache entry.

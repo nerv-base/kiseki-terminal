@@ -219,9 +219,7 @@ fn draw_wizard(frame: &mut Frame<'_>, session: &InitWizardSession, color_mode: T
             Span::raw(" "),
             Span::styled(
                 "KISEKI TERMINAL v2",
-                Style::default()
-                    .fg(pal.accent)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
             ),
             Span::styled(
                 lang.pick(" · 一键初始化 ", " · Quick Setup "),
@@ -320,9 +318,7 @@ fn draw_logo_sidebar(
         info.push(
             Line::from(Span::styled(
                 theme.name.clone(),
-                Style::default()
-                    .fg(pal.fg)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.fg).add_modifier(Modifier::BOLD),
             ))
             .alignment(Alignment::Center),
         );
@@ -345,11 +341,8 @@ fn draw_logo_sidebar(
         if let Some(sub) = &theme.subtitle {
             info.push(Line::raw(""));
             info.push(
-                Line::from(Span::styled(
-                    sub.clone(),
-                    Style::default().fg(pal.muted),
-                ))
-                .alignment(Alignment::Center),
+                Line::from(Span::styled(sub.clone(), Style::default().fg(pal.muted)))
+                    .alignment(Alignment::Center),
             );
         }
     }
@@ -370,7 +363,11 @@ fn draw_setup_column(
         (false, false) => 3,
     };
     let prompt_height = if session.input.user_prompt_config && !session.customize_open {
-        if narrow { 4 } else { 3 }
+        if narrow {
+            4
+        } else {
+            3
+        }
     } else {
         0
     };
@@ -396,9 +393,7 @@ fn draw_setup_column(
             let selected = idx == session.cursor;
             let pointer = if selected { "▸ " } else { "  " };
             let name_style = if selected {
-                Style::default()
-                    .fg(pal.accent)
-                    .add_modifier(Modifier::BOLD)
+                Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(pal.fg)
             };
@@ -432,9 +427,7 @@ fn draw_setup_column(
                         " 选择首发主题（按 Enter 直接生效） ",
                         " Pick Starter Theme (Enter to apply) ",
                     ),
-                    Style::default()
-                        .fg(pal.fg)
-                        .add_modifier(Modifier::BOLD),
+                    Style::default().fg(pal.fg).add_modifier(Modifier::BOLD),
                 )),
         )
         .highlight_style(pal.mode.highlight_style(swatch));
@@ -599,9 +592,7 @@ fn prompt_policy_line(policy: PromptPolicy, pal: &SwatchColors, lang: Lang) -> L
         if policy == target {
             Span::styled(
                 format!("● {label}  "),
-                Style::default()
-                    .fg(pal.accent)
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
             )
         } else {
             Span::styled(format!("○ {label}  "), Style::default().fg(pal.muted))

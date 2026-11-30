@@ -245,8 +245,9 @@ impl State {
         let Some(raw) = platform.read_to_string(&paths.state_file())? else {
             return Ok(None);
         };
-        let state: State = serde_json::from_str(&raw)
-            .map_err(|error| KisekiError::State(format!("{}: {error}", paths.state_file().display())))?;
+        let state: State = serde_json::from_str(&raw).map_err(|error| {
+            KisekiError::State(format!("{}: {error}", paths.state_file().display()))
+        })?;
         if state.schema_version != STATE_SCHEMA_VERSION {
             return Err(KisekiError::State(format!(
                 "state.json schemaVersion {} is not supported (expected {STATE_SCHEMA_VERSION})",
@@ -262,7 +263,8 @@ impl State {
         paths: &KisekiPaths,
         fallback_theme: &ThemeId,
     ) -> Result<Self> {
-        Ok(Self::load(platform, paths)?.unwrap_or_else(|| Self::new(fallback_theme.clone(), &platform.now_rfc3339())))
+        Ok(Self::load(platform, paths)?
+            .unwrap_or_else(|| Self::new(fallback_theme.clone(), &platform.now_rfc3339())))
     }
 
     /// Writes `state.json` atomically. Does not touch `state.gen`.
@@ -277,9 +279,9 @@ impl State {
         paths: &KisekiPaths,
         sync: SyncMode,
     ) -> Result<()> {
-        let encoded = serde_json::to_string_pretty(self).map_err(|error| KisekiError::Json(error.to_string()))?;
-        platform
-            .create_dir_all(paths.config_dir())?;
+        let encoded = serde_json::to_string_pretty(self)
+            .map_err(|error| KisekiError::Json(error.to_string()))?;
+        platform.create_dir_all(paths.config_dir())?;
         reject_read_only(
             platform.write_preserving_symlinks_with_sync(
                 &paths.state_file(),
@@ -531,8 +533,9 @@ impl Config {
         let Some(raw) = platform.read_to_string(&paths.config_file())? else {
             return Ok(Self::default());
         };
-        toml::from_str(&raw)
-            .map_err(|error| KisekiError::State(format!("{}: {error}", paths.config_file().display())))
+        toml::from_str(&raw).map_err(|error| {
+            KisekiError::State(format!("{}: {error}", paths.config_file().display()))
+        })
     }
 
     /// Writes `config.toml` atomically.
@@ -639,7 +642,10 @@ impl PreviewSession {
     }
 
     /// Reaps a crashed preview, leaving a live one alone.
-    pub fn recover_stale(platform: &dyn Platform, paths: &KisekiPaths) -> Result<Option<PreviewRecovery>> {
+    pub fn recover_stale(
+        platform: &dyn Platform,
+        paths: &KisekiPaths,
+    ) -> Result<Option<PreviewRecovery>> {
         let Some(recovery) = PreviewRecovery::load(platform, paths)? else {
             return Ok(None);
         };
@@ -711,7 +717,10 @@ mod tests {
         assert_eq!(loaded, state);
 
         // Legacy `state.json` carrying the retired `crt` key must still load.
-        let raw = platform.read_to_string(&paths.state_file()).unwrap().unwrap();
+        let raw = platform
+            .read_to_string(&paths.state_file())
+            .unwrap()
+            .unwrap();
         let mut legacy: serde_json::Value = serde_json::from_str(&raw).unwrap();
         legacy["rendering"]["crt"] = serde_json::json!(true);
         platform
@@ -749,7 +758,10 @@ mod tests {
         );
         assert_eq!(state.commit(&platform, &paths).unwrap(), 3);
         assert_eq!(State::read_gen(&platform, &paths).unwrap(), Some(3));
-        assert_eq!(State::load(&platform, &paths).unwrap().unwrap().generation, 3);
+        assert_eq!(
+            State::load(&platform, &paths).unwrap().unwrap().generation,
+            3
+        );
     }
 
     #[test]
@@ -803,11 +815,23 @@ mod tests {
         // Default `stable` omits `updateChannel` for backward compatibility.
         let stable_cfg = Config::default();
         stable_cfg.save(&platform, &paths).unwrap();
-        let raw_toml = platform.read_to_string(&paths.config_file()).unwrap().unwrap();
+        let raw_toml = platform
+            .read_to_string(&paths.config_file())
+            .unwrap()
+            .unwrap();
         assert!(!raw_toml.contains("updateChannel"), "{raw_toml}");
-        assert_eq!("stable".parse::<UpdateChannel>().unwrap(), UpdateChannel::Stable);
-        assert_eq!("beta".parse::<UpdateChannel>().unwrap(), UpdateChannel::Beta);
-        assert_eq!("prerelease".parse::<UpdateChannel>().unwrap(), UpdateChannel::Beta);
+        assert_eq!(
+            "stable".parse::<UpdateChannel>().unwrap(),
+            UpdateChannel::Stable
+        );
+        assert_eq!(
+            "beta".parse::<UpdateChannel>().unwrap(),
+            UpdateChannel::Beta
+        );
+        assert_eq!(
+            "prerelease".parse::<UpdateChannel>().unwrap(),
+            UpdateChannel::Beta
+        );
         assert!("nightly".parse::<UpdateChannel>().is_err());
     }
 
@@ -830,7 +854,10 @@ mod tests {
             platform
                 .write_preserving_symlinks(&paths.config_file(), raw.as_bytes())
                 .unwrap();
-            assert_eq!(Config::load(&platform, &paths).unwrap().durability, expected);
+            assert_eq!(
+                Config::load(&platform, &paths).unwrap().durability,
+                expected
+            );
         }
     }
 
@@ -841,7 +868,9 @@ mod tests {
 
         let mut state = State::new(theme("nerv-eva"), "2026-11-26T09:15:00Z");
         platform.reset_sync_stats();
-        state.commit_with_durability(&platform, &paths, Durability::Batch).unwrap();
+        state
+            .commit_with_durability(&platform, &paths, Durability::Batch)
+            .unwrap();
         let stats = platform.sync_stats();
         assert_eq!(stats.file_only_writes, 1);
         assert_eq!(stats.no_sync_writes, 1);
@@ -849,7 +878,9 @@ mod tests {
         assert_eq!(stats.full_writes, 0);
 
         platform.reset_sync_stats();
-        state.commit_with_durability(&platform, &paths, Durability::None).unwrap();
+        state
+            .commit_with_durability(&platform, &paths, Durability::None)
+            .unwrap();
         let stats = platform.sync_stats();
         assert_eq!(stats.no_sync_writes, 2);
         assert_eq!(stats.dir_syncs, 0);
@@ -876,7 +907,8 @@ mod tests {
         original.save(&platform, &paths).unwrap();
         original.write_gen(&platform, &paths).unwrap();
 
-        let recovery = PreviewSession::begin(&platform, &paths, &original, theme("kyoto-sakura")).unwrap();
+        let recovery =
+            PreviewSession::begin(&platform, &paths, &original, theme("kyoto-sakura")).unwrap();
         assert_eq!(recovery.preview_theme.as_str(), "kyoto-sakura");
         assert!(PreviewSession::is_active(&platform, &paths).unwrap());
         // state.json and state.gen are untouched by the preview.
@@ -907,7 +939,9 @@ mod tests {
         recovery.save(&platform, &paths).unwrap();
         platform.set_pid_alive(999_999, false);
 
-        let recovered = PreviewSession::recover_stale(&platform, &paths).unwrap().unwrap();
+        let recovered = PreviewSession::recover_stale(&platform, &paths)
+            .unwrap()
+            .unwrap();
         assert_eq!(recovered.previous_state, original);
         assert!(!PreviewSession::is_active(&platform, &paths).unwrap());
         assert_eq!(State::load(&platform, &paths).unwrap().unwrap(), original);
@@ -927,7 +961,9 @@ mod tests {
         };
         recovery.save(&platform, &paths).unwrap();
         platform.set_pid_alive(4242, true);
-        assert!(PreviewSession::recover_stale(&platform, &paths).unwrap().is_none());
+        assert!(PreviewSession::recover_stale(&platform, &paths)
+            .unwrap()
+            .is_none());
         assert!(PreviewSession::is_active(&platform, &paths).unwrap());
     }
 
@@ -1004,7 +1040,10 @@ mod tests {
         let decoded: State = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded.agent.mode, AgentSlotMode::Independent);
         assert_eq!(
-            decoded.agent.effective_theme(&decoded.active_theme).as_str(),
+            decoded
+                .agent
+                .effective_theme(&decoded.active_theme)
+                .as_str(),
             "neon-agent"
         );
         assert_eq!(decoded.agent.surface_mode, AgentSurfaceMode::Transparent);

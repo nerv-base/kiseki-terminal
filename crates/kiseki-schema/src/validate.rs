@@ -56,7 +56,9 @@ impl ValidationOutcome {
 
     /// Findings at a given severity, for CLI rendering.
     pub fn with_severity(&self, severity: DiagnosticSeverity) -> impl Iterator<Item = &Diagnostic> {
-        self.diagnostics.iter().filter(move |d| d.severity == severity)
+        self.diagnostics
+            .iter()
+            .filter(move |d| d.severity == severity)
     }
 }
 
@@ -77,7 +79,10 @@ pub fn validate_manifest(manifest: &ThemeManifest) -> ValidationOutcome {
     if !is_semver(&manifest.version) {
         outcome.error(
             "schema.manifest.version-invalid",
-            format!("version {:?} is not a valid semver string", manifest.version),
+            format!(
+                "version {:?} is not a valid semver string",
+                manifest.version
+            ),
         );
     }
 
@@ -130,7 +135,10 @@ pub fn validate_manifest(manifest: &ThemeManifest) -> ValidationOutcome {
     }
     for author in &manifest.authors {
         if author.name.trim().is_empty() {
-            outcome.error("schema.manifest.author-name", "author name must not be blank");
+            outcome.error(
+                "schema.manifest.author-name",
+                "author name must not be blank",
+            );
         }
         if author.name.chars().any(char::is_control) {
             outcome.error(
@@ -151,14 +159,20 @@ pub fn validate_manifest(manifest: &ThemeManifest) -> ValidationOutcome {
     if !is_spdx_expression(&manifest.license) {
         outcome.error(
             "schema.manifest.license",
-            format!("license {:?} is not a valid SPDX expression", manifest.license),
+            format!(
+                "license {:?} is not a valid SPDX expression",
+                manifest.license
+            ),
         );
     }
 
     if let Err(reason) = security::validate_relative_path(&manifest.credits_file) {
         outcome.error(
             "schema.manifest.credits-path",
-            format!("creditsFile {:?} is unsafe: {reason}", manifest.credits_file),
+            format!(
+                "creditsFile {:?} is unsafe: {reason}",
+                manifest.credits_file
+            ),
         );
     }
     if let Some(preview) = &manifest.preview {
@@ -167,7 +181,9 @@ pub fn validate_manifest(manifest: &ThemeManifest) -> ValidationOutcome {
                 "schema.manifest.preview-path",
                 format!("preview {preview:?} is unsafe: {reason}"),
             );
-        } else if let Err(reason) = security::validate_extension(preview, security::ALLOWED_ASSET_EXTENSIONS) {
+        } else if let Err(reason) =
+            security::validate_extension(preview, security::ALLOWED_ASSET_EXTENSIONS)
+        {
             outcome.error(
                 "schema.manifest.preview-extension",
                 format!("preview {preview:?} is not an allowed image: {reason}"),
@@ -198,7 +214,10 @@ pub fn validate_manifest(manifest: &ThemeManifest) -> ValidationOutcome {
         if manifest.tuned_for.len() > 12 {
             outcome.error(
                 "schema.manifest.tuned-for",
-                format!("{} tunedFor entries exceeds the limit of 12", manifest.tuned_for.len()),
+                format!(
+                    "{} tunedFor entries exceeds the limit of 12",
+                    manifest.tuned_for.len()
+                ),
             );
         }
         let mut seen_agents = BTreeSet::new();
@@ -222,7 +241,10 @@ pub fn validate_manifest(manifest: &ThemeManifest) -> ValidationOutcome {
     }
 
     if manifest.layers.is_empty() {
-        outcome.error("schema.manifest.layers", "at least one layer must be declared");
+        outcome.error(
+            "schema.manifest.layers",
+            "at least one layer must be declared",
+        );
     }
     if !manifest.has_layer(LayerKind::Palette) {
         outcome.error(
@@ -242,7 +264,10 @@ pub fn validate_manifest(manifest: &ThemeManifest) -> ValidationOutcome {
 
     if let Some(tags) = Some(&manifest.tags) {
         if tags.len() > 12 {
-            outcome.error("schema.manifest.tags", format!("{} tags exceeds the limit of 12", tags.len()));
+            outcome.error(
+                "schema.manifest.tags",
+                format!("{} tags exceeds the limit of 12", tags.len()),
+            );
         }
         let mut unique = BTreeSet::new();
         for tag in tags {
@@ -345,9 +370,10 @@ pub fn validate_tokens(tokens: &ThemeTokens) -> ValidationOutcome {
                     format!("wallpaper.path {:?} is unsafe: {reason}", wallpaper.path),
                 ),
                 Ok(()) => {
-                    if let Err(reason) =
-                        security::validate_extension(&wallpaper.path, security::ALLOWED_ASSET_EXTENSIONS)
-                    {
+                    if let Err(reason) = security::validate_extension(
+                        &wallpaper.path,
+                        security::ALLOWED_ASSET_EXTENSIONS,
+                    ) {
                         outcome.error(
                             "schema.tokens.wallpaper-extension",
                             format!("wallpaper.path {:?} is invalid: {reason}", wallpaper.path),
@@ -355,7 +381,10 @@ pub fn validate_tokens(tokens: &ThemeTokens) -> ValidationOutcome {
                     }
                 }
             }
-            for opacity in [wallpaper.opacity, wallpaper.unfocused_opacity].into_iter().flatten() {
+            for opacity in [wallpaper.opacity, wallpaper.unfocused_opacity]
+                .into_iter()
+                .flatten()
+            {
                 if !(0.0..=1.0).contains(&opacity) {
                     outcome.error(
                         "schema.tokens.wallpaper-opacity",
@@ -381,7 +410,10 @@ pub fn validate_tokens(tokens: &ThemeTokens) -> ValidationOutcome {
                 }
             }
             if let Some(variants) = &wallpaper.variants {
-                for (name, path) in [("portrait", &variants.portrait), ("compact", &variants.compact)] {
+                for (name, path) in [
+                    ("portrait", &variants.portrait),
+                    ("compact", &variants.compact),
+                ] {
                     if let Some(path) = path {
                         if let Err(reason) = security::validate_relative_path(path) {
                             outcome.error(
@@ -464,19 +496,22 @@ pub fn validate_tokens(tokens: &ThemeTokens) -> ValidationOutcome {
             if shader.params.len() > 24 {
                 outcome.error(
                     "schema.tokens.shader-params",
-                    format!("{} shader params exceeds the limit of 24", shader.params.len()),
+                    format!(
+                        "{} shader params exceeds the limit of 24",
+                        shader.params.len()
+                    ),
                 );
             }
             for name in shader.params.keys() {
                 let valid = name.len() <= 32
                     && name.starts_with(|c: char| c.is_ascii_alphabetic())
-                    && name
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_');
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
                 if !valid {
                     outcome.error(
                         "schema.tokens.shader-param-name",
-                        format!("shader param name {name:?} must match ^[a-zA-Z][a-zA-Z0-9_]{{0,31}}$"),
+                        format!(
+                            "shader param name {name:?} must match ^[a-zA-Z][a-zA-Z0-9_]{{0,31}}$"
+                        ),
                     );
                 }
             }
@@ -485,12 +520,18 @@ pub fn validate_tokens(tokens: &ThemeTokens) -> ValidationOutcome {
 
     if let Some(typography) = &tokens.typography {
         if typography.families.is_empty() {
-            outcome.error("schema.tokens.typography", "typography.families must not be empty");
+            outcome.error(
+                "schema.tokens.typography",
+                "typography.families must not be empty",
+            );
         }
         if typography.families.len() > 6 {
             outcome.error(
                 "schema.tokens.typography",
-                format!("{} families exceeds the limit of 6", typography.families.len()),
+                format!(
+                    "{} families exceeds the limit of 6",
+                    typography.families.len()
+                ),
             );
         }
         for family in &typography.families {
@@ -634,7 +675,10 @@ pub fn validate_pack(pack: &ThemePack, assets: &PackAssets) -> ValidationOutcome
     let declared = &pack.manifest.layers;
     let tokens = &pack.tokens;
     let expected = [
-        (LayerKind::Syntax, tokens.syntax.is_some() || tokens.diff.is_some()),
+        (
+            LayerKind::Syntax,
+            tokens.syntax.is_some() || tokens.diff.is_some(),
+        ),
         (LayerKind::Ui, tokens.ui.is_some()),
         (LayerKind::Markdown, tokens.markdown.is_some()),
         (LayerKind::Agent, tokens.agent.is_some()),
@@ -756,7 +800,10 @@ fn is_spdx_expression(raw: &str) -> bool {
 }
 
 fn is_spdx_id(raw: &str) -> bool {
-    !raw.is_empty() && raw.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-'))
+    !raw.is_empty()
+        && raw
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-'))
 }
 
 #[cfg(test)]
@@ -845,8 +892,14 @@ mod tests {
     #[test]
     fn traversal_wallpaper_path_is_fatal() {
         let mut tokens = nerv_eva_tokens();
-        tokens.atmosphere.as_mut().unwrap().wallpaper.as_mut().unwrap().path =
-            "../../etc/passwd.png".into();
+        tokens
+            .atmosphere
+            .as_mut()
+            .unwrap()
+            .wallpaper
+            .as_mut()
+            .unwrap()
+            .path = "../../etc/passwd.png".into();
         let outcome = validate_tokens(&tokens);
         assert!(outcome.has_fatal());
         assert!(outcome
@@ -903,7 +956,9 @@ mod tests {
     #[test]
     fn undeclared_layer_is_a_warning_not_an_error() {
         let mut manifest = nerv_eva_manifest();
-        manifest.layers.retain(|layer| *layer != LayerKind::Atmosphere);
+        manifest
+            .layers
+            .retain(|layer| *layer != LayerKind::Atmosphere);
         let pack = ThemePack {
             manifest,
             tokens: nerv_eva_tokens(),
@@ -939,7 +994,10 @@ mod tests {
             .with_severity(DiagnosticSeverity::Error)
             .map(|d| d.code.as_str())
             .collect();
-        assert!(codes.contains(&"schema.tokens.shader-profiles"), "{codes:?}");
+        assert!(
+            codes.contains(&"schema.tokens.shader-profiles"),
+            "{codes:?}"
+        );
         assert!(
             codes.contains(&"schema.tokens.shader-default-profile"),
             "{codes:?}"

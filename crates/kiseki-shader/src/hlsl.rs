@@ -18,7 +18,10 @@ use crate::report::{ShaderReport, ShaderStage};
 /// Missing any of these means WT will silently fall back to no shader, which is
 /// exactly the failure mode `doctor` must catch.
 pub const REQUIRED_SYMBOLS: &[(&str, &str)] = &[
-    ("cbuffer PixelShaderSettings", "the PixelShaderSettings constant buffer"),
+    (
+        "cbuffer PixelShaderSettings",
+        "the PixelShaderSettings constant buffer",
+    ),
     ("shaderTexture", "the t0 text layer texture"),
     ("imageTexture", "the t1 wallpaper layer texture"),
     ("samplerState", "the sampler state"),
@@ -51,7 +54,8 @@ fn assemble_hlsl(header: &str, template: &str) -> String {
 }
 
 fn raw_hlsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> String {
-    let header = crate::header::build_header(theme, HeaderParams::from_theme(theme), ShaderLanguage::Hlsl);
+    let header =
+        crate::header::build_header(theme, HeaderParams::from_theme(theme), ShaderLanguage::Hlsl);
     assemble_hlsl(&header, template)
 }
 
@@ -69,7 +73,8 @@ pub fn compile_hlsl(header: &str, template: &str) -> HlslProgram {
 
 /// Convenience: build the header for a theme and compile it.
 pub fn compile_hlsl_for(theme: &kiseki_schema::ResolvedTheme, template: &str) -> HlslProgram {
-    let header = crate::header::build_header(theme, HeaderParams::from_theme(theme), ShaderLanguage::Hlsl);
+    let header =
+        crate::header::build_header(theme, HeaderParams::from_theme(theme), ShaderLanguage::Hlsl);
     compile_hlsl(&header, template)
 }
 
@@ -78,7 +83,8 @@ const GLSL_VECTOR_TYPES: &[&str] = &["vec2", "vec3", "vec4"];
 
 /// Keywords that look like a function call but are not definitions.
 const NON_FUNCTION_KEYWORDS: &[&str] = &[
-    "if", "for", "while", "switch", "do", "else", "return", "sizeof", "register", "cbuffer", "struct",
+    "if", "for", "while", "switch", "do", "else", "return", "sizeof", "register", "cbuffer",
+    "struct",
 ];
 
 /// Rejects GLSL vector spellings, duplicate definitions and unexpanded macros
@@ -196,11 +202,7 @@ fn parameter_signature(params: &str) -> String {
             };
             // In HLSL an omitted direction modifier defaults to `in`, so
             // `in float x` and `float y` have the exact same overload signature.
-            let normalized: Vec<&str> = ty
-                .iter()
-                .copied()
-                .filter(|token| *token != "in")
-                .collect();
+            let normalized: Vec<&str> = ty.iter().copied().filter(|token| *token != "in").collect();
             normalized.join(" ")
         })
         .collect::<Vec<_>>()
@@ -234,7 +236,11 @@ fn definition_signature(source: &str, open: usize) -> Option<(String, String)> {
         return None;
     }
     let previous = bytes[before - 1];
-    if !(previous.is_ascii_alphanumeric() || previous == b'_' || previous == b'*' || previous == b'>') {
+    if !(previous.is_ascii_alphanumeric()
+        || previous == b'_'
+        || previous == b'*'
+        || previous == b'>')
+    {
         return None;
     }
     // The closing paren must be followed by `{` or a `: SEMANTIC` suffix.
@@ -329,7 +335,9 @@ pub fn validate_hlsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> Sh
     }
 
     if crate::parity::template_mentions_ultra_tier(template)
-        && !theme.declared_shader_profiles.contains(&RenderingProfile::Ultra)
+        && !theme
+            .declared_shader_profiles
+            .contains(&RenderingProfile::Ultra)
     {
         report.diagnostics.push(
             Diagnostic::warning(
@@ -421,7 +429,10 @@ pub(crate) fn expand_macros_checked(source: &str) -> (String, Vec<Diagnostic>) {
                     Err(reason) => {
                         diagnostics.push(Diagnostic::error(
                             "shader.preprocessor.unsupported",
-                            format!("line {line_no}: unsupported `#if` expression `{}`: {reason}", rest.trim()),
+                            format!(
+                                "line {line_no}: unsupported `#if` expression `{}`: {reason}",
+                                rest.trim()
+                            ),
                         ));
                         // Fail-safe for linting: keep checking the body rather than silently skipping it.
                         true
@@ -456,7 +467,10 @@ pub(crate) fn expand_macros_checked(source: &str) -> (String, Vec<Diagnostic>) {
                         Err(reason) => {
                             diagnostics.push(Diagnostic::error(
                                 "shader.preprocessor.unsupported",
-                                format!("line {line_no}: unsupported `#elif` expression `{}`: {reason}", rest.trim()),
+                                format!(
+                                    "line {line_no}: unsupported `#elif` expression `{}`: {reason}",
+                                    rest.trim()
+                                ),
                             ));
                             true
                         }
@@ -472,7 +486,9 @@ pub(crate) fn expand_macros_checked(source: &str) -> (String, Vec<Diagnostic>) {
         if trimmed.starts_with("#elifdef ") || trimmed.starts_with("#elifndef ") {
             diagnostics.push(Diagnostic::error(
                 "shader.preprocessor.unsupported",
-                format!("line {line_no}: `{trimmed}` is not supported; use `#if` / `#elif` / `#else`"),
+                format!(
+                    "line {line_no}: `{trimmed}` is not supported; use `#if` / `#elif` / `#else`"
+                ),
             ));
             if let Some((parent, _, taken)) = conditionals.pop() {
                 conditionals.push((parent, parent && !taken, true));
@@ -513,7 +529,9 @@ fn expand_identifiers(line: &str, macros: &std::collections::BTreeMap<String, St
         let ch = chars[index];
         if ch.is_ascii_alphabetic() || ch == '_' {
             let start = index;
-            while index < chars.len() && (chars[index].is_ascii_alphanumeric() || chars[index] == '_') {
+            while index < chars.len()
+                && (chars[index].is_ascii_alphanumeric() || chars[index] == '_')
+            {
                 index += 1;
             }
             let ident: String = chars[start..index].iter().collect();
@@ -773,7 +791,8 @@ fn strip_comments_and_strings(source: &str) -> String {
             }
             (b'/', Some(b'*')) => {
                 index += 2;
-                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
+                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
+                {
                     index += 1;
                 }
                 index = (index + 2).min(bytes.len());
@@ -805,15 +824,17 @@ pub fn lint_hlsl_source(source: &str, budget: Budget) -> SourceLint {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiseki_schema::{ThemePack, ResolvedTheme};
+    use kiseki_schema::{ResolvedTheme, ThemePack};
     use kiseki_types::RenderingProfile;
 
     const NERV_EVA_HLSL: &str = include_str!("../../../themes/nerv-eva/shaders/live.hlsl");
 
     fn pack() -> ThemePack {
         let mut pack = ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         };
         if let Some(shader) = pack
             .tokens
@@ -858,8 +879,16 @@ mod tests {
         let program = compile_hlsl_for(&theme(RenderingProfile::Balanced), NERV_EVA_HLSL);
         assert!(!program.source.contains("KISEKI_BASE_BG"));
         assert!(!program.source.contains("KISEKI_PARAM_SCAN_PERIOD_SEC"));
-        assert!(program.source.contains("7.5000"), "scan period must be inlined");
-        assert!(program.source.contains("float3(0.043137, 0.035294, 0.039216)") || program.source.contains("0.043137"));
+        assert!(
+            program.source.contains("7.5000"),
+            "scan period must be inlined"
+        );
+        assert!(
+            program
+                .source
+                .contains("float3(0.043137, 0.035294, 0.039216)")
+                || program.source.contains("0.043137")
+        );
     }
 
     #[test]
@@ -867,7 +896,10 @@ mod tests {
         let eco = compile_hlsl_for(&theme(RenderingProfile::Eco), NERV_EVA_HLSL);
         let ultra = compile_hlsl_for(&theme(RenderingProfile::Ultra), NERV_EVA_HLSL);
         // The glitch block is `#if KISEKI_QUALITY_LEVEL >= 2`.
-        assert!(!eco.source.contains("glitchCycle"), "eco must compile the glitch block out");
+        assert!(
+            !eco.source.contains("glitchCycle"),
+            "eco must compile the glitch block out"
+        );
         assert!(ultra.source.contains("glitchCycle"));
     }
 
@@ -881,7 +913,8 @@ mod tests {
 
     #[test]
     fn reversed_smoothstep_is_rejected() {
-        let template = NERV_EVA_HLSL.replace("smoothstep(0.81, 0.86, d)", "smoothstep(0.86, 0.81, d)");
+        let template =
+            NERV_EVA_HLSL.replace("smoothstep(0.81, 0.86, d)", "smoothstep(0.86, 0.81, d)");
         let report = validate_hlsl(&theme(RenderingProfile::Balanced), &template);
         assert!(report.has_fatal());
         assert!(report
@@ -906,7 +939,8 @@ mod tests {
 
     #[test]
     fn typo_d_macro_is_reported_as_unresolved() {
-        let template = NERV_EVA_HLSL.replace("KISEKI_PARAM_HEX_CELL_PX", "KISEKI_PARAM_HEX_CELL_PXX");
+        let template =
+            NERV_EVA_HLSL.replace("KISEKI_PARAM_HEX_CELL_PX", "KISEKI_PARAM_HEX_CELL_PXX");
         let report = validate_hlsl(&theme(RenderingProfile::Balanced), &template);
         assert!(report.has_fatal());
         assert!(report
@@ -967,7 +1001,9 @@ mod tests {
             1,
             "the helper must be injected once and never duplicated by the template"
         );
-        assert!(program.source.contains("float3(0.043137, 0.035294, 0.039216)"));
+        assert!(program
+            .source
+            .contains("float3(0.043137, 0.035294, 0.039216)"));
         assert!(!program.source.contains("vec3("));
         assert!(lint_hlsl_structure(&program.source).is_empty());
     }

@@ -107,14 +107,19 @@ fn release_archive_name(tag: &str) -> String {
 
 fn build_release_archive(tag: &str, bin_bytes: &[u8]) -> Vec<u8> {
     let target = current_release_target();
-    let bin_name = if cfg!(windows) { "kiseki.exe" } else { "kiseki" };
+    let bin_name = if cfg!(windows) {
+        "kiseki.exe"
+    } else {
+        "kiseki"
+    };
     let entry_path = format!("kiseki-{tag}-{target}/{bin_name}");
 
     if cfg!(windows) {
         let mut cursor = Cursor::new(Vec::new());
         {
             let mut zw = ZipWriter::new(&mut cursor);
-            let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            let opts =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
             zw.start_file(&entry_path, opts).unwrap();
             zw.write_all(bin_bytes).unwrap();
             zw.finish().unwrap();
@@ -127,7 +132,9 @@ fn build_release_archive(tag: &str, bin_bytes: &[u8]) -> Vec<u8> {
         header.set_size(bin_bytes.len() as u64);
         header.set_mode(0o755);
         header.set_cksum();
-        builder.append_data(&mut header, &entry_path, bin_bytes).unwrap();
+        builder
+            .append_data(&mut header, &entry_path, bin_bytes)
+            .unwrap();
         let enc = builder.into_inner().unwrap();
         enc.finish().unwrap()
     }
@@ -370,7 +377,11 @@ impl UpdateSandbox {
         fs::create_dir_all(&kiseki_home).unwrap();
         fs::create_dir_all(&install_dir).unwrap();
 
-        let bin_name = if cfg!(windows) { "kiseki.exe" } else { "kiseki" };
+        let bin_name = if cfg!(windows) {
+            "kiseki.exe"
+        } else {
+            "kiseki"
+        };
         let bin_path = install_dir.join(bin_name);
         fs::copy(kiseki_bin(), &bin_path).unwrap();
 
@@ -440,7 +451,8 @@ fn check_and_dry_run_report_update_without_downloading_archive() {
     routes.insert(
         "/releases/latest.json".into(),
         MockRoute::Bytes(
-            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":false}}"#).into_bytes(),
+            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":false}}"#)
+                .into_bytes(),
         ),
     );
     routes.insert(
@@ -472,7 +484,13 @@ fn check_and_dry_run_report_update_without_downloading_archive() {
 
     // 3. `--dry-run` fetches checksums.txt but never downloads the archive
     let (out3, j3) = sb.run_json(
-        &["update", "--dry-run", "--json", "--dl-base", &server.base_url],
+        &[
+            "update",
+            "--dry-run",
+            "--json",
+            "--dl-base",
+            &server.base_url,
+        ],
         &[("KISEKI_TEST_CURRENT_VERSION", "2.0.0-alpha.1")],
     );
     assert!(out3.status.success(), "{j3}");
@@ -601,7 +619,8 @@ fn full_self_update_swaps_binary_updates_receipt_syncs_tools_and_refreshes_state
     routes.insert(
         "/releases/latest.json".into(),
         MockRoute::Bytes(
-            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":false}}"#).into_bytes(),
+            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":false}}"#)
+                .into_bytes(),
         ),
     );
     routes.insert(
@@ -647,14 +666,14 @@ fn full_self_update_swaps_binary_updates_receipt_syncs_tools_and_refreshes_state
     assert!(vendor_omp.is_file(), "missing {}", vendor_omp.display());
 
     #[cfg(unix)]
-    assert!(!stale_old.exists(), "stale .kiseki.exe.old should be cleaned up");
+    assert!(
+        !stale_old.exists(),
+        "stale .kiseki.exe.old should be cleaned up"
+    );
 
     // Re-running without version spoof reports `up-to-date` and does not re-download.
     let before_count = server.requests().len();
-    let (out2, j2) = sb.run_json(
-        &["update", "--json", "--dl-base", &server.base_url],
-        &[],
-    );
+    let (out2, j2) = sb.run_json(&["update", "--json", "--dl-base", &server.base_url], &[]);
     assert!(out2.status.success(), "{j2}");
     assert_eq!(j2["status"], "up-to-date");
     let new_reqs = &server.requests()[before_count..];
@@ -673,7 +692,8 @@ fn sha256_mismatch_and_broken_binary_abort_without_damaging_install() {
     routes.insert(
         "/releases/latest.json".into(),
         MockRoute::Bytes(
-            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":false}}"#).into_bytes(),
+            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":false}}"#)
+                .into_bytes(),
         ),
     );
     routes.insert(
@@ -687,7 +707,13 @@ fn sha256_mismatch_and_broken_binary_abort_without_damaging_install() {
     let server = MockHttpServer::start(routes);
 
     let (out, j) = sb.run_json(
-        &["update", "--json", "--skip-deps", "--dl-base", &server.base_url],
+        &[
+            "update",
+            "--json",
+            "--skip-deps",
+            "--dl-base",
+            &server.base_url,
+        ],
         &[("KISEKI_TEST_CURRENT_VERSION", "2.0.0-alpha.1")],
     );
     assert!(!out.status.success());
@@ -707,7 +733,8 @@ fn sha256_mismatch_and_broken_binary_abort_without_damaging_install() {
     routes2.insert(
         "/releases/latest.json".into(),
         MockRoute::Bytes(
-            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":false}}"#).into_bytes(),
+            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":false}}"#)
+                .into_bytes(),
         ),
     );
     routes2.insert(
@@ -721,12 +748,21 @@ fn sha256_mismatch_and_broken_binary_abort_without_damaging_install() {
     let server2 = MockHttpServer::start(routes2);
 
     let (out2, j2) = sb.run_json(
-        &["update", "--json", "--skip-deps", "--dl-base", &server2.base_url],
+        &[
+            "update",
+            "--json",
+            "--skip-deps",
+            "--dl-base",
+            &server2.base_url,
+        ],
         &[("KISEKI_TEST_CURRENT_VERSION", "2.0.0-alpha.1")],
     );
     assert!(!out2.status.success());
     assert_eq!(j2["ok"], false);
-    assert!(j2["error"].as_str().unwrap_or("").contains("health check"), "{j2}");
+    assert!(
+        j2["error"].as_str().unwrap_or("").contains("health check"),
+        "{j2}"
+    );
     assert_eq!(fs::read(&sb.bin_path).unwrap(), orig_bytes);
 }
 
@@ -743,7 +779,10 @@ fn mirror_failover_and_range_resume_succeed() {
     // Primary mirror fails every request with HTTP 500.
     let mut bad_routes = HashMap::new();
     bad_routes.insert("/releases/latest.json".into(), MockRoute::Status(500));
-    bad_routes.insert(format!("/releases/{tag}/checksums.txt"), MockRoute::Status(500));
+    bad_routes.insert(
+        format!("/releases/{tag}/checksums.txt"),
+        MockRoute::Status(500),
+    );
     bad_routes.insert(format!("/releases/{tag}/{archive}"), MockRoute::Status(500));
     let bad_server = MockHttpServer::start(bad_routes);
 
@@ -753,7 +792,8 @@ fn mirror_failover_and_range_resume_succeed() {
     good_routes.insert(
         "/releases/latest.json".into(),
         MockRoute::Bytes(
-            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":false}}"#).into_bytes(),
+            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":false}}"#)
+                .into_bytes(),
         ),
     );
     good_routes.insert(
@@ -871,7 +911,8 @@ fn install_sh_channel_beta_uses_prerelease_pointer_and_persists_config() {
     routes.insert(
         "/releases/prerelease.json".into(),
         MockRoute::Bytes(
-            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":true}}"#).into_bytes(),
+            format!(r#"{{"tag":"{tag}","version":"{PKG_VERSION}","prerelease":true}}"#)
+                .into_bytes(),
         ),
     );
     routes.insert(
@@ -905,7 +946,10 @@ fn install_sh_channel_beta_uses_prerelease_pointer_and_persists_config() {
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    assert!(server.requests().iter().any(|r| r == "/releases/prerelease.json"));
+    assert!(server
+        .requests()
+        .iter()
+        .any(|r| r == "/releases/prerelease.json"));
     let cfg = fs::read_to_string(kiseki_home.join("config.toml")).unwrap();
     assert!(cfg.contains("updateChannel = \"beta\""), "{cfg}");
 }

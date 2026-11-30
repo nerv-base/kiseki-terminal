@@ -156,9 +156,7 @@ pub fn is_loopback_origin(origin: &str) -> bool {
         .strip_prefix("http://")
         .or_else(|| origin.strip_prefix("https://"))
         .unwrap_or(origin);
-    rest.starts_with("127.0.0.1")
-        || rest.starts_with("localhost")
-        || rest.starts_with("[::1]")
+    rest.starts_with("127.0.0.1") || rest.starts_with("localhost") || rest.starts_with("[::1]")
 }
 
 pub fn is_loopback_only(dl_base: Option<&str>) -> bool {
@@ -504,9 +502,8 @@ pub fn resolve_channel_release(
                 )))
             }
         }
-        UpdateChannel::Beta => best_any.ok_or_else(|| {
-            KisekiError::other(format!("no published v2 release found for {repo}"))
-        }),
+        UpdateChannel::Beta => best_any
+            .ok_or_else(|| KisekiError::other(format!("no published v2 release found for {repo}"))),
     }
 }
 
@@ -863,7 +860,11 @@ where
                     let mut file = match OpenOptions::new().write(true).open(dest_path) {
                         Ok(f) => f,
                         Err(e) => {
-                            record_chunk_error(&abort_ref, &err_ref, format!("open staging file: {e}"));
+                            record_chunk_error(
+                                &abort_ref,
+                                &err_ref,
+                                format!("open staging file: {e}"),
+                            );
                             break;
                         }
                     };
@@ -889,7 +890,9 @@ where
                                         attempt: attempts,
                                         max: MAX_RESUME_ATTEMPTS,
                                     });
-                                    std::thread::sleep(Duration::from_millis(200 * attempts as u64));
+                                    std::thread::sleep(Duration::from_millis(
+                                        200 * attempts as u64,
+                                    ));
                                     continue;
                                 }
                                 record_chunk_error(
@@ -932,13 +935,19 @@ where
                             record_chunk_error(
                                 &abort_ref,
                                 &err_ref,
-                                format!("unexpected Content-Range `{cr}` for {cur_start}-{range_end}"),
+                                format!(
+                                    "unexpected Content-Range `{cr}` for {cur_start}-{range_end}"
+                                ),
                             );
                             break;
                         }
 
                         if let Err(e) = file.seek(SeekFrom::Start(cur_start)) {
-                            record_chunk_error(&abort_ref, &err_ref, format!("seek staging file: {e}"));
+                            record_chunk_error(
+                                &abort_ref,
+                                &err_ref,
+                                format!("seek staging file: {e}"),
+                            );
                             break;
                         }
 
@@ -960,7 +969,8 @@ where
                                         break;
                                     }
                                     written += n as u64;
-                                    let agg = dl_ref.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
+                                    let agg =
+                                        dl_ref.fetch_add(n as u64, Ordering::Relaxed) + n as u64;
                                     maybe_emit_chunk_progress(&speed_ref, agg, total, on_ev);
                                 }
                                 Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
@@ -985,9 +995,9 @@ where
                                 std::thread::sleep(Duration::from_millis(200 * attempts as u64));
                                 continue;
                             }
-                            let detail = io_err
-                                .map(|e| e.to_string())
-                                .unwrap_or_else(|| format!("short read ({written}/{expected_len} bytes)"));
+                            let detail = io_err.map(|e| e.to_string()).unwrap_or_else(|| {
+                                format!("short read ({written}/{expected_len} bytes)")
+                            });
                             record_chunk_error(
                                 &abort_ref,
                                 &err_ref,
@@ -1190,10 +1200,7 @@ pub fn atomic_install_file_io(
             .map_err(|e| (format!("create directory `{}`", parent.display()), e))?;
     }
     let parent = dest.parent().unwrap_or_else(|| Path::new("."));
-    let file_name = dest
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("asset");
+    let file_name = dest.file_name().and_then(|s| s.to_str()).unwrap_or("asset");
     let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -1313,9 +1320,7 @@ pub fn sha256_file(path: &Path) -> io::Result<String> {
 /// True when Unicode block elements (`█`/`░`/`▓`) may render double-width (e.g.
 /// legacy Chinese Windows conhost CP936) or when running in `NO_COLOR`/`TERM=dumb`.
 pub fn prefer_ascii_bar() -> bool {
-    if std::env::var_os("NO_COLOR").is_some()
-        || std::env::var("TERM").is_ok_and(|t| t == "dumb")
-    {
+    if std::env::var_os("NO_COLOR").is_some() || std::env::var("TERM").is_ok_and(|t| t == "dumb") {
         return true;
     }
     #[cfg(windows)]
@@ -1342,7 +1347,10 @@ fn bar_fg_escape(rgb: (u8, u8, u8)) -> String {
             format!("\x1b[38;2;{};{};{}m", rgb.0, rgb.1, rgb.2)
         }
         kiseki_tui::TuiColorMode::Ansi256 => {
-            format!("\x1b[38;5;{}m", kiseki_tui::rgb_to_ansi256(rgb.0, rgb.1, rgb.2))
+            format!(
+                "\x1b[38;5;{}m",
+                kiseki_tui::rgb_to_ansi256(rgb.0, rgb.1, rgb.2)
+            )
         }
         kiseki_tui::TuiColorMode::Plain => String::new(),
     }
@@ -1505,7 +1513,9 @@ mod tests {
 
     #[test]
     fn enforces_https_on_non_loopback_urls() {
-        assert!(validate_https_or_loopback("https://dl.kisekiterm.dev/releases/latest.json").is_ok());
+        assert!(
+            validate_https_or_loopback("https://dl.kisekiterm.dev/releases/latest.json").is_ok()
+        );
         assert!(validate_https_or_loopback("http://127.0.0.1:8080/releases/latest.json").is_ok());
         assert!(validate_https_or_loopback("http://localhost:9000/x").is_ok());
         assert!(validate_https_or_loopback("http://[::1]:9000/x").is_ok());
@@ -1516,17 +1526,26 @@ mod tests {
     #[test]
     fn parses_release_pointer_json_for_stable_and_prerelease() {
         let stable = br#"{"tag":"v2.0.0","version":"2.0.0","prerelease":false}"#;
-        let ptr = parse_pointer_json(stable, DEFAULT_REPO, "dl.kisekiterm.dev", UpdateChannel::Stable)
-            .unwrap();
+        let ptr = parse_pointer_json(
+            stable,
+            DEFAULT_REPO,
+            "dl.kisekiterm.dev",
+            UpdateChannel::Stable,
+        )
+        .unwrap();
         assert_eq!(ptr.tag, "v2.0.0");
         assert_eq!(ptr.version, Version::new(2, 0, 0));
         assert!(!ptr.prerelease);
         assert!(!ptr.fallback_prerelease);
 
         let pre = br#"{"tag":"v2.0.0-beta.2","version":"2.0.0-beta.2"}"#;
-        let ptr_pre =
-            parse_pointer_json(pre, DEFAULT_REPO, "dl.kisekiterm.dev", UpdateChannel::Stable)
-                .unwrap();
+        let ptr_pre = parse_pointer_json(
+            pre,
+            DEFAULT_REPO,
+            "dl.kisekiterm.dev",
+            UpdateChannel::Stable,
+        )
+        .unwrap();
         assert!(ptr_pre.prerelease);
         assert!(ptr_pre.fallback_prerelease);
 

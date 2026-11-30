@@ -219,7 +219,11 @@ impl ResolvedTheme {
             syntax_pack.tokens.agent.as_ref()
         };
 
-        let atmosphere = atmosphere_pack.tokens.atmosphere.clone().unwrap_or_default();
+        let atmosphere = atmosphere_pack
+            .tokens
+            .atmosphere
+            .clone()
+            .unwrap_or_default();
         let typography = typography_pack
             .tokens
             .typography
@@ -276,10 +280,14 @@ impl ResolvedTheme {
                 pack.tokens.agent.clone(),
             )
         });
-        let atmosphere = atmosphere.unwrap_or_else(|| pack.tokens.atmosphere.clone().unwrap_or_default());
+        let atmosphere =
+            atmosphere.unwrap_or_else(|| pack.tokens.atmosphere.clone().unwrap_or_default());
         let (typography, overrides) = extras.unwrap_or_else(|| {
             (
-                pack.tokens.typography.clone().unwrap_or_else(default_typography),
+                pack.tokens
+                    .typography
+                    .clone()
+                    .unwrap_or_else(default_typography),
                 pack.tokens.overrides.clone(),
             )
         });
@@ -460,7 +468,10 @@ impl ResolvedTheme {
 
     /// The wallpaper asset path, if the profile still renders one.
     pub fn wallpaper_path(&self) -> Option<&str> {
-        self.atmosphere.wallpaper.as_ref().map(|wallpaper| wallpaper.path.as_str())
+        self.atmosphere
+            .wallpaper
+            .as_ref()
+            .map(|wallpaper| wallpaper.path.as_str())
     }
 
     /// The GLSL template path, if a shader is mounted.
@@ -615,12 +626,20 @@ fn repair_layer_colors(
     ] {
         lift(color);
     }
-    let user_fg = repair_pair(agent.user_message_fg, agent.user_message_bg, ACCESSIBILITY_CONTRAST);
+    let user_fg = repair_pair(
+        agent.user_message_fg,
+        agent.user_message_bg,
+        ACCESSIBILITY_CONTRAST,
+    );
     if user_fg != agent.user_message_fg {
         agent.user_message_fg = user_fg;
         changed = true;
     }
-    let tool_fg = repair_pair(agent.tool_title_fg, agent.tool_pending_bg, ACCESSIBILITY_CONTRAST);
+    let tool_fg = repair_pair(
+        agent.tool_title_fg,
+        agent.tool_pending_bg,
+        ACCESSIBILITY_CONTRAST,
+    );
     if tool_fg != agent.tool_title_fg {
         agent.tool_title_fg = tool_fg;
         changed = true;
@@ -690,13 +709,21 @@ fn repair_palette_for_aaa(palette: &mut PaletteTokens) -> bool {
 
     // Selection and cursor pairs need internal repair, not canvas repair.
     let selection_bg = palette.interaction.selection_bg;
-    let selection_fg = repair_pair(palette.interaction.selection_fg, selection_bg, ACCESSIBILITY_CONTRAST);
+    let selection_fg = repair_pair(
+        palette.interaction.selection_fg,
+        selection_bg,
+        ACCESSIBILITY_CONTRAST,
+    );
     if selection_fg != palette.interaction.selection_fg {
         palette.interaction.selection_fg = selection_fg;
         changed = true;
     }
     let cursor = palette.interaction.cursor;
-    let cursor_text = repair_pair(palette.interaction.cursor_text, cursor, ACCESSIBILITY_CONTRAST);
+    let cursor_text = repair_pair(
+        palette.interaction.cursor_text,
+        cursor,
+        ACCESSIBILITY_CONTRAST,
+    );
     if cursor_text != palette.interaction.cursor_text {
         palette.interaction.cursor_text = cursor_text;
         changed = true;
@@ -809,7 +836,10 @@ mod tests {
             .filter(|check| !check.passes_minimum())
             .map(|check| format!("{}={:.2}", check.name, check.ratio))
             .collect();
-        assert!(report.is_compliant(), "accessibility failures: {failures:?}");
+        assert!(
+            report.is_compliant(),
+            "accessibility failures: {failures:?}"
+        );
         assert!(theme.accessibility_adjusted);
         for check in &report.checks {
             assert!(
@@ -834,11 +864,19 @@ mod tests {
             bg_opacity: Some(0.55),
             ..Default::default()
         };
-        let theme =
-            ResolvedTheme::resolve(&pack, RenderingProfile::Balanced, &Composition::default(), &user, &[])
-                .unwrap();
+        let theme = ResolvedTheme::resolve(
+            &pack,
+            RenderingProfile::Balanced,
+            &Composition::default(),
+            &user,
+            &[],
+        )
+        .unwrap();
         assert_eq!(theme.wallpaper_opacity, Some(0.55));
-        assert_eq!(theme.atmosphere.wallpaper.as_ref().unwrap().opacity, Some(0.55));
+        assert_eq!(
+            theme.atmosphere.wallpaper.as_ref().unwrap().opacity,
+            Some(0.55)
+        );
         assert!(theme.window_opacity >= 0.55);
     }
 
@@ -876,9 +914,14 @@ mod tests {
             font_size_pt: Some(14.0),
             ..Default::default()
         };
-        let theme =
-            ResolvedTheme::resolve(&pack, RenderingProfile::Balanced, &Composition::default(), &unlocked, &[])
-                .unwrap();
+        let theme = ResolvedTheme::resolve(
+            &pack,
+            RenderingProfile::Balanced,
+            &Composition::default(),
+            &unlocked,
+            &[],
+        )
+        .unwrap();
         assert_eq!(theme.typography.families, vec!["monospace".to_string()]);
         assert_eq!(theme.typography.size_pt, Some(14.0));
 
@@ -890,9 +933,14 @@ mod tests {
             font_size_pt: Some(14.0),
             ..Default::default()
         };
-        let theme =
-            ResolvedTheme::resolve(&pack, RenderingProfile::Balanced, &Composition::default(), &locked, &[])
-                .unwrap();
+        let theme = ResolvedTheme::resolve(
+            &pack,
+            RenderingProfile::Balanced,
+            &Composition::default(),
+            &locked,
+            &[],
+        )
+        .unwrap();
         assert_eq!(theme.typography.families, vec!["monospace".to_string()]);
         assert_eq!(theme.typography.size_pt, Some(14.0));
 
@@ -908,7 +956,10 @@ mod tests {
             &[],
         )
         .unwrap();
-        assert_eq!(theme.typography.families, vec!["jetbrains-mono-nf", "maple-mono-nf-cn"]);
+        assert_eq!(
+            theme.typography.families,
+            vec!["jetbrains-mono-nf", "maple-mono-nf-cn"]
+        );
         assert_eq!(theme.typography.size_pt, Some(12.0));
     }
 
@@ -917,8 +968,15 @@ mod tests {
         let base = nerv_eva_pack();
         let mut other = nerv_eva_pack();
         other.manifest.id = ThemeId::new("shinkai-rain").unwrap();
-        other.tokens.atmosphere.as_mut().unwrap().wallpaper.as_mut().unwrap().path =
-            "assets/rain.png".into();
+        other
+            .tokens
+            .atmosphere
+            .as_mut()
+            .unwrap()
+            .wallpaper
+            .as_mut()
+            .unwrap()
+            .path = "assets/rain.png".into();
 
         let composition = Composition {
             atmosphere: Some(ThemeId::new("shinkai-rain").unwrap()),
@@ -934,7 +992,10 @@ mod tests {
         .unwrap();
         assert_eq!(theme.wallpaper_path(), Some("assets/rain.png"));
         // Palette stays with the base theme.
-        assert_eq!(theme.palette.surfaces.base, base.tokens.palette.surfaces.base);
+        assert_eq!(
+            theme.palette.surfaces.base,
+            base.tokens.palette.surfaces.base
+        );
         assert_eq!(theme.id.as_str(), "nerv-eva");
     }
 

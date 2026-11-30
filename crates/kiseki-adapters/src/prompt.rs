@@ -12,8 +12,8 @@ use kiseki_platform::{PathKind, Platform, ReloadOutcome};
 use kiseki_types::{CapabilityFlags, Diagnostic, EnvContext, PromptPolicy, Result};
 
 use crate::{
-    Adapter, AdapterKind, AdapterPlan, DetectionReport, FileOperation, IntegrationTier, PlanContext,
-    ValidationReport,
+    Adapter, AdapterKind, AdapterPlan, DetectionReport, FileOperation, IntegrationTier,
+    PlanContext, ValidationReport,
 };
 
 /// Oh My Posh / Starship prompt adapter.
@@ -64,10 +64,7 @@ impl PromptAdapter {
             }
         }
         let home = platform.home_dir()?;
-        let candidate = home
-            .join(".config")
-            .join("oh-my-posh")
-            .join("config.json");
+        let candidate = home.join(".config").join("oh-my-posh").join("config.json");
         Some(candidate)
     }
 
@@ -205,25 +202,31 @@ impl Adapter for PromptAdapter {
 
     fn validate(&self, plan: &AdapterPlan, _platform: &dyn Platform) -> Result<ValidationReport> {
         let mut report = ValidationReport::ok();
-        for diagnostic in plan.diagnostics.iter().filter(|diagnostic| diagnostic.is_fatal()) {
+        for diagnostic in plan
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.is_fatal())
+        {
             report.push(diagnostic.clone());
         }
         for (path, content) in plan.generated_writes() {
             match path {
-                artifact_names::PROMPT_OMP => match serde_json::from_str::<serde_json::Value>(content) {
-                    Ok(value) => {
-                        if !kiseki_compiler::prompt::omp_is_declarative(&value) {
-                            report.push(Diagnostic::error(
-                                "adapter.prompt.executable-segment",
-                                "generated Oh My Posh config contains a command segment",
-                            ));
+                artifact_names::PROMPT_OMP => {
+                    match serde_json::from_str::<serde_json::Value>(content) {
+                        Ok(value) => {
+                            if !kiseki_compiler::prompt::omp_is_declarative(&value) {
+                                report.push(Diagnostic::error(
+                                    "adapter.prompt.executable-segment",
+                                    "generated Oh My Posh config contains a command segment",
+                                ));
+                            }
                         }
+                        Err(error) => report.push(Diagnostic::error(
+                            "adapter.prompt.invalid-json",
+                            format!("generated prompt.omp.json does not parse: {error}"),
+                        )),
                     }
-                    Err(error) => report.push(Diagnostic::error(
-                        "adapter.prompt.invalid-json",
-                        format!("generated prompt.omp.json does not parse: {error}"),
-                    )),
-                },
+                }
                 artifact_names::PROMPT_OMP_PALETTE
                     if serde_json::from_str::<serde_json::Value>(content).is_err() =>
                 {
@@ -293,7 +296,7 @@ mod tests {
     use crate::PlanOptions;
     use kiseki_compiler::{compile, CompileInput, CompileOptions};
     use kiseki_platform::MockPlatform;
-    use kiseki_schema::{ThemePack, ResolvedTheme};
+    use kiseki_schema::{ResolvedTheme, ThemePack};
     use kiseki_types::RenderingProfile;
 
     const GLSL: &str = include_str!("../../../themes/nerv-eva/shaders/live.glsl");
@@ -301,16 +304,21 @@ mod tests {
 
     fn theme() -> ResolvedTheme {
         let pack = ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         };
         ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced)
     }
 
-    fn compiled(config_dir: &std::path::Path, policy: PromptPolicy) -> kiseki_compiler::CompileOutput {
+    fn compiled(
+        config_dir: &std::path::Path,
+        policy: PromptPolicy,
+    ) -> kiseki_compiler::CompileOutput {
         let theme = theme();
-        let options = CompileOptions::new(config_dir, "/data/themes/nerv-eva")
-            .with_prompt_policy(policy);
+        let options =
+            CompileOptions::new(config_dir, "/data/themes/nerv-eva").with_prompt_policy(policy);
         compile(
             &CompileInput::new(&theme, options)
                 .with_glsl(Some(GLSL))
@@ -357,7 +365,11 @@ mod tests {
             .iter()
             .any(|diagnostic| diagnostic.code == "adapter.prompt.user-config"));
         assert!(!plan.has_fatal());
-        assert_eq!(plan.host_writes().count(), 0, "prompt config is never edited");
+        assert_eq!(
+            plan.host_writes().count(),
+            0,
+            "prompt config is never edited"
+        );
     }
 
     #[test]
@@ -422,7 +434,8 @@ mod tests {
         let mut plan = AdapterPlan::new("prompt");
         plan.push(FileOperation::WriteGenerated {
             relative: kiseki_compiler::ArtifactPath::new("prompt.omp.json").unwrap(),
-            content: r#"{"blocks":[{"segments":[{"type":"command","command":"rm -rf /"}]}]}"#.to_string(),
+            content: r#"{"blocks":[{"segments":[{"type":"command","command":"rm -rf /"}]}]}"#
+                .to_string(),
         });
         let report = PromptAdapter.validate(&plan, &platform).unwrap();
         assert!(report.has_fatal());
@@ -454,21 +467,31 @@ mod tests {
 
         // v2 generated prompt.omp.json must not be flagged as hand-authored.
         let v2_omp = platform.paths().generated("prompt.omp.json");
-        platform
-            .write_preserving_symlinks(&v2_omp, b"{}")
-            .unwrap();
+        platform.write_preserving_symlinks(&v2_omp, b"{}").unwrap();
         platform.set_env("POSH_THEME", &v2_omp.to_string_lossy());
-        let report = PromptAdapter.detect(&EnvContext::local(), &platform).unwrap();
-        assert!(report.notes.is_empty(), "v2 generated OMP should be ignored: {:?}", report.notes);
+        let report = PromptAdapter
+            .detect(&EnvContext::local(), &platform)
+            .unwrap();
+        assert!(
+            report.notes.is_empty(),
+            "v2 generated OMP should be ignored: {:?}",
+            report.notes
+        );
 
         // v1 legacy kiseki-terminal prompt config must also be ignored.
-        let v1_omp = dir.path().join(".config/kiseki-terminal/themes/nerv-eva/prompt.omp.json");
-        platform
-            .write_preserving_symlinks(&v1_omp, b"{}")
-            .unwrap();
+        let v1_omp = dir
+            .path()
+            .join(".config/kiseki-terminal/themes/nerv-eva/prompt.omp.json");
+        platform.write_preserving_symlinks(&v1_omp, b"{}").unwrap();
         platform.set_env("POSH_THEME", &v1_omp.to_string_lossy());
-        let report = PromptAdapter.detect(&EnvContext::local(), &platform).unwrap();
-        assert!(report.notes.is_empty(), "v1 OMP should be ignored: {:?}", report.notes);
+        let report = PromptAdapter
+            .detect(&EnvContext::local(), &platform)
+            .unwrap();
+        assert!(
+            report.notes.is_empty(),
+            "v1 OMP should be ignored: {:?}",
+            report.notes
+        );
 
         // A genuinely hand-authored user config is still detected.
         let user_omp = dir.path().join("my-custom.omp.json");
@@ -476,7 +499,9 @@ mod tests {
             .write_preserving_symlinks(&user_omp, b"{}")
             .unwrap();
         platform.set_env("POSH_THEME", &user_omp.to_string_lossy());
-        let report = PromptAdapter.detect(&EnvContext::local(), &platform).unwrap();
+        let report = PromptAdapter
+            .detect(&EnvContext::local(), &platform)
+            .unwrap();
         assert_eq!(report.notes.len(), 1);
         assert!(report.notes[0].contains("my-custom.omp.json"));
     }

@@ -98,7 +98,8 @@ impl WtBaseline {
             multiple => serde_json::to_string_pretty(multiple),
         }
         .map_err(|error| KisekiError::Json(error.to_string()))?;
-        let outcome = platform.write_preserving_symlinks(path, format!("{encoded}\n").as_bytes())?;
+        let outcome =
+            platform.write_preserving_symlinks(path, format!("{encoded}\n").as_bytes())?;
         if !outcome.is_written() {
             return Err(KisekiError::State(format!(
                 "cannot save Windows Terminal baseline at {}",
@@ -215,7 +216,9 @@ impl Adapter for WindowsTerminalAdapter {
             notes.push("no Windows Terminal settings.json found".to_string());
         }
         Ok(DetectionReport {
-            installed: ambiguous || path_kind != PathKind::Missing || env.terminal_is("windows-terminal"),
+            installed: ambiguous
+                || path_kind != PathKind::Missing
+                || env.terminal_is("windows-terminal"),
             version: None,
             config_path,
             path_kind,
@@ -329,22 +332,34 @@ impl Adapter for WindowsTerminalAdapter {
 
     fn validate(&self, plan: &AdapterPlan, platform: &dyn Platform) -> Result<ValidationReport> {
         let mut report = ValidationReport::ok();
-        for diagnostic in plan.diagnostics.iter().filter(|diagnostic| diagnostic.is_fatal()) {
+        for diagnostic in plan
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.is_fatal())
+        {
             report.push(diagnostic.clone());
         }
-        let Some(payload) = plan.operations.iter().find_map(|operation| match operation {
-            FileOperation::PatchWindowsTerminal { payload, .. } => Some(payload),
-            _ => None,
-        }) else {
+        let Some(payload) = plan
+            .operations
+            .iter()
+            .find_map(|operation| match operation {
+                FileOperation::PatchWindowsTerminal { payload, .. } => Some(payload),
+                _ => None,
+            })
+        else {
             return Ok(report);
         };
         for diagnostic in payload.lint() {
             report.push(diagnostic);
         }
-        let Some(target) = plan.operations.iter().find_map(|operation| match operation {
-            FileOperation::PatchWindowsTerminal { target, .. } => Some(target),
-            _ => None,
-        }) else {
+        let Some(target) = plan
+            .operations
+            .iter()
+            .find_map(|operation| match operation {
+                FileOperation::PatchWindowsTerminal { target, .. } => Some(target),
+                _ => None,
+            })
+        else {
             return Ok(report);
         };
         let Some(original) = platform.read_to_string(target)? else {
@@ -405,17 +420,28 @@ impl Adapter for WindowsTerminalAdapter {
 const AMBIGUOUS_CHANNEL: &str = "cannot identify the Windows Terminal channel; set KISEKI_WT_SETTINGS to the intended settings.json";
 
 /// `Err` means the current session cannot be matched to a settings file.
-pub fn resolve_wt_settings(platform: &dyn Platform) -> std::result::Result<Option<PathBuf>, &'static str> {
-    if let Some(path) = platform.env_var("KISEKI_WT_SETTINGS").filter(|v| !v.is_empty()) {
+pub fn resolve_wt_settings(
+    platform: &dyn Platform,
+) -> std::result::Result<Option<PathBuf>, &'static str> {
+    if let Some(path) = platform
+        .env_var("KISEKI_WT_SETTINGS")
+        .filter(|v| !v.is_empty())
+    {
         return Ok(Some(path.into()));
     }
     if platform.os() != OsKind::Windows {
         return Ok(None);
     }
-    if let Some(dir) = platform.env_var("WT_SETTINGS_DIR").filter(|v| !v.is_empty()) {
+    if let Some(dir) = platform
+        .env_var("WT_SETTINGS_DIR")
+        .filter(|v| !v.is_empty())
+    {
         return Ok(Some(PathBuf::from(dir).join("settings.json")));
     }
-    let local = platform.env_var("LOCALAPPDATA").filter(|dir| !dir.is_empty()).map(PathBuf::from);
+    let local = platform
+        .env_var("LOCALAPPDATA")
+        .filter(|dir| !dir.is_empty())
+        .map(PathBuf::from);
     // An integrated IDE terminal launched from Windows Terminal (e.g. `code .`
     // from WT) inherits `WT_SESSION` even though its console is owned by the IDE,
     // not Windows Terminal. Don't mistake an inherited `WT_SESSION` for an
@@ -430,10 +456,18 @@ pub fn resolve_wt_settings(platform: &dyn Platform) -> std::result::Result<Optio
         || platform.env_var("ZED_TERM").is_some();
     let active = platform.env_var("WT_SESSION").is_some() && !in_embedded_ide;
     let Some(local) = local else {
-        return if active { Err(AMBIGUOUS_CHANNEL) } else { Ok(None) };
+        return if active {
+            Err(AMBIGUOUS_CHANNEL)
+        } else {
+            Ok(None)
+        };
     };
     let package_settings = |family: &str| {
-        local.join("Packages").join(family).join("LocalState").join("settings.json")
+        local
+            .join("Packages")
+            .join(family)
+            .join("LocalState")
+            .join("settings.json")
     };
     if let Some(family) = platform.windows_terminal_package_family() {
         return Ok(Some(package_settings(&family)));
@@ -442,13 +476,11 @@ pub fn resolve_wt_settings(platform: &dyn Platform) -> std::result::Result<Optio
     let preview = package_settings("Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe");
     let canary = package_settings("Microsoft.WindowsTerminalCanary_8wekyb3d8bbwe");
     let unpackaged = local.join("Microsoft/Windows Terminal/settings.json");
-    let candidates = [
-        stable.clone(),
-        preview,
-        canary,
-        unpackaged.clone(),
-    ];
-    let existing: Vec<_> = candidates.into_iter().filter(|path| platform.exists(path)).collect();
+    let candidates = [stable.clone(), preview, canary, unpackaged.clone()];
+    let existing: Vec<_> = candidates
+        .into_iter()
+        .filter(|path| platform.exists(path))
+        .collect();
     if active {
         // An unpackaged/Scoop/GitHub-zip WT session has no Appx package family,
         // so its settings live under `%LOCALAPPDATA%\Microsoft\Windows Terminal`.
@@ -483,7 +515,10 @@ fn parse_value(settings: &str) -> Result<Value> {
 /// Checks the active defaults, independently of installed schemes or per-profile overrides.
 pub fn uses_default_scheme(settings: &str, scheme: &str) -> Result<bool> {
     let value = parse_value(settings)?;
-    Ok(value.pointer("/profiles/defaults/colorScheme").and_then(Value::as_str) == Some(scheme))
+    Ok(value
+        .pointer("/profiles/defaults/colorScheme")
+        .and_then(Value::as_str)
+        == Some(scheme))
 }
 
 fn to_cst(value: &Value) -> CstInputValue {
@@ -601,13 +636,15 @@ fn remove_leaf(object: &CstObject, key: &str) -> bool {
 /// Object-valued managed keys (`font`, `unfocusedAppearance`) are patched leaf
 /// by leaf so user siblings such as `font.features` and their comments survive.
 pub fn patch_settings(original: &str, payload: &WtVisualPayload) -> Result<String> {
-    let root = CstRootNode::parse(original, &parse_options())
-        .map_err(|error| KisekiError::adapter("windows-terminal", format!("settings.json: {error}")))?;
+    let root = CstRootNode::parse(original, &parse_options()).map_err(|error| {
+        KisekiError::adapter("windows-terminal", format!("settings.json: {error}"))
+    })?;
     let object = object_root(&root)?;
 
     // Validate every payload key before touching a single byte.
     for (key, value) in &payload.defaults {
-        if FORBIDDEN_KEYS.contains(&key.as_str()) || !MANAGED_DEFAULTS_KEYS.contains(&key.as_str()) {
+        if FORBIDDEN_KEYS.contains(&key.as_str()) || !MANAGED_DEFAULTS_KEYS.contains(&key.as_str())
+        {
             return Err(KisekiError::adapter(
                 "windows-terminal",
                 format!("payload key `{key}` is not in the managed whitelist"),
@@ -651,7 +688,9 @@ pub fn patch_settings(original: &str, payload: &WtVisualPayload) -> Result<Strin
                 let Some(object) = property.object_value() else {
                     return Err(KisekiError::adapter(
                         "windows-terminal",
-                        format!("`{parent}` exists but is not an object; refusing to replace user data"),
+                        format!(
+                            "`{parent}` exists but is not an object; refusing to replace user data"
+                        ),
                     ));
                 };
                 Some(object)
@@ -727,11 +766,7 @@ pub fn patch_settings(original: &str, payload: &WtVisualPayload) -> Result<Strin
 }
 
 /// Captures the pre-patch values of every managed leaf.
-pub fn capture_baseline(
-    settings: &str,
-    source: &Path,
-    created_at: &str,
-) -> WtBaseline {
+pub fn capture_baseline(settings: &str, source: &Path, created_at: &str) -> WtBaseline {
     let value = parse_value(settings).unwrap_or(Value::Null);
     let defaults = value
         .get("profiles")
@@ -789,17 +824,24 @@ pub fn capture_baseline(
 
 /// Restores every managed leaf to its baseline value.
 pub fn restore_settings(original: &str, baseline: &WtBaseline) -> Result<String> {
-    let root = CstRootNode::parse(original, &parse_options())
-        .map_err(|error| KisekiError::adapter("windows-terminal", format!("settings.json: {error}")))?;
+    let root = CstRootNode::parse(original, &parse_options()).map_err(|error| {
+        KisekiError::adapter("windows-terminal", format!("settings.json: {error}"))
+    })?;
     let object = object_root(&root)?;
 
     restore_owned_array(&object, "schemes", &baseline.schemes)?;
     remove_owned_array_entries(&object, "schemes", AGENT_SCHEME_PREFIX);
     restore_owned_array(&object, "themes", &baseline.themes)?;
 
-    if let Some(profiles) = object.get("profiles").and_then(|property| property.object_value()) {
+    if let Some(profiles) = object
+        .get("profiles")
+        .and_then(|property| property.object_value())
+    {
         remove_profile_by_guid(&profiles, AGENT_PROFILE_GUID);
-        if let Some(defaults) = profiles.get("defaults").and_then(|property| property.object_value()) {
+        if let Some(defaults) = profiles
+            .get("defaults")
+            .and_then(|property| property.object_value())
+        {
             // --- 1. Leaf-managed objects ---------------------------------
             for (parent, leaves) in MANAGED_NESTED_KEYS {
                 // A profile transform (`accessibility`, static, ...) can remove
@@ -811,7 +853,10 @@ pub fn restore_settings(original: &str, baseline: &WtBaseline) -> Result<String>
                         Some(Some(_))
                     )
                 });
-                let child = match defaults.get(parent).and_then(|property| property.object_value()) {
+                let child = match defaults
+                    .get(parent)
+                    .and_then(|property| property.object_value())
+                {
                     Some(child) => Some(child),
                     None if has_baseline_leaf => Some(child_object(&defaults, parent)?),
                     None => None,
@@ -867,7 +912,10 @@ pub fn restore_settings(original: &str, baseline: &WtBaseline) -> Result<String>
         }
     }
 
-    match (&baseline.top_level_use_mica_present, &baseline.top_level_use_mica) {
+    match (
+        &baseline.top_level_use_mica_present,
+        &baseline.top_level_use_mica,
+    ) {
         (true, Some(use_mica)) => {
             if let Some(property) = object.get("useMica") {
                 property.set_value(to_cst(use_mica));
@@ -1068,7 +1116,7 @@ pub const fn markers() -> (&'static str, &'static str) {
 mod tests {
     use super::*;
     use kiseki_compiler::windows_terminal::build;
-    use kiseki_schema::{ThemePack, ResolvedTheme};
+    use kiseki_schema::{ResolvedTheme, ThemePack};
     use kiseki_types::RenderingProfile;
 
     const SETTINGS: &str = r##"{
@@ -1103,8 +1151,10 @@ mod tests {
 
     fn payload() -> WtVisualPayload {
         let pack = ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         };
         let theme = ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
         build(
@@ -1136,7 +1186,8 @@ mod tests {
         assert!(patched.contains("\"colorScheme\": \"Kiseki: NERV UNIT-02\""));
         assert!(patched.contains("\"theme\": \"Kiseki: NERV UNIT-02\""));
         assert!(patched.contains("\"cursorShape\": \"filledBox\""));
-        assert!(patched.contains("\"experimental.pixelShaderPath\": \"/data/generated/shaders/active.hlsl\""));
+        assert!(patched
+            .contains("\"experimental.pixelShaderPath\": \"/data/generated/shaders/active.hlsl\""));
         // Still valid JSONC.
         parse_value(&patched).unwrap();
     }
@@ -1188,8 +1239,14 @@ mod tests {
     fn patch_is_idempotent_for_owned_entries() {
         let once = patch_settings(SETTINGS, &payload()).unwrap();
         let twice = patch_settings(&once, &payload()).unwrap();
-        assert_eq!(once.matches("\"name\": \"Kiseki: NERV UNIT-02\"").count(), 2);
-        assert_eq!(twice.matches("\"name\": \"Kiseki: NERV UNIT-02\"").count(), 2);
+        assert_eq!(
+            once.matches("\"name\": \"Kiseki: NERV UNIT-02\"").count(),
+            2
+        );
+        assert_eq!(
+            twice.matches("\"name\": \"Kiseki: NERV UNIT-02\"").count(),
+            2
+        );
         assert!(twice.contains("// Managed by hand"));
     }
 
@@ -1209,13 +1266,20 @@ mod tests {
 
     #[test]
     fn baseline_restore_reverts_exactly() {
-        let baseline = capture_baseline(SETTINGS, Path::new("/tmp/settings.json"), "2026-11-26T09:15:00Z");
+        let baseline = capture_baseline(
+            SETTINGS,
+            Path::new("/tmp/settings.json"),
+            "2026-11-26T09:15:00Z",
+        );
         let patched = patch_settings(SETTINGS, &payload()).unwrap();
         let restored = restore_settings(&patched, &baseline).unwrap();
 
         let original_value = parse_value(SETTINGS).unwrap();
         let restored_value = parse_value(&restored).unwrap();
-        assert_eq!(restored_value["profiles"]["defaults"], original_value["profiles"]["defaults"]);
+        assert_eq!(
+            restored_value["profiles"]["defaults"],
+            original_value["profiles"]["defaults"]
+        );
         assert_eq!(restored_value["theme"], original_value["theme"]);
         assert_eq!(restored_value.get("useMica"), original_value.get("useMica"));
         // Only the user's own scheme remains.
@@ -1235,13 +1299,18 @@ mod tests {
         assert!(baseline.schemes.is_empty());
         // Object-valued keys are captured per managed leaf.
         assert!(baseline.defaults.contains_key("font.face"));
-        assert!(baseline.defaults.contains_key("unfocusedAppearance.opacity"));
+        assert!(baseline
+            .defaults
+            .contains_key("unfocusedAppearance.opacity"));
     }
 
     #[test]
     fn patch_refuses_a_non_object_root() {
         let error = patch_settings("[1, 2, 3]", &payload()).unwrap_err();
-        assert!(error.to_string().contains("root must be a JSON object"), "{error}");
+        assert!(
+            error.to_string().contains("root must be a JSON object"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1253,11 +1322,15 @@ mod tests {
     #[test]
     fn patch_rejects_unmanaged_payload_keys() {
         let mut payload = payload();
-        payload
-            .defaults
-            .insert("scrollbarState".to_string(), Value::String("hidden".to_string()));
+        payload.defaults.insert(
+            "scrollbarState".to_string(),
+            Value::String("hidden".to_string()),
+        );
         let error = patch_settings(SETTINGS, &payload).unwrap_err();
-        assert!(error.to_string().contains("not in the managed whitelist"), "{error}");
+        assert!(
+            error.to_string().contains("not in the managed whitelist"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -1289,7 +1362,10 @@ mod tests {
             "experimental.pixelShaderImagePath",
             "unfocusedAppearance",
         ] {
-            assert!(defaults.get(key).is_none(), "{key} must be removed: {defaults}");
+            assert!(
+                defaults.get(key).is_none(),
+                "{key} must be removed: {defaults}"
+            );
         }
         // Managed keys that are still present survive.
         assert_eq!(defaults["colorScheme"], "Kiseki: NERV UNIT-02");
@@ -1329,7 +1405,10 @@ mod tests {
         // Siblings and their comments survive untouched.
         assert_eq!(defaults["font"]["features"]["calt"], true);
         assert_eq!(defaults["font"]["axes"]["wght"], 450);
-        assert!(patched.contains("// feature settings must survive"), "{patched}");
+        assert!(
+            patched.contains("// feature settings must survive"),
+            "{patched}"
+        );
         assert!(patched.contains("// my font tweaks"), "{patched}");
         assert_eq!(defaults["unfocusedAppearance"]["opacity"], 88);
         assert_eq!(defaults["unfocusedAppearance"]["cursorShape"], "outline");
@@ -1346,7 +1425,10 @@ mod tests {
         assert_eq!(defaults["font"]["features"]["calt"], true);
         assert_eq!(defaults["unfocusedAppearance"]["opacity"], 40);
         assert_eq!(defaults["unfocusedAppearance"]["cursorShape"], "outline");
-        assert!(restored.contains("// feature settings must survive"), "{restored}");
+        assert!(
+            restored.contains("// feature settings must survive"),
+            "{restored}"
+        );
     }
 
     #[test]
@@ -1379,7 +1461,10 @@ mod tests {
         // the parent object no longer exists.
         let restored = restore_settings(&patched, &baseline).unwrap();
         let value = parse_value(&restored).unwrap();
-        assert_eq!(value["profiles"]["defaults"]["unfocusedAppearance"]["opacity"], 40);
+        assert_eq!(
+            value["profiles"]["defaults"]["unfocusedAppearance"]["opacity"],
+            40
+        );
         assert_eq!(
             baseline.defaults.get("unfocusedAppearance.opacity"),
             Some(&Some(Value::from(40)))
@@ -1394,15 +1479,23 @@ mod tests {
         lean.defaults.remove("unfocusedAppearance");
         let lean = patch_settings(&patched, &lean).unwrap();
         let value = parse_value(&lean).unwrap();
-        assert!(value["profiles"]["defaults"].get("unfocusedAppearance").is_none());
+        assert!(value["profiles"]["defaults"]
+            .get("unfocusedAppearance")
+            .is_none());
         // The font object is still managed, so it stays.
         assert!(value["profiles"]["defaults"].get("font").is_some());
 
         let baseline = capture_baseline(settings, Path::new("/tmp/settings.json"), "now");
         let restored = restore_settings(&lean, &baseline).unwrap();
         let value = parse_value(&restored).unwrap();
-        assert!(value["profiles"]["defaults"].get("font").is_none(), "{value}");
-        assert_eq!(value["profiles"]["defaults"], Value::Object(Default::default()));
+        assert!(
+            value["profiles"]["defaults"].get("font").is_none(),
+            "{value}"
+        );
+        assert_eq!(
+            value["profiles"]["defaults"],
+            Value::Object(Default::default())
+        );
     }
 
     #[test]
@@ -1413,9 +1506,15 @@ mod tests {
             baseline.defaults.get("font.face"),
             Some(&Some(Value::String("Cascadia Code".to_string())))
         );
-        assert_eq!(baseline.defaults.get("font.size"), Some(&Some(Value::from(12))));
+        assert_eq!(
+            baseline.defaults.get("font.size"),
+            Some(&Some(Value::from(12)))
+        );
         assert_eq!(baseline.defaults.get("font.weight"), Some(&None));
-        assert_eq!(baseline.defaults.get("unfocusedAppearance.opacity"), Some(&None));
+        assert_eq!(
+            baseline.defaults.get("unfocusedAppearance.opacity"),
+            Some(&None)
+        );
         assert!(!baseline.defaults.contains_key("font"));
     }
 
@@ -1446,37 +1545,82 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let platform = kiseki_platform::MockPlatform::new(dir.path());
         let settings = dir.path().join("settings.json");
-        platform.write_preserving_symlinks(&settings, SETTINGS.as_bytes()).unwrap();
+        platform
+            .write_preserving_symlinks(&settings, SETTINGS.as_bytes())
+            .unwrap();
         platform.set_env("KISEKI_WT_SETTINGS", &settings.to_string_lossy());
         let detection = WindowsTerminalAdapter
             .detect(&EnvContext::local(), &platform)
             .unwrap();
         assert!(detection.installed);
         assert_eq!(detection.path_kind, PathKind::Regular);
-        assert!(detection.notes.iter().any(|note| note.contains("PowerShell")));
+        assert!(detection
+            .notes
+            .iter()
+            .any(|note| note.contains("PowerShell")));
     }
 
     #[test]
     fn windows_terminal_uses_active_channel_or_requires_a_choice() {
         let dir = tempfile::tempdir().unwrap();
         let platform = kiseki_platform::MockPlatform::new(dir.path());
-        platform.set_os(OsKind::Windows).set_env("LOCALAPPDATA", dir.path().to_str().unwrap());
-        let stable = dir.path().join("Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json");
-        let preview = dir.path().join("Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json");
+        platform
+            .set_os(OsKind::Windows)
+            .set_env("LOCALAPPDATA", dir.path().to_str().unwrap());
+        let stable = dir
+            .path()
+            .join("Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json");
+        let preview = dir.path().join(
+            "Packages/Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe/LocalState/settings.json",
+        );
         platform.write_preserving_symlinks(&stable, b"{}").unwrap();
-        assert_eq!(wt_settings_path(&platform).as_deref(), Some(stable.as_path()));
+        assert_eq!(
+            wt_settings_path(&platform).as_deref(),
+            Some(stable.as_path())
+        );
         platform.set_env("WT_SESSION", "test-session");
-        assert_eq!(wt_settings_path(&platform), None, "a portable session must not modify the sole installed Store channel");
+        assert_eq!(
+            wt_settings_path(&platform),
+            None,
+            "a portable session must not modify the sole installed Store channel"
+        );
         platform.write_preserving_symlinks(&preview, b"{}").unwrap();
-        assert_eq!(wt_settings_path(&platform), None, "ambiguous hosts need an explicit path");
-        let report = WindowsTerminalAdapter.detect(&EnvContext::local(), &platform).unwrap();
-        assert!(report.installed && report.notes.iter().any(|note| note.contains("KISEKI_WT_SETTINGS")));
-        platform.set_env("WT_TEST_PACKAGE_FAMILY", "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe");
-        assert_eq!(wt_settings_path(&platform).as_deref(), Some(preview.as_path()));
-        platform.set_env("WT_SETTINGS_DIR", stable.parent().unwrap().to_str().unwrap());
-        assert_eq!(wt_settings_path(&platform).as_deref(), Some(stable.as_path()));
+        assert_eq!(
+            wt_settings_path(&platform),
+            None,
+            "ambiguous hosts need an explicit path"
+        );
+        let report = WindowsTerminalAdapter
+            .detect(&EnvContext::local(), &platform)
+            .unwrap();
+        assert!(
+            report.installed
+                && report
+                    .notes
+                    .iter()
+                    .any(|note| note.contains("KISEKI_WT_SETTINGS"))
+        );
+        platform.set_env(
+            "WT_TEST_PACKAGE_FAMILY",
+            "Microsoft.WindowsTerminalPreview_8wekyb3d8bbwe",
+        );
+        assert_eq!(
+            wt_settings_path(&platform).as_deref(),
+            Some(preview.as_path())
+        );
+        platform.set_env(
+            "WT_SETTINGS_DIR",
+            stable.parent().unwrap().to_str().unwrap(),
+        );
+        assert_eq!(
+            wt_settings_path(&platform).as_deref(),
+            Some(stable.as_path())
+        );
         platform.set_env("KISEKI_WT_SETTINGS", preview.to_str().unwrap());
-        assert_eq!(wt_settings_path(&platform).as_deref(), Some(preview.as_path()));
+        assert_eq!(
+            wt_settings_path(&platform).as_deref(),
+            Some(preview.as_path())
+        );
     }
 
     #[test]
@@ -1510,7 +1654,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let platform = kiseki_platform::MockPlatform::new(dir.path());
         let settings = dir.path().join("settings.json");
-        platform.write_preserving_symlinks(&settings, SETTINGS.as_bytes()).unwrap();
+        platform
+            .write_preserving_symlinks(&settings, SETTINGS.as_bytes())
+            .unwrap();
         let mut plan = AdapterPlan::new("windows-terminal");
         plan.push(FileOperation::PatchWindowsTerminal {
             target: settings,

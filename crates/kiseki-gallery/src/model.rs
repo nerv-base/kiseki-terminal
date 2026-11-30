@@ -457,7 +457,11 @@ pub fn filter_and_sort<'a>(
                 return false;
             }
             if let Some(agent) = tuned_needle.as_deref() {
-                if !theme.tuned_for.iter().any(|t| t.eq_ignore_ascii_case(agent)) {
+                if !theme
+                    .tuned_for
+                    .iter()
+                    .any(|t| t.eq_ignore_ascii_case(agent))
+                {
                     return false;
                 }
             }
@@ -475,19 +479,13 @@ pub fn filter_and_sort<'a>(
             if let Some(q) = needle.as_deref() {
                 let in_id = theme.id.to_lowercase().contains(q)
                     || theme.canonical_id().to_lowercase().contains(q);
-                let in_name = theme.name.to_lowercase().contains(q)
-                    || theme.name_i18n.contains_lowercased(q);
+                let in_name =
+                    theme.name.to_lowercase().contains(q) || theme.name_i18n.contains_lowercased(q);
                 let in_sub = theme.subtitle.to_lowercase().contains(q);
                 let in_desc = theme.description.contains_lowercased(q);
                 let in_repo = theme.repo.to_lowercase().contains(q);
-                let in_tags = theme
-                    .tags
-                    .iter()
-                    .any(|t| t.to_lowercase().contains(q));
-                let in_tuned = theme
-                    .tuned_for
-                    .iter()
-                    .any(|t| t.to_lowercase().contains(q));
+                let in_tags = theme.tags.iter().any(|t| t.to_lowercase().contains(q));
+                let in_tuned = theme.tuned_for.iter().any(|t| t.to_lowercase().contains(q));
                 let in_authors = theme
                     .authors
                     .iter()
@@ -823,11 +821,7 @@ impl OriginRegistry {
         Ok(())
     }
 
-    pub fn record(
-        platform: &dyn Platform,
-        paths: &KisekiPaths,
-        origin: ThemeOrigin,
-    ) -> Result<()> {
+    pub fn record(platform: &dyn Platform, paths: &KisekiPaths, origin: ThemeOrigin) -> Result<()> {
         let mut reg = Self::load(platform, paths)?;
         reg.themes.insert(origin.id.clone(), origin);
         reg.save(platform, paths)

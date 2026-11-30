@@ -40,15 +40,17 @@ impl Adapter for GhosttyAdapter {
             .map(|path| platform.inspect(path))
             .unwrap_or(PathKind::Missing);
         let binary = ghostty::find_binary(platform);
-        let installed = binary.is_some()
-            || path_kind != PathKind::Missing
-            || env.terminal_is("ghostty");
+        let installed =
+            binary.is_some() || path_kind != PathKind::Missing || env.terminal_is("ghostty");
         let mut notes = Vec::new();
         if binary.is_none() {
             notes.push("ghostty binary not found on PATH or /Applications/Ghostty.app; generated config is not validated by the host".to_string());
         }
         if path_kind == PathKind::Missing {
-            notes.push("no Ghostty config file found; generated config is available for manual include".to_string());
+            notes.push(
+                "no Ghostty config file found; generated config is available for manual include"
+                    .to_string(),
+            );
         }
         Ok(DetectionReport {
             installed,
@@ -166,7 +168,11 @@ impl Adapter for GhosttyAdapter {
 
     fn validate(&self, plan: &AdapterPlan, _platform: &dyn Platform) -> Result<ValidationReport> {
         let mut report = ValidationReport::ok();
-        for diagnostic in plan.diagnostics.iter().filter(|diagnostic| diagnostic.is_fatal()) {
+        for diagnostic in plan
+            .diagnostics
+            .iter()
+            .filter(|diagnostic| diagnostic.is_fatal())
+        {
             report.push(diagnostic.clone());
         }
         for (path, content) in plan.generated_writes() {
@@ -221,7 +227,7 @@ mod tests {
     use crate::PlanOptions;
     use kiseki_compiler::{compile, CompileInput, CompileOptions};
     use kiseki_platform::MockPlatform;
-    use kiseki_schema::{ThemePack, ResolvedTheme};
+    use kiseki_schema::{ResolvedTheme, ThemePack};
     use kiseki_types::RenderingProfile;
     use std::path::PathBuf;
 
@@ -230,8 +236,10 @@ mod tests {
 
     fn theme() -> ResolvedTheme {
         let pack = ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         };
         ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced)
     }
@@ -260,7 +268,10 @@ mod tests {
         let detection = adapter.detect(&EnvContext::local(), &platform).unwrap();
         assert!(!detection.installed);
         assert_eq!(detection.path_kind, PathKind::Missing);
-        assert!(detection.notes.iter().any(|note| note.contains("no Ghostty config")));
+        assert!(detection
+            .notes
+            .iter()
+            .any(|note| note.contains("no Ghostty config")));
     }
 
     #[test]
@@ -268,7 +279,9 @@ mod tests {
         let (dir, platform) = platform();
         let config = dir.path().join("ghostty").join("config");
         platform.create_dir_all(config.parent().unwrap()).unwrap();
-        platform.write_preserving_symlinks(&config, b"font-size = 12\n").unwrap();
+        platform
+            .write_preserving_symlinks(&config, b"font-size = 12\n")
+            .unwrap();
         platform.set_env("KISEKI_GHOSTTY_CONFIG", &config.to_string_lossy());
         platform.set_env("KISEKI_TERMINAL", "ghostty");
         let env = EnvContext {
@@ -287,7 +300,9 @@ mod tests {
         let (dir, platform) = platform();
         let config = dir.path().join("ghostty").join("config");
         platform.create_dir_all(config.parent().unwrap()).unwrap();
-        platform.write_preserving_symlinks(&config, b"# user config\nfont-size = 12\n").unwrap();
+        platform
+            .write_preserving_symlinks(&config, b"# user config\nfont-size = 12\n")
+            .unwrap();
         let detection = DetectionReport {
             installed: true,
             version: None,
@@ -325,9 +340,16 @@ mod tests {
             })
             .expect("anchor");
         assert!(anchor.0.starts_with("config-file = ?"));
-        assert!(anchor.0.replace('\\', "/").ends_with("generated/ghostty.conf"));
+        assert!(anchor
+            .0
+            .replace('\\', "/")
+            .ends_with("generated/ghostty.conf"));
         assert_eq!(anchor.1, &config);
-        let generated = plan.generated_writes().find(|(path, _)| *path == "ghostty.conf").unwrap().1;
+        let generated = plan
+            .generated_writes()
+            .find(|(path, _)| *path == "ghostty.conf")
+            .unwrap()
+            .1;
         assert!(!generated.contains("shell-integration"));
         assert!(!generated.contains("keybind"));
         assert!(plan.host_writes().count() == 1);
@@ -337,7 +359,9 @@ mod tests {
     fn read_only_symlink_downgrades_to_render_only() {
         let (dir, platform) = platform();
         let target = dir.path().join("nix-store-ghostty");
-        platform.write_preserving_symlinks(&target, b"config\n").unwrap();
+        platform
+            .write_preserving_symlinks(&target, b"config\n")
+            .unwrap();
         let mut permissions = std::fs::metadata(&target).unwrap().permissions();
         permissions.set_readonly(true);
         std::fs::set_permissions(&target, permissions).unwrap();
@@ -383,7 +407,9 @@ mod tests {
     fn ssh_sessions_never_write_host_config() {
         let (dir, platform) = platform();
         let config = dir.path().join("config");
-        platform.write_preserving_symlinks(&config, b"font-size = 12\n").unwrap();
+        platform
+            .write_preserving_symlinks(&config, b"font-size = 12\n")
+            .unwrap();
         let detection = DetectionReport {
             installed: true,
             version: None,
@@ -428,7 +454,10 @@ mod tests {
             notes: Vec::new(),
         };
         let plan = GhosttyAdapter
-            .plan_unhook(&detection, &kiseki_platform::KisekiPaths::new("/c", "/k", "/d"))
+            .plan_unhook(
+                &detection,
+                &kiseki_platform::KisekiPaths::new("/c", "/k", "/d"),
+            )
             .unwrap();
         assert_eq!(plan.operations.len(), 1);
         assert!(matches!(

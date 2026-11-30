@@ -260,7 +260,8 @@ mod tests {
             let diagnostics = check_shader_parity(&theme, glsl, hlsl);
             let live = crate::hlsl::compile_hlsl_for(&theme, hlsl);
             assert!(
-                live.source.contains("imgUV = kiseki_wallpaper_uv(uv, texSize, imgSize,"),
+                live.source
+                    .contains("imgUV = kiseki_wallpaper_uv(uv, texSize, imgSize,"),
                 "{id} bypasses the theme wallpaper geometry"
             );
             assert!(
@@ -291,8 +292,14 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
 "#;
         let diagnostics = check_shader_parity(&theme, glsl, hlsl);
         let codes: Vec<&str> = diagnostics.iter().map(|d| d.code.as_str()).collect();
-        assert!(codes.contains(&"shader.parity.param-missing-hlsl"), "{codes:?}");
-        assert!(codes.contains(&"shader.parity.symbol-missing-hlsl"), "{codes:?}");
+        assert!(
+            codes.contains(&"shader.parity.param-missing-hlsl"),
+            "{codes:?}"
+        );
+        assert!(
+            codes.contains(&"shader.parity.symbol-missing-hlsl"),
+            "{codes:?}"
+        );
     }
 
     #[test]
@@ -316,7 +323,9 @@ float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {
 "#;
         let diagnostics = check_shader_parity(&theme, glsl, hlsl);
         assert!(
-            diagnostics.iter().any(|d| d.code == "shader.parity.y-flip-mismatch"),
+            diagnostics
+                .iter()
+                .any(|d| d.code == "shader.parity.y-flip-mismatch"),
             "{diagnostics:#?}"
         );
     }

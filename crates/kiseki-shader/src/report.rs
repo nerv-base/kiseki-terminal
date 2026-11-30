@@ -77,7 +77,9 @@ impl ShaderReport {
 
     /// Findings at a specific severity.
     pub fn with_severity(&self, severity: DiagnosticSeverity) -> impl Iterator<Item = &Diagnostic> {
-        self.diagnostics.iter().filter(move |d| d.severity == severity)
+        self.diagnostics
+            .iter()
+            .filter(move |d| d.severity == severity)
     }
 
     /// One-line human summary used by `kiseki theme validate`.
@@ -85,7 +87,11 @@ impl ShaderReport {
         if self.is_ok() {
             format!(
                 "{} {}: ok ({} bytes, {} samples, {} smoothstep)",
-                self.stage, self.profile, self.bytes, self.lint.texture_samples, self.lint.smoothstep_calls
+                self.stage,
+                self.profile,
+                self.bytes,
+                self.lint.texture_samples,
+                self.lint.smoothstep_calls
             )
         } else {
             let errors = self.with_severity(DiagnosticSeverity::Error).count();

@@ -19,7 +19,9 @@ use kiseki_platform::{
 };
 use kiseki_schema::{AgentTokenSurfaceMode, ContrastReport, ResolvedTheme};
 use kiseki_state::{AgentSlotMode, Config, State, UpdateChannel};
-use kiseki_tui::{detect_color_mode, render_mini_cli_logo, rgb_to_ansi256, ThemeSwatch, TuiColorMode};
+use kiseki_tui::{
+    detect_color_mode, render_mini_cli_logo, rgb_to_ansi256, ThemeSwatch, TuiColorMode,
+};
 use kiseki_tx::{DoctorCheckStatus, DoctorReport, RollbackReport, TargetStatus, TransactionReport};
 use kiseki_types::{
     AgentSurfaceMode, Diagnostic, DiagnosticSeverity, EnvContext, Lang, PromptPolicy,
@@ -44,9 +46,7 @@ impl Ui {
     /// Creates a renderer configured for `lang`.
     pub fn with_lang(quiet: bool, lang: Lang) -> Self {
         let detected = detect_color_mode();
-        let color = !quiet
-            && std::io::stdout().is_terminal()
-            && detected != TuiColorMode::Plain;
+        let color = !quiet && std::io::stdout().is_terminal() && detected != TuiColorMode::Plain;
         let color_mode = if color { detected } else { TuiColorMode::Plain };
         Self {
             color,
@@ -268,7 +268,11 @@ impl Ui {
         println!();
         println!(
             "{} {} {} {}  {}",
-            if partial { self.yellow("!") } else { self.green("✓") },
+            if partial {
+                self.yellow("!")
+            } else {
+                self.green("✓")
+            },
             verb,
             self.paint_rgb(swatch.accent, theme.name_for(self.lang), true),
             self.dim(&format!(
@@ -329,7 +333,10 @@ impl Ui {
                 "Dry-run Coding Agent preview (not written)",
             )
         } else {
-            lang.pick("已切换 Coding Agent 主题至", "Switched Coding Agent theme to")
+            lang.pick(
+                "已切换 Coding Agent 主题至",
+                "Switched Coding Agent theme to",
+            )
         };
         println!();
         println!(
@@ -416,7 +423,13 @@ impl Ui {
             let list = configured
                 .filter(|items| !items.is_empty())
                 .map(|items| items.join(", "))
-                .unwrap_or_else(|| lang.pick("无（仅输出 generated/agents/*）", "none (generated/agents/* only)").to_string());
+                .unwrap_or_else(|| {
+                    lang.pick(
+                        "无（仅输出 generated/agents/*）",
+                        "none (generated/agents/* only)",
+                    )
+                    .to_string()
+                });
             let msg = match lang {
                 Lang::Zh => format!("已保存目标 Coding Agent：{list}"),
                 Lang::En => format!("Saved Coding Agent targets: {list}"),
@@ -489,10 +502,7 @@ impl Ui {
                     },
                     None => profile_label_for(state.rendering.profile, lang).to_string(),
                 };
-                self.kv(
-                    lang.pick("渲染档位", "Render Profile"),
-                    &profile_display,
-                );
+                self.kv(lang.pick("渲染档位", "Render Profile"), &profile_display);
                 if let Some(theme) = theme {
                     let supported = self.format_profile_strip(
                         &theme.available_profiles(),
@@ -510,9 +520,7 @@ impl Ui {
                             Lang::Zh => format!("{value:.2} (手动覆盖)"),
                             Lang::En => format!("{value:.2} (override)"),
                         })
-                        .unwrap_or_else(|| {
-                            lang.pick("跟随主题默认", "Theme default").to_string()
-                        }),
+                        .unwrap_or_else(|| lang.pick("跟随主题默认", "Theme default").to_string()),
                 );
                 self.kv(
                     lang.pick("同步版本", "Sync Generation"),
@@ -553,7 +561,9 @@ impl Ui {
                             lang.pick("跟随终端主题", "following terminal"),
                             self.dim(&format!("({agent_id})"))
                         ),
-                        Lang::En => format!("following terminal {}", self.dim(&format!("({agent_id})"))),
+                        Lang::En => {
+                            format!("following terminal {}", self.dim(&format!("({agent_id})")))
+                        }
                     },
                     AgentSlotMode::Independent => {
                         if let Some(resolved) = agent_theme {
@@ -595,11 +605,10 @@ impl Ui {
                         )
                         .to_string(),
                     Some(list) => list.join(", "),
-                    None => self
-                        .dim(lang.pick(
-                            "未配置 — 运行 `kiseki agent targets` 选择",
-                            "not configured — run `kiseki agent targets`",
-                        )),
+                    None => self.dim(lang.pick(
+                        "未配置 — 运行 `kiseki agent targets` 选择",
+                        "not configured — run `kiseki agent targets`",
+                    )),
                 };
                 self.kv(lang.pick("目标 Agent", "Agent Targets"), &targets_line);
                 if config.agent_terminal_profile {
@@ -868,8 +877,16 @@ impl Ui {
         if let Some(prev) = previous {
             if dry_run {
                 let msg = match lang {
-                    Lang::Zh => format!("预览变更（未写入）：更新渠道 {} → {}", prev.as_str(), channel.as_str()),
-                    Lang::En => format!("Dry-run preview (not written): update channel {} → {}", prev.as_str(), channel.as_str()),
+                    Lang::Zh => format!(
+                        "预览变更（未写入）：更新渠道 {} → {}",
+                        prev.as_str(),
+                        channel.as_str()
+                    ),
+                    Lang::En => format!(
+                        "Dry-run preview (not written): update channel {} → {}",
+                        prev.as_str(),
+                        channel.as_str()
+                    ),
                 };
                 self.info(&msg);
             } else if prev == channel {
@@ -881,7 +898,9 @@ impl Ui {
             } else {
                 let msg = match lang {
                     Lang::Zh => format!("更新渠道已切换为 {label}（已保存至 config.toml）"),
-                    Lang::En => format!("Update channel switched to {label} (saved to config.toml)"),
+                    Lang::En => {
+                        format!("Update channel switched to {label} (saved to config.toml)")
+                    }
                 };
                 self.success(&msg);
             }
@@ -897,14 +916,23 @@ impl Ui {
         }
 
         self.header(lang.pick("更新渠道与安装来源", "Update Channel & Install Source"));
-        self.kv(lang.pick("当前版本", "Current Version"), concat!("v", env!("CARGO_PKG_VERSION")));
+        self.kv(
+            lang.pick("当前版本", "Current Version"),
+            concat!("v", env!("CARGO_PKG_VERSION")),
+        );
         self.kv(lang.pick("更新渠道", "Update Channel"), label);
         self.kv(
             lang.pick("自动检查提示", "Auto Check"),
             if auto_update_check {
-                lang.pick("开启（`kiseki update mute` 关闭）", "enabled (`kiseki update mute` to disable)")
+                lang.pick(
+                    "开启（`kiseki update mute` 关闭）",
+                    "enabled (`kiseki update mute` to disable)",
+                )
             } else {
-                lang.pick("关闭（`kiseki update unmute` 开启）", "disabled (`kiseki update unmute` to enable)")
+                lang.pick(
+                    "关闭（`kiseki update unmute` 开启）",
+                    "disabled (`kiseki update unmute` to enable)",
+                )
             },
         );
         self.kv(lang.pick("安装来源", "Install Source"), source.as_str());
@@ -1065,7 +1093,10 @@ impl Ui {
                 padded_id
             };
             let slot_note = if is_active_agent && !is_active_term {
-                format!(" {}", self.accent(lang.pick("(Agent 当前)", "(active agent)")))
+                format!(
+                    " {}",
+                    self.accent(lang.pick("(Agent 当前)", "(active agent)"))
+                )
             } else {
                 String::new()
             };
@@ -1077,7 +1108,10 @@ impl Ui {
             let tuned = if entry.tuned_for.is_empty() {
                 String::new()
             } else {
-                format!("  {}", self.dim(&format!("tuned: {}", entry.tuned_for.join(", "))))
+                format!(
+                    "  {}",
+                    self.dim(&format!("tuned: {}", entry.tuned_for.join(", ")))
+                )
             };
             println!(
                 "      {}  {}{tuned}",
@@ -1224,7 +1258,11 @@ impl Ui {
         let lang = self.lang;
         let manifest = &pack.manifest;
         let swatch = swatch_from_resolved(theme);
-        self.header(&format!("{}  {}", theme.name_for(lang), self.swatch_strip(&swatch)));
+        self.header(&format!(
+            "{}  {}",
+            theme.name_for(lang),
+            self.swatch_strip(&swatch)
+        ));
         if let Some(sub) = manifest.subtitle_for(lang).filter(|s| !s.is_empty()) {
             println!("  {}", self.dim(sub));
             println!();
@@ -1302,10 +1340,7 @@ impl Ui {
             .collect::<Vec<_>>()
             .join(" · ");
         self.kv(lang.pick("包含层级", "Layers"), &layers);
-        self.kv(
-            lang.pick("主题目录", "Directory"),
-            &shorten_home(root),
-        );
+        self.kv(lang.pick("主题目录", "Directory"), &shorten_home(root));
 
         // --- Declared rendering profiles ---
         self.header(lang.pick("渲染档位（本主题支持）", "Render Profiles (Supported)"));
@@ -1479,10 +1514,7 @@ impl Ui {
         let mut diagnostics: Vec<&Diagnostic> = validation.diagnostics.iter().collect();
         diagnostics.sort_by_key(|diagnostic| diagnostic.severity);
         if diagnostics.is_empty() {
-            self.success(lang.pick(
-                "未发现安全或规范问题",
-                "No security or schema issues found",
-            ));
+            self.success(lang.pick("未发现安全或规范问题", "No security or schema issues found"));
         }
         for diagnostic in diagnostics {
             let marker = match diagnostic.severity {
@@ -1500,10 +1532,7 @@ impl Ui {
             }
         }
         if !validation.shader_reports.is_empty() {
-            self.header(lang.pick(
-                "Shader 静态校验（naga）",
-                "Shader Static Validation (naga)",
-            ));
+            self.header(lang.pick("Shader 静态校验（naga）", "Shader Static Validation (naga)"));
             for summary in validation.shader_summaries() {
                 println!("  {} {}", self.green("✓"), summary);
             }
@@ -2185,7 +2214,11 @@ impl Ui {
         let cap_line = match lang {
             Lang::Zh => format!(
                 "壁纸: {} · Shader: {} · WCAG: {}",
-                if theme.capabilities.has_wallpaper { "是" } else { "否" },
+                if theme.capabilities.has_wallpaper {
+                    "是"
+                } else {
+                    "否"
+                },
                 if theme.capabilities.has_shader {
                     theme.capabilities.shader_profiles.join("/")
                 } else {
@@ -2199,7 +2232,11 @@ impl Ui {
             ),
             Lang::En => format!(
                 "Wallpaper: {} · Shader: {} · WCAG: {}",
-                if theme.capabilities.has_wallpaper { "yes" } else { "no" },
+                if theme.capabilities.has_wallpaper {
+                    "yes"
+                } else {
+                    "no"
+                },
                 if theme.capabilities.has_shader {
                     theme.capabilities.shader_profiles.join("/")
                 } else {
@@ -2411,7 +2448,9 @@ pub fn profile_description_for(profile: RenderingProfile, lang: Lang) -> &'stati
         (RenderingProfile::Ultra, Lang::Zh) => "全特效高密粒子与光晕，适合独显/演示",
         (RenderingProfile::Ultra, Lang::En) => "Maximum particle density & bloom for high-end GPUs",
         (RenderingProfile::Accessibility, Lang::Zh) => "禁用壁纸与动画，WCAG AAA 高对比度",
-        (RenderingProfile::Accessibility, Lang::En) => "No wallpaper/motion; WCAG AAA high contrast",
+        (RenderingProfile::Accessibility, Lang::En) => {
+            "No wallpaper/motion; WCAG AAA high contrast"
+        }
     }
 }
 
@@ -2481,7 +2520,9 @@ pub fn surface_mode_label_for(mode: AgentSurfaceMode, lang: Lang) -> &'static st
         (AgentSurfaceMode::Auto, Lang::Zh) => "auto（按主题默认）",
         (AgentSurfaceMode::Auto, Lang::En) => "auto (theme default)",
         (AgentSurfaceMode::Transparent, Lang::Zh) => "transparent（透出终端壁纸与 Shader）",
-        (AgentSurfaceMode::Transparent, Lang::En) => "transparent (show terminal wallpaper & shader)",
+        (AgentSurfaceMode::Transparent, Lang::En) => {
+            "transparent (show terminal wallpaper & shader)"
+        }
         (AgentSurfaceMode::Solid, Lang::Zh) => "solid（实心护眼底色）",
         (AgentSurfaceMode::Solid, Lang::En) => "solid (opaque readability canvas)",
     }
@@ -2746,6 +2787,8 @@ mod tests {
             Lang::Zh
         )
         .contains("Windows Terminal"));
-        assert!(localize_adapter_note("Zsh adapter targets Unix/WSL", Lang::Zh).contains("仅适用于"));
+        assert!(
+            localize_adapter_note("Zsh adapter targets Unix/WSL", Lang::Zh).contains("仅适用于")
+        );
     }
 }

@@ -771,7 +771,10 @@ impl PickerSession {
                 self.action = PickerAction::None;
             }
             PickerTab::Gallery => {
-                if self.visible_gallery_indices().contains(&self.gallery_cursor) {
+                if self
+                    .visible_gallery_indices()
+                    .contains(&self.gallery_cursor)
+                {
                     if let Some(item) = self.current_gallery() {
                         self.action = PickerAction::InstallGallery(item.id.clone());
                         return self.action.clone();
@@ -1100,7 +1103,9 @@ mod tests {
                 has_shader: false,
                 wcag_grade: "AAA".into(),
                 installed: true,
-                thumb_url: Some("https://kisekiterm.dev/gallery/thumbs/bob--snow-lotus-abcdef1.webp".into()),
+                thumb_url: Some(
+                    "https://kisekiterm.dev/gallery/thumbs/bob--snow-lotus-abcdef1.webp".into(),
+                ),
                 swatch: ThemeSwatch::default(),
             },
         ]

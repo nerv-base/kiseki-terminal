@@ -53,33 +53,63 @@ impl DynamicProfile {
                 if owner == "Kiseki" && theme.as_str().is_some_and(|id| !id.is_empty()))
             && COLOR_KEYS.iter().all(|key| profile.contains_key(*key))
             && (0..16).all(|index| profile.contains_key(&format!("Ansi {index} Color")))
-            && profile.iter().all(|(key, value)| generated_setting(key, value))
+            && profile
+                .iter()
+                .all(|(key, value)| generated_setting(key, value))
     }
 }
 
 const COLOR_KEYS: &[&str] = &[
-    "Background Color", "Foreground Color", "Bold Color", "Cursor Color", "Cursor Text Color",
-    "Selection Color", "Selected Text Color", "Link Color",
+    "Background Color",
+    "Foreground Color",
+    "Bold Color",
+    "Cursor Color",
+    "Cursor Text Color",
+    "Selection Color",
+    "Selected Text Color",
+    "Link Color",
 ];
 
 fn generated_setting(key: &str, value: &Value) -> bool {
     match key {
         // These three were checked against the expected slot above.
         "Guid" | "Name" | "Tags" => true,
-        "Dynamic Profile Parent Name" | "Normal Font" | "Background Image Location" => value.is_string(),
+        "Dynamic Profile Parent Name" | "Normal Font" | "Background Image Location" => {
+            value.is_string()
+        }
         "ASCII Ligatures" | "Blur" | "Blinking Cursor" => value.is_boolean(),
-        "Vertical Spacing" | "Transparency" | "Blur Radius" | "Cursor Type" | "Blend"
+        "Vertical Spacing"
+        | "Transparency"
+        | "Blur Radius"
+        | "Cursor Type"
+        | "Blend"
         | "Background Image Mode" => value.is_number(),
         _ => {
-            let ansi = key.strip_prefix("Ansi ").and_then(|key| key.strip_suffix(" Color"));
-            let is_ansi = ansi.is_some_and(|s| matches!(s.parse::<u8>(), Ok(i) if i < 16 && i.to_string() == s));
+            let ansi = key
+                .strip_prefix("Ansi ")
+                .and_then(|key| key.strip_suffix(" Color"));
+            let is_ansi = ansi
+                .is_some_and(|s| matches!(s.parse::<u8>(), Ok(i) if i < 16 && i.to_string() == s));
             if !is_ansi && !COLOR_KEYS.contains(&key) {
                 return false;
             }
-            let Some(color) = value.as_object() else { return false };
-            color.len() == 5 && color.get("Color Space").and_then(Value::as_str) == Some("sRGB")
-                && ["Red Component", "Green Component", "Blue Component", "Alpha Component"].iter().all(|key| {
-                    color.get(*key).and_then(Value::as_f64).is_some_and(|n| (0.0..=1.0).contains(&n))
+            let Some(color) = value.as_object() else {
+                return false;
+            };
+            color.len() == 5
+                && color.get("Color Space").and_then(Value::as_str) == Some("sRGB")
+                && [
+                    "Red Component",
+                    "Green Component",
+                    "Blue Component",
+                    "Alpha Component",
+                ]
+                .iter()
+                .all(|key| {
+                    color
+                        .get(*key)
+                        .and_then(Value::as_f64)
+                        .is_some_and(|n| (0.0..=1.0).contains(&n))
                 })
         }
     }
@@ -148,10 +178,19 @@ fn render_named(
         );
     }
 
-    profile.insert("Background Color".to_string(), iterm_color(palette.surfaces.base));
-    profile.insert("Foreground Color".to_string(), iterm_color(palette.text.primary));
+    profile.insert(
+        "Background Color".to_string(),
+        iterm_color(palette.surfaces.base),
+    );
+    profile.insert(
+        "Foreground Color".to_string(),
+        iterm_color(palette.text.primary),
+    );
     profile.insert("Bold Color".to_string(), iterm_color(palette.text.primary));
-    profile.insert("Cursor Color".to_string(), iterm_color(palette.interaction.cursor));
+    profile.insert(
+        "Cursor Color".to_string(),
+        iterm_color(palette.interaction.cursor),
+    );
     profile.insert(
         "Cursor Text Color".to_string(),
         iterm_color(palette.interaction.cursor_text),
@@ -240,7 +279,10 @@ fn render_named(
             Value::String(wallpaper.to_string_lossy().into_owned()),
         );
         // iTerm2 `Blend` = 0 shows full image, 1 hides it completely.
-        profile.insert("Blend".to_string(), json!(round4((1.0 - opacity).clamp(0.0, 1.0))));
+        profile.insert(
+            "Blend".to_string(),
+            json!(round4((1.0 - opacity).clamp(0.0, 1.0))),
+        );
         // 0 = Stretch (fill), 2 = Aspect Fill (cover), 3 = Aspect Fit (contain)
         let image_mode = match theme
             .atmosphere
@@ -255,7 +297,10 @@ fn render_named(
         };
         profile.insert("Background Image Mode".to_string(), json!(image_mode));
     } else {
-        profile.insert("Background Image Location".to_string(), Value::String(String::new()));
+        profile.insert(
+            "Background Image Location".to_string(),
+            Value::String(String::new()),
+        );
     }
 
     let document = json!({
@@ -402,7 +447,10 @@ mod tests {
         ] {
             let mut personal = original.clone();
             personal["Profiles"][0][key] = value;
-            assert!(!DynamicProfile::Active.owns(&serde_json::to_vec(&personal).unwrap()), "{key}");
+            assert!(
+                !DynamicProfile::Active.owns(&serde_json::to_vec(&personal).unwrap()),
+                "{key}"
+            );
         }
         let identity_only = json!({"Profiles": [{"Name": DYNAMIC_PROFILE_NAME, "Guid": DYNAMIC_PROFILE_GUID, "Tags": ["Kiseki", "test"]}]});
         assert!(!DynamicProfile::Active.owns(&serde_json::to_vec(&identity_only).unwrap()));
@@ -410,7 +458,8 @@ mod tests {
 
     #[test]
     fn lint_catches_non_visual_behaviour_keys() {
-        let bad = r#"{"Profiles":[{"Name":"Kiseki Active","Silence Bell":true,"Option Key Sends":2}]}"#;
+        let bad =
+            r#"{"Profiles":[{"Name":"Kiseki Active","Silence Bell":true,"Option Key Sends":2}]}"#;
         let diagnostics = lint(bad);
         assert_eq!(diagnostics.len(), 2);
         assert!(diagnostics.iter().all(Diagnostic::is_fatal));

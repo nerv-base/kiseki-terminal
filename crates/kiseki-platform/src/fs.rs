@@ -39,7 +39,10 @@ impl PathKind {
 
     /// True when the engine may write through the path.
     pub fn is_writable(&self) -> bool {
-        matches!(self, Self::Missing | Self::Regular | Self::WritableSymlink(_))
+        matches!(
+            self,
+            Self::Missing | Self::Regular | Self::WritableSymlink(_)
+        )
     }
 
     /// The symlink target, when the path is a link.
@@ -86,10 +89,7 @@ pub enum WriteOutcome {
         created: bool,
     },
     /// The target is read-only; the caller should fall back to render-only.
-    SkippedReadOnly {
-        path: PathBuf,
-        reason: String,
-    },
+    SkippedReadOnly { path: PathBuf, reason: String },
 }
 
 impl WriteOutcome {
@@ -118,7 +118,10 @@ pub fn inspect_path(path: &Path) -> PathKind {
         } else {
             PathKind::ReadOnlySymlink(target)
         }
-    } else if metadata.permissions().readonly() || is_protected_prefix(path) || !target_is_writable(path) {
+    } else if metadata.permissions().readonly()
+        || is_protected_prefix(path)
+        || !target_is_writable(path)
+    {
         PathKind::ReadOnlyFile
     } else {
         PathKind::Regular
@@ -145,7 +148,15 @@ pub fn resolve_symlink(path: &Path) -> PathBuf {
 /// included so a hostile theme cannot trick the engine into writing into
 /// `/System`, `/usr`, or Windows system directories.
 pub fn is_protected_prefix(path: &Path) -> bool {
-    const UNIX_PREFIXES: &[&str] = &["/nix/store", "/System", "/usr", "/bin", "/sbin", "/etc", "/Library"];
+    const UNIX_PREFIXES: &[&str] = &[
+        "/nix/store",
+        "/System",
+        "/usr",
+        "/bin",
+        "/sbin",
+        "/etc",
+        "/Library",
+    ];
     const WIN_SUFFIXES: &[&str] = &[
         "windows",
         "program files",
@@ -213,9 +224,12 @@ fn target_is_writable(path: &Path) -> bool {
 /// Reads a UTF-8 file, returning `None` when it does not exist.
 pub fn read_to_string(path: &Path) -> Result<Option<String>> {
     match fs::read(path) {
-        Ok(bytes) => String::from_utf8(bytes)
-            .map(Some)
-            .map_err(|error| KisekiError::io(path, std::io::Error::new(std::io::ErrorKind::InvalidData, error))),
+        Ok(bytes) => String::from_utf8(bytes).map(Some).map_err(|error| {
+            KisekiError::io(
+                path,
+                std::io::Error::new(std::io::ErrorKind::InvalidData, error),
+            )
+        }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(KisekiError::io(path, error)),
     }
@@ -243,7 +257,8 @@ pub fn atomic_write_with_sync(path: &Path, contents: &[u8], sync: SyncMode) -> R
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|error| KisekiError::io(parent, error))?;
 
-    let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|error| KisekiError::io(parent, error))?;
+    let mut temp =
+        tempfile::NamedTempFile::new_in(parent).map_err(|error| KisekiError::io(parent, error))?;
     temp.write_all(contents)
         .map_err(|error| KisekiError::io(temp.path(), error))?;
     if matches!(sync, SyncMode::Full | SyncMode::FileOnly) {
@@ -448,7 +463,10 @@ mod tests {
         assert!(outcome.is_written());
         assert_eq!(outcome.path(), fs::canonicalize(&target).unwrap().as_path());
 
-        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert_eq!(fs::read_to_string(&target).unwrap(), "themed");
         assert_eq!(fs::read_to_string(&link).unwrap(), "themed");
     }
@@ -508,7 +526,10 @@ mod tests {
         }
         let outcome = write_preserving_symlinks(&link, b"created").unwrap();
         assert!(outcome.is_written());
-        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert!(fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink());
         assert_eq!(fs::read_to_string(&target).unwrap(), "created");
     }
 
@@ -536,7 +557,10 @@ mod tests {
             if symlink(&target, &link) {
                 let outcome = write_preserving_symlinks_with_sync(&link, b"after", mode).unwrap();
                 assert!(outcome.is_written());
-                assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+                assert!(fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink());
                 assert_eq!(fs::read_to_string(&target).unwrap(), "after");
             }
 
@@ -555,9 +579,17 @@ mod tests {
 
     #[test]
     fn windows_system_paths_are_protected_prefixes() {
-        assert!(is_protected_prefix(Path::new(r"C:\Windows\System32\cmd.exe")));
-        assert!(is_protected_prefix(Path::new(r"\\?\C:\Program Files\App\cfg")));
-        assert!(is_protected_prefix(Path::new(r"D:\Program Files (x86)\Tool")));
-        assert!(!is_protected_prefix(Path::new(r"C:\Users\alice\.config\kiseki")));
+        assert!(is_protected_prefix(Path::new(
+            r"C:\Windows\System32\cmd.exe"
+        )));
+        assert!(is_protected_prefix(Path::new(
+            r"\\?\C:\Program Files\App\cfg"
+        )));
+        assert!(is_protected_prefix(Path::new(
+            r"D:\Program Files (x86)\Tool"
+        )));
+        assert!(!is_protected_prefix(Path::new(
+            r"C:\Users\alice\.config\kiseki"
+        )));
     }
 }

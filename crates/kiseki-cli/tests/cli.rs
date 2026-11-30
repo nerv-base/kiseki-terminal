@@ -35,7 +35,11 @@ impl Sandbox {
             std::os::unix::fs::symlink("/usr/bin/false", dir.path().join("bin/pkill")).unwrap();
         }
         fs::write(home.join(".zshrc"), "# user zshrc\nalias ll='ls -l'\n").unwrap();
-        fs::write(home.join("ghostty-config"), "# user ghostty\nfont-size = 12\n").unwrap();
+        fs::write(
+            home.join("ghostty-config"),
+            "# user ghostty\nfont-size = 12\n",
+        )
+        .unwrap();
         fs::write(
             home.join("wt-settings.json"),
             "{\n  // keep this comment\n  \"profiles\": {\n    \"defaults\": {},\n    \"list\": [\n      { \"name\": \"PowerShell\", \"colorScheme\": \"One Half Dark\" }\n    ]\n  },\n  \"schemes\": [],\n  \"keybindings\": [{ \"keys\": \"ctrl+c\", \"command\": \"copy\" }]\n}\n",
@@ -62,7 +66,8 @@ impl Sandbox {
         #[cfg(unix)]
         let path = std::env::join_paths(
             std::iter::once(self.dir.path().join("bin")).chain(std::env::split_paths(&path)),
-        ).unwrap();
+        )
+        .unwrap();
         command
             .env_clear()
             .env("PATH", path)
@@ -115,9 +120,21 @@ impl Sandbox {
 #[cfg(target_os = "macos")]
 fn apple_fixture(path: &Path, action: &str) -> Value {
     let out = Command::new("/usr/bin/osascript")
-        .args(["-l", "JavaScript", "-e", include_str!("fixtures/apple-terminal.js")])
-        .arg(path).arg(action).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        .args([
+            "-l",
+            "JavaScript",
+            "-e",
+            include_str!("fixtures/apple-terminal.js"),
+        ])
+        .arg(path)
+        .arg(action)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     serde_json::from_slice(&out.stdout).unwrap()
 }
 
@@ -136,14 +153,36 @@ fn apple_terminal_profiles_survive_apply_user_edits_rollback_and_uninstall() {
         sandbox.run_ok(&["use", "nerv-eva", "--only", "apple-terminal", flag]);
         assert_eq!(fixture("read"), original);
     }
-    let active = sandbox.command().env("TERM_PROGRAM", "Apple_Terminal").args(["use", "nerv-eva"]).output().unwrap();
-    assert!(active.status.success(), "{}", String::from_utf8_lossy(&active.stderr));
+    let active = sandbox
+        .command()
+        .env("TERM_PROGRAM", "Apple_Terminal")
+        .args(["use", "nerv-eva"])
+        .output()
+        .unwrap();
+    assert!(
+        active.status.success(),
+        "{}",
+        String::from_utf8_lossy(&active.stderr)
+    );
     let applied = fixture("read");
-    let palette: Value = serde_json::from_slice(&fs::read(sandbox.kiseki_home().join("generated/apple-terminal.json")).unwrap()).unwrap();
+    let palette: Value = serde_json::from_slice(
+        &fs::read(sandbox.kiseki_home().join("generated/apple-terminal.json")).unwrap(),
+    )
+    .unwrap();
     assert_eq!(applied["ansi"].as_array().unwrap().len(), 16);
-    assert_eq!(applied["ansi"].to_string().to_lowercase(), palette["ansi"].to_string().to_lowercase());
+    assert_eq!(
+        applied["ansi"].to_string().to_lowercase(),
+        palette["ansi"].to_string().to_lowercase()
+    );
     assert_eq!(applied["size"].as_f64(), palette["fontSize"].as_f64());
-    for key in ["tabs", "selected", "startup", "command", "buildKeys", "buildCommand"] {
+    for key in [
+        "tabs",
+        "selected",
+        "startup",
+        "command",
+        "buildKeys",
+        "buildCommand",
+    ] {
         assert_eq!(applied[key], original[key], "changed {key}");
     }
     fixture("edit");
@@ -164,7 +203,15 @@ fn apple_terminal_profiles_survive_apply_user_edits_rollback_and_uninstall() {
     let mut expected = edited;
     expected["selected"] = "Build SSH".into();
     assert_eq!(fixture("read"), expected);
-    let receipt: Value = serde_json::from_slice(&fs::read(sandbox.kiseki_home().join("data/apple-terminal-profile.json")).unwrap()).unwrap();
+    let receipt: Value = serde_json::from_slice(
+        &fs::read(
+            sandbox
+                .kiseki_home()
+                .join("data/apple-terminal-profile.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     assert!(receipt["profiles"].as_object().unwrap().is_empty());
     sandbox.run_ok(&["rollback", "--quiet"]);
     // This manual color equaled the original. Uninstall did not write it, so
@@ -183,7 +230,10 @@ fn apple_terminal_releases_observed_user_changes_until_uninstall() {
     apple_fixture(&prefs, "seed");
     let apply = |theme| sandbox.run_ok(&["use", theme, "--only", "apple-terminal"]);
     apply("nerv-eva");
-    let color = apple_fixture(&prefs, "read")["text"].as_str().unwrap().to_owned();
+    let color = apple_fixture(&prefs, "read")["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     apple_fixture(&prefs, "edit");
     apply("kyoto-sakura");
     assert_eq!(apple_fixture(&prefs, "read")["text"], "#0000ff");
@@ -206,10 +256,15 @@ fn apple_terminal_stale_install_and_uninstall_journals_leave_reinstall_alone() {
     let apply = || sandbox.json(&["use", "nerv-eva", "--only", "apple-terminal", "--json"]);
     let uninstall = || sandbox.json(&["uninstall", "--json"]);
     let install_tx = apply()["txId"].as_str().unwrap().to_owned();
-    let unhook_tx = uninstall()["transaction"]["txId"].as_str().unwrap().to_owned();
+    let unhook_tx = uninstall()["transaction"]["txId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     apply();
     let applied = apple_fixture(&prefs, "read");
-    let receipt_path = sandbox.kiseki_home().join("data/apple-terminal-profile.json");
+    let receipt_path = sandbox
+        .kiseki_home()
+        .join("data/apple-terminal-profile.json");
     let receipt = fs::read(&receipt_path).unwrap();
     sandbox.run_ok(&["rollback", &install_tx]);
     assert_eq!(apple_fixture(&prefs, "read"), applied);
@@ -252,10 +307,20 @@ fn apple_terminal_invalid_preferences_preserve_recovery_and_other_targets() {
     let prefs = sandbox.path("Library/Preferences/com.apple.Terminal.plist");
     fs::create_dir_all(prefs.parent().unwrap()).unwrap();
     fs::write(&prefs, "not a plist").unwrap();
-    let report = sandbox.json(&["use", "nerv-eva", "--only", "apple-terminal,ghostty", "--json"]);
+    let report = sandbox.json(&[
+        "use",
+        "nerv-eva",
+        "--only",
+        "apple-terminal,ghostty",
+        "--json",
+    ]);
     let targets = report["targets"].as_array().unwrap();
-    assert!(targets.iter().any(|t| t["adapter"] == "apple-terminal" && t["status"] == "render-only"));
-    assert!(targets.iter().any(|t| t["adapter"] == "ghostty" && t["status"] == "applied"));
+    assert!(targets
+        .iter()
+        .any(|t| t["adapter"] == "apple-terminal" && t["status"] == "render-only"));
+    assert!(targets
+        .iter()
+        .any(|t| t["adapter"] == "ghostty" && t["status"] == "applied"));
     assert_eq!(fs::read(&prefs).unwrap(), b"not a plist");
 }
 
@@ -266,9 +331,21 @@ fn doctor_fix_keeps_live_lock_with_empty_path() {
     fs::create_dir_all(sandbox.kiseki_home()).unwrap();
     let lock = sandbox.kiseki_home().join(".lock");
     fs::write(&lock, format!("pid={}\n", std::process::id())).unwrap();
-    let output = sandbox.command().env("PATH", "").args(["doctor", "--fix"]).output().unwrap();
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert!(lock.exists(), "doctor removed a lock held by this test process");
+    let output = sandbox
+        .command()
+        .env("PATH", "")
+        .args(["doctor", "--fix"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        lock.exists(),
+        "doctor removed a lock held by this test process"
+    );
 }
 
 #[test]
@@ -277,17 +354,34 @@ fn uninstall_restores_each_managed_windows_terminal_channel() {
     let stable = sandbox.path("stable.json");
     let preview = sandbox.path("preview.json");
     for (path, size) in [(&stable, 19), (&preview, 23)] {
-        fs::write(path, format!(r#"{{"profiles":{{"defaults":{{"font":{{"size":{size}}}}}}}}}"#)).unwrap();
+        fs::write(
+            path,
+            format!(r#"{{"profiles":{{"defaults":{{"font":{{"size":{size}}}}}}}}}"#),
+        )
+        .unwrap();
     }
     for path in [&stable, &preview, &stable] {
-        let output = sandbox.command().env("KISEKI_WT_SETTINGS", path)
-            .args(["use", "nerv-eva", "--only", "windows-terminal"]).output().unwrap();
-        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        let output = sandbox
+            .command()
+            .env("KISEKI_WT_SETTINGS", path)
+            .args(["use", "nerv-eva", "--only", "windows-terminal"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
     sandbox.run_ok(&["uninstall"]);
     for (path, size) in [(&stable, 19), (&preview, 23)] {
         let settings: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert_eq!(settings["profiles"]["defaults"]["font"]["size"], size, "{}", path.display());
+        assert_eq!(
+            settings["profiles"]["defaults"]["font"]["size"],
+            size,
+            "{}",
+            path.display()
+        );
     }
 }
 
@@ -300,13 +394,38 @@ fn version_and_help_are_available() {
 
     let output = sandbox.run_ok(&["--lang", "zh", "--help"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    for command in ["use", "pick", "status", "compose", "profile", "doctor", "theme", "update", "shell-init"] {
-        assert!(stdout.contains(command), "help is missing {command}:\n{stdout}");
+    for command in [
+        "use",
+        "pick",
+        "status",
+        "compose",
+        "profile",
+        "doctor",
+        "theme",
+        "update",
+        "shell-init",
+    ] {
+        assert!(
+            stdout.contains(command),
+            "help is missing {command}:\n{stdout}"
+        );
     }
-    assert!(stdout.contains("显示帮助信息"), "root help missing Chinese help flag:\n{stdout}");
-    assert!(stdout.contains("显示版本信息"), "root help missing Chinese version flag:\n{stdout}");
-    assert!(!stdout.contains("Print help"), "root help leaked English Print help:\n{stdout}");
-    assert!(!stdout.contains("Print version"), "root help leaked English Print version:\n{stdout}");
+    assert!(
+        stdout.contains("显示帮助信息"),
+        "root help missing Chinese help flag:\n{stdout}"
+    );
+    assert!(
+        stdout.contains("显示版本信息"),
+        "root help missing Chinese version flag:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("Print help"),
+        "root help leaked English Print help:\n{stdout}"
+    );
+    assert!(
+        !stdout.contains("Print version"),
+        "root help leaked English Print version:\n{stdout}"
+    );
 
     for sub in [
         &["--lang", "zh", "use", "--help"][..],
@@ -320,7 +439,10 @@ fn version_and_help_are_available() {
     ] {
         let sub_output = sandbox.run_ok(sub);
         let sub_stdout = String::from_utf8_lossy(&sub_output.stdout);
-        assert!(sub_stdout.contains("显示帮助信息"), "{sub:?}:\n{sub_stdout}");
+        assert!(
+            sub_stdout.contains("显示帮助信息"),
+            "{sub:?}:\n{sub_stdout}"
+        );
         assert!(!sub_stdout.contains("Print help"), "{sub:?}:\n{sub_stdout}");
     }
 
@@ -372,10 +494,7 @@ fn theme_list_works_before_initialisation() {
     let json = sandbox.json(&["theme", "list", "--json"]);
     let themes = json["themes"].as_array().unwrap();
     assert_eq!(themes.len(), 4);
-    let ids: Vec<&str> = themes
-        .iter()
-        .filter_map(|t| t["id"].as_str())
-        .collect();
+    let ids: Vec<&str> = themes.iter().filter_map(|t| t["id"].as_str()).collect();
     for expected in ["nerv-eva", "kyoto-sakura", "shinkai-rain", "starlight-8bit"] {
         assert!(ids.contains(&expected), "missing {expected} in {ids:?}");
     }
@@ -412,21 +531,38 @@ fn render_only_use_compiles_every_artifact_without_touching_hosts() {
             "missing {artifact}"
         );
     }
-    assert_eq!(fs::read_to_string(sandbox.path(".zshrc")).unwrap(), zshrc_before);
-    assert_eq!(fs::read_to_string(sandbox.path("ghostty-config")).unwrap(), ghostty_before);
-    assert_eq!(fs::read_to_string(sandbox.path("wt-settings.json")).unwrap(), wt_before);
+    assert_eq!(
+        fs::read_to_string(sandbox.path(".zshrc")).unwrap(),
+        zshrc_before
+    );
+    assert_eq!(
+        fs::read_to_string(sandbox.path("ghostty-config")).unwrap(),
+        ghostty_before
+    );
+    assert_eq!(
+        fs::read_to_string(sandbox.path("wt-settings.json")).unwrap(),
+        wt_before
+    );
 
     let status = sandbox.json(&["status", "--json"]);
     assert_eq!(status["state"]["activeTheme"], "nerv-eva");
     assert_eq!(status["theme"]["id"], "nerv-eva");
-    assert!(status["artifacts"].as_array().unwrap().iter().any(|value| value == "shaders/active.glsl"));
+    assert!(status["artifacts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|value| value == "shaders/active.glsl"));
 }
 
 #[test]
 fn configured_dpi_scale_reaches_terminal_and_agent_font_artifacts() {
     let sandbox = Sandbox::new();
     fs::create_dir_all(sandbox.kiseki_home()).unwrap();
-    fs::write(sandbox.kiseki_home().join("config.toml"), "dpiScale = 1.5\n").unwrap();
+    fs::write(
+        sandbox.kiseki_home().join("config.toml"),
+        "dpiScale = 1.5\n",
+    )
+    .unwrap();
     sandbox.run_ok(&["use", "kyoto-sakura", "--render-only", "--quiet"]);
     let generated = sandbox.kiseki_home().join("generated");
     let expected = if cfg!(target_os = "macos") { 18 } else { 12 };
@@ -438,19 +574,35 @@ fn configured_dpi_scale_reaches_terminal_and_agent_font_artifacts() {
         ("alacritty.toml", "size = "),
     ] {
         let content = fs::read_to_string(generated.join(artifact)).unwrap();
-        let size = content.lines().find_map(|line| line.trim().strip_prefix(field)).unwrap();
-        assert_eq!(size.parse::<f64>().unwrap(), f64::from(expected), "{artifact}");
+        let size = content
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(field))
+            .unwrap();
+        assert_eq!(
+            size.parse::<f64>().unwrap(),
+            f64::from(expected),
+            "{artifact}"
+        );
     }
     let json = |name: &str| -> Value {
         serde_json::from_slice(&fs::read(generated.join(name)).unwrap()).unwrap()
     };
     let iterm = json("iterm2-dynamic-profile.json");
-    assert!(iterm["Profiles"][0]["Normal Font"].as_str().unwrap().ends_with(&format!(" {expected}")));
+    assert!(iterm["Profiles"][0]["Normal Font"]
+        .as_str()
+        .unwrap()
+        .ends_with(&format!(" {expected}")));
     assert_eq!(json("apple-terminal.json")["fontSize"], f64::from(expected));
     let wt = json("wt-visual.json");
     assert_eq!(wt["defaults"]["font"]["size"], 12.0);
 
-    sandbox.run_ok(&["font", "JetBrainsMono Nerd Font", "13", "--render-only", "--quiet"]);
+    sandbox.run_ok(&[
+        "font",
+        "JetBrainsMono Nerd Font",
+        "13",
+        "--render-only",
+        "--quiet",
+    ]);
     let explicit = fs::read_to_string(generated.join("ghostty.conf")).unwrap();
     assert!(explicit.contains("font-size = 13.00"));
 }
@@ -487,7 +639,11 @@ fn generation_repairs_bundled_zsh_plugins_without_rewriting_matching_files() {
 fn full_use_mounts_hosts_and_rollback_restores_them() {
     let sandbox = Sandbox::new();
     let json = sandbox.json(&["use", "nerv-eva", "--json"]);
-    assert!(json["targets"].as_array().unwrap().iter().any(|target| target["status"] == "applied"));
+    assert!(json["targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|target| target["status"] == "applied"));
 
     let zshrc = fs::read_to_string(sandbox.path(".zshrc")).unwrap();
     assert!(zshrc.contains("# user zshrc"));
@@ -531,7 +687,9 @@ fn theme_validate_passes_for_the_official_pack() {
     assert_eq!(json["files"], 9);
     let shaders = json["shaders"].as_array().unwrap();
     assert_eq!(shaders.len(), 4);
-    assert!(shaders.iter().all(|summary| summary.as_str().unwrap().contains("ok")));
+    assert!(shaders
+        .iter()
+        .all(|summary| summary.as_str().unwrap().contains("ok")));
 }
 
 #[test]
@@ -551,7 +709,9 @@ fn doctor_reports_after_use_and_fix_is_safe() {
     let checks = json["checks"].as_array().unwrap();
     assert!(!checks.is_empty());
     assert!(checks.iter().any(|check| check["name"] == "state.active"));
-    assert!(checks.iter().any(|check| check["name"] == "adapter.zsh.detect"));
+    assert!(checks
+        .iter()
+        .any(|check| check["name"] == "adapter.zsh.detect"));
     let output = sandbox.run_ok(&["doctor", "--fix", "--quiet"]);
     assert!(output.status.success());
 }
@@ -580,7 +740,14 @@ fn shell_init_is_zero_fork_and_completions_are_generated() {
 #[test]
 fn recover_safe_forces_static_profile() {
     let sandbox = Sandbox::new();
-    sandbox.run_ok(&["use", "nerv-eva", "--profile", "eco", "--render-only", "--quiet"]);
+    sandbox.run_ok(&[
+        "use",
+        "nerv-eva",
+        "--profile",
+        "eco",
+        "--render-only",
+        "--quiet",
+    ]);
     let json = sandbox.json(&["recover", "--safe", "--json"]);
     assert_eq!(json["state"]["rendering"]["profile"], "static");
     let status = sandbox.json(&["status", "--json"]);
@@ -608,22 +775,33 @@ fn profile_live_bg_and_font_round_trip_through_state() {
         serde_json::json!(["static", "eco", "balanced", "accessibility"])
     );
     sandbox.run_ok(&["bg", "0.55", "--render-only", "--quiet"]);
-    sandbox.run_ok(&["font", "JetBrainsMono Nerd Font", "14", "--render-only", "--quiet"]);
+    sandbox.run_ok(&[
+        "font",
+        "JetBrainsMono Nerd Font",
+        "14",
+        "--render-only",
+        "--quiet",
+    ]);
     let state = sandbox.json(&["status", "--json"]);
     assert_eq!(state["state"]["rendering"]["profile"], "eco");
     assert!(state["state"]["rendering"].get("crt").is_none());
     assert_eq!(state["state"]["rendering"]["bgOpacityOverride"], 0.55);
-    assert_eq!(
-        state["state"]["typography"]["sizeOverridePt"],
-        14.0
-    );
+    assert_eq!(state["state"]["typography"]["sizeOverridePt"], 14.0);
 }
 
 #[test]
 fn compose_and_reset_mix_layers() {
     let sandbox = Sandbox::new();
     sandbox.run_ok(&["use", "nerv-eva", "--render-only", "--quiet"]);
-    sandbox.run_ok(&["compose", "--atmosphere", "nerv-eva", "--palette", "nerv-eva", "--render-only", "--quiet"]);
+    sandbox.run_ok(&[
+        "compose",
+        "--atmosphere",
+        "nerv-eva",
+        "--palette",
+        "nerv-eva",
+        "--render-only",
+        "--quiet",
+    ]);
     let state = sandbox.json(&["status", "--json"]);
     assert_eq!(state["state"]["composition"]["atmosphere"], "nerv-eva");
     assert_eq!(state["state"]["composition"]["palette"], "nerv-eva");
@@ -678,7 +856,10 @@ fn only_filter_limits_host_writes() {
     let sandbox = Sandbox::new();
     let zshrc_before = fs::read_to_string(sandbox.path(".zshrc")).unwrap();
     sandbox.run_ok(&["use", "nerv-eva", "--only", "ghostty", "--quiet"]);
-    assert_eq!(fs::read_to_string(sandbox.path(".zshrc")).unwrap(), zshrc_before);
+    assert_eq!(
+        fs::read_to_string(sandbox.path(".zshrc")).unwrap(),
+        zshrc_before
+    );
     let ghostty = fs::read_to_string(sandbox.path("ghostty-config")).unwrap();
     assert!(ghostty.contains("# >>> kiseki >>>"));
 }
@@ -694,7 +875,11 @@ fn migrate_detects_plans_and_applies_a_v1_installation() {
     fs::write(legacy.join("bg-opacity.txt"), "0.42\n").unwrap();
     let shim = sandbox.home().join("bin").join("theme");
     fs::create_dir_all(shim.parent().unwrap()).unwrap();
-    fs::write(&shim, "#!/bin/sh\n# kiseki-terminal-shim\nexec kiseki use \"$@\"\n").unwrap();
+    fs::write(
+        &shim,
+        "#!/bin/sh\n# kiseki-terminal-shim\nexec kiseki use \"$@\"\n",
+    )
+    .unwrap();
     fs::write(
         legacy.join("installed-shims.txt"),
         format!("{}\n", shim.display()),
@@ -709,10 +894,11 @@ fn migrate_detects_plans_and_applies_a_v1_installation() {
 
     let plan = sandbox.json(&["migrate", "--json"]);
     assert_eq!(plan["applied"], false);
-    assert!(plan["plan"].as_array().unwrap().iter().any(|line| line
-        .as_str()
+    assert!(plan["plan"]
+        .as_array()
         .unwrap()
-        .contains("remove v1 hooks")));
+        .iter()
+        .any(|line| line.as_str().unwrap().contains("remove v1 hooks")));
 
     let applied = sandbox.json(&["migrate", "--apply", "--json"]);
     assert_eq!(applied["applied"], true);
@@ -723,7 +909,10 @@ fn migrate_detects_plans_and_applies_a_v1_installation() {
     assert!(!zshrc.contains("kiseki-terminal"));
     assert!(!shim.exists());
     let backup = applied["backup"].as_str().unwrap();
-    assert!(Path::new(backup).join("legacy").join("current-theme.txt").exists());
+    assert!(Path::new(backup)
+        .join("legacy")
+        .join("current-theme.txt")
+        .exists());
 }
 
 #[test]
@@ -777,7 +966,11 @@ fn community_theme_install_info_and_remove() {
 
     let info = sandbox.json(&["theme", "info", "nerv-eva", "--json"]);
     assert_eq!(info["manifest"]["id"], "nerv-eva");
-    assert!(info["contrast"].as_array().unwrap().iter().any(|check| check["passes"] == true));
+    assert!(info["contrast"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|check| check["passes"] == true));
 
     sandbox.run_ok(&["theme", "remove", "nerv-eva", "--json"]);
     let list = sandbox.json(&["theme", "list", "--json"]);
@@ -799,7 +992,10 @@ fn fonts_status_reports_catalog_resolution() {
     assert_eq!(families.len(), 2);
     assert_eq!(families[0]["requested"], "jetbrains-mono-nf");
     assert_eq!(families[0]["catalogId"], "jetbrains-mono-nf");
-    assert!(families[0]["resolvedFamily"].as_str().unwrap().contains("JetBrainsMono"));
+    assert!(families[0]["resolvedFamily"]
+        .as_str()
+        .unwrap()
+        .contains("JetBrainsMono"));
 }
 
 #[test]
@@ -818,7 +1014,14 @@ fn shell_init_json_and_unsupported_shell_fail() {
 #[test]
 fn appearance_auto_is_accepted_and_persisted() {
     let sandbox = Sandbox::new();
-    sandbox.run_ok(&["use", "nerv-eva", "--appearance", "auto", "--render-only", "--quiet"]);
+    sandbox.run_ok(&[
+        "use",
+        "nerv-eva",
+        "--appearance",
+        "auto",
+        "--render-only",
+        "--quiet",
+    ]);
     let status = sandbox.json(&["status", "--json"]);
     assert_eq!(status["state"]["appearanceMode"], "auto");
     assert_eq!(status["state"]["activeTheme"], "nerv-eva");
@@ -870,7 +1073,8 @@ fn dry_run_theme_install_remove_and_font_lock_write_nothing() {
     let sandbox = Sandbox::new();
     sandbox.run_ok(&["use", "nerv-eva", "--render-only", "--quiet"]);
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../themes/nerv-eva");
-    let config_before = fs::read_to_string(sandbox.kiseki_home().join("config.toml")).unwrap_or_default();
+    let config_before =
+        fs::read_to_string(sandbox.kiseki_home().join("config.toml")).unwrap_or_default();
 
     sandbox.json(&[
         "theme",
@@ -888,7 +1092,13 @@ fn dry_run_theme_install_remove_and_font_lock_write_nothing() {
         .join("nerv-eva")
         .exists());
 
-    sandbox.json(&["font", "JetBrainsMono Nerd Font", "--lock", "--dry-run", "--json"]);
+    sandbox.json(&[
+        "font",
+        "JetBrainsMono Nerd Font",
+        "--lock",
+        "--dry-run",
+        "--json",
+    ]);
     assert_eq!(
         fs::read_to_string(sandbox.kiseki_home().join("config.toml")).unwrap_or_default(),
         config_before
@@ -927,7 +1137,13 @@ fn font_unlock_clears_both_the_config_and_state_flags() {
     assert_eq!(state["state"]["typography"]["locked"], true);
     assert_eq!(state["config"]["fontLocked"], true);
 
-    sandbox.run_ok(&["font", "JetBrainsMono Nerd Font", "--unlock", "--render-only", "--quiet"]);
+    sandbox.run_ok(&[
+        "font",
+        "JetBrainsMono Nerd Font",
+        "--unlock",
+        "--render-only",
+        "--quiet",
+    ]);
     let state = sandbox.json(&["status", "--json"]);
     assert_eq!(state["state"]["typography"]["locked"], false);
     assert_eq!(state["config"]["fontLocked"], false);
@@ -952,14 +1168,20 @@ fn enabled_adapters_intersect_with_only() {
     .unwrap();
     let zshrc_before = fs::read_to_string(sandbox.path(".zshrc")).unwrap();
     sandbox.run_ok(&["use", "nerv-eva", "--quiet"]);
-    assert_eq!(fs::read_to_string(sandbox.path(".zshrc")).unwrap(), zshrc_before);
+    assert_eq!(
+        fs::read_to_string(sandbox.path(".zshrc")).unwrap(),
+        zshrc_before
+    );
     assert!(fs::read_to_string(sandbox.path("ghostty-config"))
         .unwrap()
         .contains("# >>> kiseki >>>"));
 
     // An intersection that is empty runs zero adapters, not every adapter.
     sandbox.run_ok(&["use", "nerv-eva", "--only", "zsh", "--quiet"]);
-    assert_eq!(fs::read_to_string(sandbox.path(".zshrc")).unwrap(), zshrc_before);
+    assert_eq!(
+        fs::read_to_string(sandbox.path(".zshrc")).unwrap(),
+        zshrc_before
+    );
     let ghostty = fs::read_to_string(sandbox.path("ghostty-config")).unwrap();
     assert!(!ghostty.contains("_kiseki"), "{ghostty}");
 }
@@ -985,33 +1207,34 @@ fn theme_validate_json_emits_exactly_one_document_and_fails() {
     fs::create_dir_all(dir.join("assets")).unwrap();
     fs::write(dir.join("manifest.json"), "{\"id\": \"Bad\"}").unwrap();
     fs::write(dir.join("evil.lua"), "os.execute('rm -rf /')").unwrap();
-    let output = sandbox.run(&[
-        "theme",
-        "validate",
-        dir.to_str().unwrap(),
-        "--json",
-    ]);
+    let output = sandbox.run(&["theme", "validate", dir.to_str().unwrap(), "--json"]);
     assert!(!output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
-        panic!("expected exactly one JSON document ({error}):\n{stdout}")
-    });
+    let parsed: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("expected exactly one JSON document ({error}):\n{stdout}"));
     assert_eq!(parsed["valid"], false);
     assert!(parsed.get("error").is_none(), "{parsed}");
-    assert!(parsed["diagnostics"].as_array().unwrap().iter().any(|diagnostic| diagnostic["code"] == "security.file-not-allowed"));
+    assert!(parsed["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|diagnostic| diagnostic["code"] == "security.file-not-allowed"));
 }
 
 #[test]
 fn doctor_json_exits_nonzero_with_one_document_when_blocking() {
     let sandbox = Sandbox::new();
     fs::create_dir_all(sandbox.kiseki_home()).unwrap();
-    fs::write(sandbox.kiseki_home().join("config.toml"), "not = [valid = toml").unwrap();
+    fs::write(
+        sandbox.kiseki_home().join("config.toml"),
+        "not = [valid = toml",
+    )
+    .unwrap();
     let output = sandbox.run(&["doctor", "--json"]);
     assert!(!output.status.success(), "doctor must exit non-zero");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
-        panic!("expected exactly one JSON document ({error}):\n{stdout}")
-    });
+    let parsed: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("expected exactly one JSON document ({error}):\n{stdout}"));
     assert_eq!(parsed["hasErrors"], true);
     assert!(parsed["checks"]
         .as_array()
@@ -1023,7 +1246,14 @@ fn doctor_json_exits_nonzero_with_one_document_when_blocking() {
 #[test]
 fn recover_safe_starts_with_a_corrupt_state_file() {
     let sandbox = Sandbox::new();
-    sandbox.run_ok(&["use", "nerv-eva", "--profile", "eco", "--render-only", "--quiet"]);
+    sandbox.run_ok(&[
+        "use",
+        "nerv-eva",
+        "--profile",
+        "eco",
+        "--render-only",
+        "--quiet",
+    ]);
     fs::write(sandbox.kiseki_home().join("state.json"), "{ not json").unwrap();
     let json = sandbox.json(&["recover", "--safe", "--json"]);
     assert_eq!(json["state"]["rendering"]["profile"], "static");
@@ -1055,7 +1285,10 @@ fn recover_safe_falls_back_to_the_bundled_theme_when_the_pack_is_damaged() {
         .exists());
     let ghostty = fs::read_to_string(sandbox.kiseki_home().join("generated/ghostty.conf")).unwrap();
     assert!(ghostty.contains("custom-shader =\n"), "{ghostty}");
-    assert!(ghostty.contains("custom-shader-animation = false\n"), "{ghostty}");
+    assert!(
+        ghostty.contains("custom-shader-animation = false\n"),
+        "{ghostty}"
+    );
     assert!(!ghostty.contains("active.glsl"), "{ghostty}");
 }
 
@@ -1087,13 +1320,14 @@ fn compose_donor_assets_come_from_the_donor_pack() {
     ]);
     let community = sandbox.kiseki_home().join("data/themes/community/nerv-eva");
     let manifest = community.join("manifest.json");
-    let mut value: Value =
-        serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
+    let mut value: Value = serde_json::from_str(&fs::read_to_string(&manifest).unwrap()).unwrap();
     value["id"] = serde_json::json!("donor-atmos");
     value["name"] = serde_json::json!("Donor Atmosphere");
     fs::write(&manifest, serde_json::to_string_pretty(&value).unwrap()).unwrap();
     // Move the directory to the donor id.
-    let donor = sandbox.kiseki_home().join("data/themes/community/donor-atmos");
+    let donor = sandbox
+        .kiseki_home()
+        .join("data/themes/community/donor-atmos");
     fs::rename(&community, &donor).unwrap();
 
     sandbox.run_ok(&["use", "nerv-eva", "--render-only", "--quiet"]);
@@ -1193,19 +1427,18 @@ fn recover_safe_fails_when_the_generated_config_is_read_only() {
     fs::set_permissions(&generated, permissions).unwrap();
 
     let output = sandbox.run(&["recover", "--safe", "--json"]);
-    assert!(!output.status.success(), "a live shader must not be reported as recovered");
+    assert!(
+        !output.status.success(),
+        "a live shader must not be reported as recovered"
+    );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
-        panic!("expected one JSON document ({error}):\n{stdout}")
-    });
+    let parsed: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("expected one JSON document ({error}):\n{stdout}"));
     let targets = parsed["transaction"]["targets"].as_array().unwrap();
     assert!(
         targets.iter().any(|target| {
             target["target"].as_str().unwrap().ends_with("ghostty.conf")
-                && matches!(
-                    target["status"].as_str().unwrap(),
-                    "failed" | "rolled-back"
-                )
+                && matches!(target["status"].as_str().unwrap(), "failed" | "rolled-back")
         }),
         "{targets:?}"
     );
@@ -1232,7 +1465,9 @@ fn recover_safe_drops_a_missing_composition_donor() {
     value["id"] = serde_json::json!("donor-atmos");
     value["name"] = serde_json::json!("Donor Atmosphere");
     fs::write(&manifest, serde_json::to_string_pretty(&value).unwrap()).unwrap();
-    let donor = sandbox.kiseki_home().join("data/themes/community/donor-atmos");
+    let donor = sandbox
+        .kiseki_home()
+        .join("data/themes/community/donor-atmos");
     fs::rename(&community, &donor).unwrap();
 
     sandbox.run_ok(&["use", "nerv-eva", "--render-only", "--quiet"]);
@@ -1250,7 +1485,10 @@ fn recover_safe_drops_a_missing_composition_donor() {
     assert!(json["state"]["composition"]["atmosphere"].is_null());
     let ghostty = fs::read_to_string(sandbox.kiseki_home().join("generated/ghostty.conf")).unwrap();
     assert!(ghostty.contains("custom-shader =\n"), "{ghostty}");
-    assert!(ghostty.contains("custom-shader-animation = false\n"), "{ghostty}");
+    assert!(
+        ghostty.contains("custom-shader-animation = false\n"),
+        "{ghostty}"
+    );
     assert!(!ghostty.contains("active.glsl"), "{ghostty}");
 }
 
@@ -1329,7 +1567,10 @@ fn init_falls_back_when_the_v1_theme_is_not_available() {
     sandbox.run_ok(&["init", "--non-interactive", "--quiet"]);
     let status = sandbox.json(&["status", "--json"]);
     assert_eq!(status["state"]["activeTheme"], "nerv-eva");
-    assert!(sandbox.kiseki_home().join("generated/ghostty.conf").exists());
+    assert!(sandbox
+        .kiseki_home()
+        .join("generated/ghostty.conf")
+        .exists());
 }
 
 #[test]
@@ -1341,7 +1582,10 @@ fn init_preserves_official_v1_theme() {
     sandbox.run_ok(&["init", "--non-interactive", "--quiet"]);
     let status = sandbox.json(&["status", "--json"]);
     assert_eq!(status["state"]["activeTheme"], "kyoto-sakura");
-    assert!(sandbox.kiseki_home().join("generated/ghostty.conf").exists());
+    assert!(sandbox
+        .kiseki_home()
+        .join("generated/ghostty.conf")
+        .exists());
 }
 
 #[test]
@@ -1357,9 +1601,8 @@ fn json_startup_errors_emit_an_error_document() {
         .expect("kiseki binary runs");
     assert!(!output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
-        panic!("expected an error JSON document ({error}):\n{stdout}")
-    });
+    let parsed: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("expected an error JSON document ({error}):\n{stdout}"));
     assert_eq!(parsed["ok"], false);
     assert!(
         parsed["error"].as_str().unwrap().contains("state.json"),
@@ -1370,7 +1613,11 @@ fn json_startup_errors_emit_an_error_document() {
 fn powershell_sandbox() -> Sandbox {
     let sandbox = Sandbox::new();
     fs::create_dir_all(sandbox.kiseki_home()).unwrap();
-    fs::write(sandbox.kiseki_home().join("config.toml"), "enabledAdapters = [\"pwsh\"]\n").unwrap();
+    fs::write(
+        sandbox.kiseki_home().join("config.toml"),
+        "enabledAdapters = [\"pwsh\"]\n",
+    )
+    .unwrap();
     sandbox
 }
 
@@ -1400,8 +1647,12 @@ fn powershell_profile_round_trips_original_bytes() {
         fs::write(&path, &original_bytes).unwrap();
         let apply = || {
             let report = sandbox.json(&["use", "nerv-eva", "--only", "pwsh", "--json"]);
-            let target = report["targets"].as_array().unwrap().iter()
-                .find(|target| target["target"] == path.to_str().unwrap()).unwrap();
+            let target = report["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|target| target["target"] == path.to_str().unwrap())
+                .unwrap();
             assert_eq!(target["status"], "applied", "{target}");
             fs::read(&path).unwrap()
         };
@@ -1410,9 +1661,15 @@ fn powershell_profile_round_trips_original_bytes() {
         assert!(installed.starts_with(&original_bytes));
         let bytes = &installed[bom.len()..];
         let text = if matches!(bom, b"\xff\xfe" | b"\xfe\xff") {
-            let decode = if bom == b"\xff\xfe" { u16::from_le_bytes } else { u16::from_be_bytes };
-            let units: Vec<_> = bytes.chunks_exact(2)
-                .map(|pair| decode([pair[0], pair[1]])).collect();
+            let decode = if bom == b"\xff\xfe" {
+                u16::from_le_bytes
+            } else {
+                u16::from_be_bytes
+            };
+            let units: Vec<_> = bytes
+                .chunks_exact(2)
+                .map(|pair| decode([pair[0], pair[1]]))
+                .collect();
             String::from_utf16(&units).unwrap()
         } else {
             String::from_utf8(bytes.to_vec()).unwrap()
@@ -1425,7 +1682,11 @@ fn powershell_profile_round_trips_original_bytes() {
         }
         sandbox.run_ok(&["rollback", "--quiet"]);
         assert_eq!(fs::read(&path).unwrap(), original_bytes);
-        assert_eq!(apply(), installed, "reinstall must retain the original encoding");
+        assert_eq!(
+            apply(),
+            installed,
+            "reinstall must retain the original encoding"
+        );
         assert_eq!(apply(), installed, "reapplying must be byte-idempotent");
         sandbox.run_ok(&["uninstall", "--quiet"]);
         assert_eq!(fs::read(path).unwrap(), original_bytes, "{original:?}");
@@ -1451,9 +1712,16 @@ fn powershell_profile_decode_failure_is_reported_by_apply_commands() {
         assert_eq!(output.status.code(), Some(1), "{args:?}");
         let json: Value = serde_json::from_slice(&output.stdout).unwrap();
         let report = json.get("transaction").unwrap_or(&json);
-        let target = report["targets"].as_array().unwrap().iter()
-            .find(|target| target["target"] == path.to_str().unwrap()).unwrap();
-        assert!(matches!(target["status"].as_str(), Some("failed" | "rolled-back")), "{target}");
+        let target = report["targets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|target| target["target"] == path.to_str().unwrap())
+            .unwrap();
+        assert!(
+            matches!(target["status"].as_str(), Some("failed" | "rolled-back")),
+            "{target}"
+        );
         assert!(target["notes"].to_string().contains("UTF-16"), "{target}");
         assert_eq!(fs::read(&path).unwrap(), malformed);
     }
@@ -1490,7 +1758,9 @@ fn powershell_profile_read_only_downgrade_and_safe_recovery_exit_codes() {
     let applied = sandbox.json(&["use", "nerv-eva", "--profile", "balanced", "--json"]);
     let path_str = path.to_str().unwrap();
     let hosts = applied["targets"].as_array().unwrap();
-    assert!(hosts.iter().any(|t| t["target"] == path_str && t["status"] == "render-only"));
+    assert!(hosts
+        .iter()
+        .any(|t| t["target"] == path_str && t["status"] == "render-only"));
     let state = sandbox.kiseki_home().join("state.json");
     let gen = sandbox.kiseki_home().join("state.gen");
     let state_before = fs::read(&state).unwrap();
@@ -1500,7 +1770,10 @@ fn powershell_profile_read_only_downgrade_and_safe_recovery_exit_codes() {
     assert_eq!(blocked.status.code(), Some(1));
     let json: Value = serde_json::from_slice(&blocked.stdout).unwrap();
     assert_eq!(json["ok"], false);
-    assert_eq!(json["blockingTargets"], serde_json::json!([format!("{path_str} (render-only)")]));
+    assert_eq!(
+        json["blockingTargets"],
+        serde_json::json!([format!("{path_str} (render-only)")])
+    );
     assert!(json["transaction"]["reload"].as_array().unwrap().is_empty());
     assert_eq!(fs::read(&path).unwrap(), original);
     assert_eq!(fs::read(state).unwrap(), state_before);
@@ -1508,12 +1781,17 @@ fn powershell_profile_read_only_downgrade_and_safe_recovery_exit_codes() {
 
     let render_only = sandbox.json(&["recover", "--safe", "--render-only", "--json"]);
     assert_eq!(render_only["ok"], true);
-    assert!(render_only["blockingTargets"].as_array().unwrap().is_empty());
+    assert!(render_only["blockingTargets"]
+        .as_array()
+        .unwrap()
+        .is_empty());
     assert_eq!(fs::read(&path).unwrap(), original);
     fs::set_permissions(&path, writable).unwrap();
     let retried = sandbox.json(&["recover", "--safe", "--json"]);
     assert_eq!(retried["ok"], true);
-    assert!(fs::read_to_string(path).unwrap().contains("# >>> kiseki >>>"));
+    assert!(fs::read_to_string(path)
+        .unwrap()
+        .contains("# >>> kiseki >>>"));
 }
 
 #[test]
@@ -1521,7 +1799,10 @@ fn powershell_completions_are_pure_ascii_for_ps51() {
     let sandbox = Sandbox::new();
     let output = sandbox.run_ok(&["completions", "powershell"]);
     let script = String::from_utf8(output.stdout).expect("valid UTF-8");
-    assert!(script.is_ascii(), "PowerShell completions must be pure ASCII for PS 5.1");
+    assert!(
+        script.is_ascii(),
+        "PowerShell completions must be pure ASCII for PS 5.1"
+    );
     assert!(script.contains("Register-ArgumentCompleter"));
 }
 
@@ -1566,7 +1847,11 @@ fn windows_init_and_uninstall_manage_both_ps51_and_ps7_profiles() {
     assert!(ps51_after.contains("# >>> kiseki >>>"), "{ps51_after}");
 
     let env_ps1 = fs::read(sandbox.kiseki_home().join("generated/env.ps1")).unwrap();
-    assert_eq!(&env_ps1[..3], &[0xEF, 0xBB, 0xBF], "env.ps1 must have UTF-8 BOM");
+    assert_eq!(
+        &env_ps1[..3],
+        &[0xEF, 0xBB, 0xBF],
+        "env.ps1 must have UTF-8 BOM"
+    );
 
     let mut uninstall = Command::new(env!("CARGO_BIN_EXE_kiseki"));
     uninstall
@@ -1585,7 +1870,10 @@ fn windows_init_and_uninstall_manage_both_ps51_and_ps7_profiles() {
     let ps51_restored = fs::read_to_string(&ps51).unwrap();
     assert!(!ps7_restored.contains("# >>> kiseki >>>"), "{ps7_restored}");
     assert!(ps7_restored.contains("# existing ps7"), "{ps7_restored}");
-    assert!(!ps51_restored.contains("# >>> kiseki >>>"), "{ps51_restored}");
+    assert!(
+        !ps51_restored.contains("# >>> kiseki >>>"),
+        "{ps51_restored}"
+    );
     assert!(ps51_restored.contains("# existing ps51"), "{ps51_restored}");
 }
 
@@ -1601,9 +1889,8 @@ fn doctor_reports_a_broken_active_pack() {
     let output = sandbox.run(&["doctor", "--json"]);
     assert!(!output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
-        panic!("expected one JSON document ({error}):\n{stdout}")
-    });
+    let parsed: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("expected one JSON document ({error}):\n{stdout}"));
     assert_eq!(parsed["hasErrors"], true);
     let check = parsed["checks"]
         .as_array()
@@ -1612,7 +1899,10 @@ fn doctor_reports_a_broken_active_pack() {
         .find(|check| check["name"] == "theme.validate")
         .expect("theme.validate is reported");
     assert_eq!(check["status"], "error");
-    assert!(check["message"].as_str().unwrap().contains("cannot be loaded"));
+    assert!(check["message"]
+        .as_str()
+        .unwrap()
+        .contains("cannot be loaded"));
 }
 
 #[test]
@@ -1633,11 +1923,13 @@ fn theme_install_dry_run_rejects_an_invalid_pack_with_one_json_document() {
         "--dry-run",
         "--json",
     ]);
-    assert!(!output.status.success(), "an invalid pack must exit non-zero");
+    assert!(
+        !output.status.success(),
+        "an invalid pack must exit non-zero"
+    );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: Value = serde_json::from_str(&stdout).unwrap_or_else(|error| {
-        panic!("expected one JSON document ({error}):\n{stdout}")
-    });
+    let parsed: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|error| panic!("expected one JSON document ({error}):\n{stdout}"));
     assert_eq!(parsed["valid"], false);
     assert!(parsed.get("error").is_none(), "{parsed}");
     // Nothing was installed.
@@ -1650,7 +1942,14 @@ fn theme_install_dry_run_rejects_an_invalid_pack_with_one_json_document() {
 #[test]
 fn rollback_after_recover_safe_restores_previous_profile() {
     let sandbox = Sandbox::new();
-    sandbox.run_ok(&["use", "nerv-eva", "--profile", "eco", "--render-only", "--quiet"]);
+    sandbox.run_ok(&[
+        "use",
+        "nerv-eva",
+        "--profile",
+        "eco",
+        "--render-only",
+        "--quiet",
+    ]);
     let before = sandbox.json(&["status", "--json"]);
     assert_eq!(before["state"]["rendering"]["profile"], "eco");
 
@@ -1692,9 +1991,8 @@ fn uninstall_purge_reports_false_when_host_is_read_only() {
 
     assert!(output.status.success());
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let parsed: Value = serde_json::from_str(&stdout).unwrap_or_else(|err| {
-        panic!("expected valid json ({err}):\n{stdout}")
-    });
+    let parsed: Value = serde_json::from_str(&stdout)
+        .unwrap_or_else(|err| panic!("expected valid json ({err}):\n{stdout}"));
     assert_eq!(parsed["purged"], false);
     assert_eq!(parsed["incomplete"], true);
     assert!(sandbox.kiseki_home().join("data").exists());
@@ -1902,7 +2200,10 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
         "▸ 已编译产物",
         "· generated/ghostty.conf",
     ] {
-        assert!(plain_txt.contains(expected), "missing {expected:?} in:\n{plain_txt}");
+        assert!(
+            plain_txt.contains(expected),
+            "missing {expected:?} in:\n{plain_txt}"
+        );
     }
     assert!(!plain_txt.contains("按层混搭"));
 
@@ -1916,7 +2217,10 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
         "▸ Compiled Artifacts",
         "· generated/ghostty.conf",
     ] {
-        assert!(plain_en.contains(expected), "missing {expected:?} in:\n{plain_en}");
+        assert!(
+            plain_en.contains(expected),
+            "missing {expected:?} in:\n{plain_en}"
+        );
     }
     assert!(!plain_en.contains("Composition"));
 
@@ -1966,12 +2270,18 @@ fn bilingual_help_theme_list_and_config_lang_work() {
     let sandbox = Sandbox::new();
 
     let help_en = String::from_utf8(sandbox.run_ok(&["--lang", "en", "--help"]).stdout).unwrap();
-    assert!(help_en.contains("Universal anime-aesthetic terminal theming engine"), "{help_en}");
+    assert!(
+        help_en.contains("Universal anime-aesthetic terminal theming engine"),
+        "{help_en}"
+    );
     assert!(help_en.contains("Quickstart:"), "{help_en}");
     assert!(help_en.contains("Switch the active theme"), "{help_en}");
 
     let help_zh = String::from_utf8(sandbox.run_ok(&["--lang", "zh", "--help"]).stdout).unwrap();
-    assert!(help_zh.contains("终端生态统一视觉与沉浸式主题引擎"), "{help_zh}");
+    assert!(
+        help_zh.contains("终端生态统一视觉与沉浸式主题引擎"),
+        "{help_zh}"
+    );
     assert!(help_zh.contains("快速开始:"), "{help_zh}");
     assert!(help_zh.contains("切换当前主题"), "{help_zh}");
 
@@ -2046,18 +2356,30 @@ fn fonts_status_and_doctor_use_and_invalidate_font_cache() {
     let _ = fs::remove_file(&ghostty_version_cache);
 
     let dry = run_json(&["fonts", "status", "--dry-run", "--json"]);
-    assert!(!font_cache.exists(), "dry-run must not write font-cache.json");
+    assert!(
+        !font_cache.exists(),
+        "dry-run must not write font-cache.json"
+    );
     assert_eq!(dry["families"][0]["installed"], false);
     run_ok(&["doctor", "--dry-run", "--json"]);
-    assert!(!font_cache.exists(), "doctor --dry-run must not write font-cache.json");
-    assert!(!deps_cache.exists(), "doctor --dry-run must not write deps-cache.json");
+    assert!(
+        !font_cache.exists(),
+        "doctor --dry-run must not write font-cache.json"
+    );
+    assert!(
+        !deps_cache.exists(),
+        "doctor --dry-run must not write deps-cache.json"
+    );
     assert!(
         !ghostty_version_cache.exists(),
         "doctor --dry-run must not write ghostty-version.json"
     );
 
     let first = run_json(&["fonts", "status", "--json"]);
-    assert!(font_cache.is_file(), "fonts status must populate font-cache.json");
+    assert!(
+        font_cache.is_file(),
+        "fonts status must populate font-cache.json"
+    );
     assert_eq!(first["families"][0]["installed"], false);
 
     let user_font_dir = sandbox.home().join(if cfg!(target_os = "macos") {
@@ -2160,7 +2482,14 @@ fn batch_durability_rollback_regenerates_generated_artifacts() {
 #[test]
 fn validation_cache_populates_invalidates_on_edit_and_respects_dry_run() {
     let sandbox = Sandbox::new();
-    sandbox.run_ok(&["use", "nerv-eva", "--dry-run", "--only", "ghostty", "--quiet"]);
+    sandbox.run_ok(&[
+        "use",
+        "nerv-eva",
+        "--dry-run",
+        "--only",
+        "ghostty",
+        "--quiet",
+    ]);
     assert!(
         !sandbox.kiseki_home().exists(),
         "--dry-run on fresh KISEKI_HOME must not create any directory or cache"
@@ -2172,7 +2501,10 @@ fn validation_cache_populates_invalidates_on_edit_and_respects_dry_run() {
         .unwrap()
         .filter_map(|e| e.ok().map(|entry| entry.path()))
         .collect();
-    assert!(!cache_files.is_empty(), "validation cache file should exist");
+    assert!(
+        !cache_files.is_empty(),
+        "validation cache file should exist"
+    );
 
     // 1-byte mutation that corrupts tokens.json invalidates the SHA-256 cache.
     let tokens_path = sandbox
@@ -2219,7 +2551,14 @@ fn dry_run_with_ghostty_binary_writes_no_version_cache() {
         );
     };
 
-    run_ghostty_ok(&["use", "nerv-eva", "--dry-run", "--only", "ghostty", "--quiet"]);
+    run_ghostty_ok(&[
+        "use",
+        "nerv-eva",
+        "--dry-run",
+        "--only",
+        "ghostty",
+        "--quiet",
+    ]);
     run_ghostty_ok(&["doctor", "--dry-run", "--json"]);
     assert!(
         !sandbox.kiseki_home().exists(),
@@ -2241,14 +2580,27 @@ fn dry_run_with_ghostty_binary_writes_no_version_cache() {
     let _ = fs::remove_file(&deps_cache);
     let _ = fs::remove_file(&font_cache);
 
-    run_ghostty_ok(&["use", "kyoto-sakura", "--dry-run", "--only", "ghostty", "--quiet"]);
+    run_ghostty_ok(&[
+        "use",
+        "kyoto-sakura",
+        "--dry-run",
+        "--only",
+        "ghostty",
+        "--quiet",
+    ]);
     run_ghostty_ok(&["doctor", "--dry-run", "--json"]);
     assert!(
         !ghostty_version_cache.exists(),
         "--dry-run must never write ghostty-version.json"
     );
-    assert!(!deps_cache.exists(), "--dry-run must never write deps-cache.json");
-    assert!(!font_cache.exists(), "--dry-run must never write font-cache.json");
+    assert!(
+        !deps_cache.exists(),
+        "--dry-run must never write deps-cache.json"
+    );
+    assert!(
+        !font_cache.exists(),
+        "--dry-run must never write font-cache.json"
+    );
 }
 
 #[test]
@@ -2286,12 +2638,7 @@ fn theme_init_scaffolds_valid_installable_packs() {
     assert!(dark_dir.join("shaders/live.glsl").is_file());
     assert!(dark_dir.join("shaders/live.hlsl").is_file());
 
-    let validation = sandbox.json(&[
-        "theme",
-        "validate",
-        dark_dir.to_str().unwrap(),
-        "--json",
-    ]);
+    let validation = sandbox.json(&["theme", "validate", dark_dir.to_str().unwrap(), "--json"]);
     assert_eq!(validation["valid"], true);
 
     sandbox.run_ok(&[
@@ -2304,12 +2651,7 @@ fn theme_init_scaffolds_valid_installable_packs() {
         "light",
         "--quiet",
     ]);
-    let light_val = sandbox.json(&[
-        "theme",
-        "validate",
-        light_dir.to_str().unwrap(),
-        "--json",
-    ]);
+    let light_val = sandbox.json(&["theme", "validate", light_dir.to_str().unwrap(), "--json"]);
     assert_eq!(light_val["valid"], true);
 
     sandbox.run_ok(&["theme", "install", dark_dir.to_str().unwrap(), "--quiet"]);
@@ -2356,12 +2698,16 @@ fn tier1_new_terminals_and_shells_anchor_and_unhook_cleanly() {
 
     run(&["use", "nerv-eva", "--only", "wezterm,alacritty", "--quiet"]);
     assert!(fs::read_to_string(&wezterm).unwrap().contains("apply(cfg)"));
-    assert!(fs::read_to_string(&alacritty).unwrap().contains("alacritty.toml"));
+    assert!(fs::read_to_string(&alacritty)
+        .unwrap()
+        .contains("alacritty.toml"));
 
     if cfg!(not(windows)) {
         run(&["use", "nerv-eva", "--only", "kitty,bash,fish", "--quiet"]);
         assert!(fs::read_to_string(&kitty).unwrap().contains("include "));
-        assert!(fs::read_to_string(&bashrc).unwrap().contains("PROMPT_COMMAND"));
+        assert!(fs::read_to_string(&bashrc)
+            .unwrap()
+            .contains("PROMPT_COMMAND"));
         assert!(fs::read_to_string(&fish).unwrap().contains("fish_prompt"));
     }
 
@@ -2405,8 +2751,14 @@ fn tier2_opt_in_adapters_only_write_host_dropins_when_explicitly_selected() {
 
     // Default `use` must NOT touch Tier 2 host directories, while still emitting `generated/*`.
     run(&["use", "nerv-eva", "--quiet"]);
-    assert!(sandbox.kiseki_home().join("generated/nvim/kiseki.lua").is_file());
-    assert!(sandbox.kiseki_home().join("generated/bat/Kiseki.tmTheme").is_file());
+    assert!(sandbox
+        .kiseki_home()
+        .join("generated/nvim/kiseki.lua")
+        .is_file());
+    assert!(sandbox
+        .kiseki_home()
+        .join("generated/bat/Kiseki.tmTheme")
+        .is_file());
     assert!(!nvim.exists());
     assert!(!helix.exists());
     assert!(!bat.exists());
@@ -2453,12 +2805,20 @@ fn gallery_search_info_install_archive_and_update_end_to_end() {
         ])
         .output()
         .expect("init starter pack");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     // 1. Pack v1.0.0 & install directly from local `.kiseki.tar.gz` archive.
     let manifest_path = pack_src.join("manifest.json");
     let raw_manifest = std::fs::read_to_string(&manifest_path).unwrap();
-    std::fs::write(&manifest_path, raw_manifest.replace("\"0.1.0\"", "\"1.0.0\"")).unwrap();
+    std::fs::write(
+        &manifest_path,
+        raw_manifest.replace("\"0.1.0\"", "\"1.0.0\""),
+    )
+    .unwrap();
     let tar_v1 = kiseki_gallery::pack_dir_tar_gz(&pack_src, Some("neon-harbor-v1")).unwrap();
     let sha_v1 = kiseki_gallery::sha256_hex(&tar_v1);
     let archive_v1 = sandbox.path("dist/neon-harbor-1.0.0.kiseki.tar.gz");
@@ -2470,7 +2830,11 @@ fn gallery_search_info_install_archive_and_update_end_to_end() {
         .args(["theme", "install", archive_v1.to_str().unwrap(), "--json"])
         .output()
         .expect("install archive");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let installed_json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(installed_json["id"], "neon-harbor");
     assert_eq!(installed_json["source"], "archive");
@@ -2545,10 +2909,16 @@ fn gallery_search_info_install_archive_and_update_end_to_end() {
     let out = sandbox
         .command()
         .env("KISEKI_GALLERY_SOURCE", &gallery_src)
-        .args(["gallery", "search", "harbor", "--sort", "stars", "--shader", "--json"])
+        .args([
+            "gallery", "search", "harbor", "--sort", "stars", "--shader", "--json",
+        ])
         .output()
         .expect("gallery search");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let search_json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(search_json["count"], 1);
     assert_eq!(search_json["themes"][0]["id"], "neon-harbor");
@@ -2559,7 +2929,11 @@ fn gallery_search_info_install_archive_and_update_end_to_end() {
         .args(["gallery", "info", "neon-harbor", "--json"])
         .output()
         .expect("gallery info");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let info_json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(info_json["theme"]["version"], "1.0.0");
 
@@ -2570,7 +2944,11 @@ fn gallery_search_info_install_archive_and_update_end_to_end() {
         .args(["theme", "install", "neon-harbor", "--json"])
         .output()
         .expect("install from gallery");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let install_json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(install_json["source"], "gallery");
     assert_eq!(install_json["origin"]["commit"], "1111aaaa");
@@ -2580,10 +2958,18 @@ fn gallery_search_info_install_archive_and_update_end_to_end() {
         .args(["use", "neon-harbor", "--quiet"])
         .output()
         .expect("use gallery theme");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 
     // 3. Publish v1.1.0 in index and run `kiseki theme update`.
-    std::fs::write(&manifest_path, raw_manifest.replace("\"0.1.0\"", "\"1.1.0\"")).unwrap();
+    std::fs::write(
+        &manifest_path,
+        raw_manifest.replace("\"0.1.0\"", "\"1.1.0\""),
+    )
+    .unwrap();
     let tar_v2 = kiseki_gallery::pack_dir_tar_gz(&pack_src, Some("neon-harbor-v2")).unwrap();
     let sha_v2 = kiseki_gallery::sha256_hex(&tar_v2);
     let archive_v2 = sandbox.path("dist/neon-harbor-1.1.0.kiseki.tar.gz");
@@ -2596,7 +2982,11 @@ fn gallery_search_info_install_archive_and_update_end_to_end() {
         .args(["theme", "update", "--all", "--json"])
         .output()
         .expect("theme update");
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let update_json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(update_json["updates"][0]["status"], "updated");
     assert_eq!(update_json["updates"][0]["fromVersion"], "1.0.0");
@@ -2609,12 +2999,26 @@ fn gallery_scoped_namespaces_coexist_and_resolve_unambiguous_short_slugs() {
     let alice_src = sandbox.path("src/alice-yanami");
     let bob_src = sandbox.path("src/bob-yanami");
     sandbox.run_ok(&[
-        "theme", "init", "yanami-anna", "--dir", alice_src.to_str().unwrap(),
-        "--name", "Yanami Alice", "--author", "Alice",
+        "theme",
+        "init",
+        "yanami-anna",
+        "--dir",
+        alice_src.to_str().unwrap(),
+        "--name",
+        "Yanami Alice",
+        "--author",
+        "Alice",
     ]);
     sandbox.run_ok(&[
-        "theme", "init", "yanami-anna", "--dir", bob_src.to_str().unwrap(),
-        "--name", "Yanami Bob", "--author", "Bob",
+        "theme",
+        "init",
+        "yanami-anna",
+        "--dir",
+        bob_src.to_str().unwrap(),
+        "--name",
+        "Yanami Bob",
+        "--author",
+        "Bob",
     ]);
     // Scoped IDs are rejected when creating a brand-new pack manifest.
     let bad_init = sandbox.run(&["theme", "init", "@alice/yanami-anna"]);
@@ -2684,7 +3088,10 @@ fn gallery_scoped_namespaces_coexist_and_resolve_unambiguous_short_slugs() {
         .unwrap();
     assert!(!ambig_info.status.success());
     let stderr = String::from_utf8_lossy(&ambig_info.stderr);
-    assert!(stderr.contains("@alice/yanami-anna") && stderr.contains("@bob/yanami-anna"), "{stderr}");
+    assert!(
+        stderr.contains("@alice/yanami-anna") && stderr.contains("@bob/yanami-anna"),
+        "{stderr}"
+    );
 
     // 2. Explicit `@alice/yanami-anna` installs cleanly.
     let out = sandbox
@@ -2693,7 +3100,11 @@ fn gallery_scoped_namespaces_coexist_and_resolve_unambiguous_short_slugs() {
         .args(["theme", "install", "@alice/yanami-anna", "--json"])
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let install_json: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(install_json["id"], "@alice/yanami-anna");
 
@@ -2710,7 +3121,11 @@ fn gallery_scoped_namespaces_coexist_and_resolve_unambiguous_short_slugs() {
         .args(["theme", "install", "@bob/yanami-anna", "--json"])
         .output()
         .unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let install_bob: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(install_bob["id"], "@bob/yanami-anna");
 
@@ -2718,7 +3133,10 @@ fn gallery_scoped_namespaces_coexist_and_resolve_unambiguous_short_slugs() {
     let ambig_use = sandbox.run(&["use", "yanami-anna", "--render-only"]);
     assert!(!ambig_use.status.success());
     let ambig_err = String::from_utf8_lossy(&ambig_use.stderr);
-    assert!(ambig_err.contains("@alice/yanami-anna") && ambig_err.contains("@bob/yanami-anna"), "{ambig_err}");
+    assert!(
+        ambig_err.contains("@alice/yanami-anna") && ambig_err.contains("@bob/yanami-anna"),
+        "{ambig_err}"
+    );
 
     sandbox.run_ok(&["use", "@bob/yanami-anna", "--render-only", "--quiet"]);
     let info_bob = sandbox.json(&["theme", "info", "--json"]);
@@ -2764,7 +3182,10 @@ fn theme_info_supports_optional_id_and_postfix_syntax() {
     assert!(text.contains("NERV UNIT-02"), "{text}");
     assert!(text.contains("balanced"), "{text}");
     assert!(text.contains("eco"), "{text}");
-    assert!(!text.contains("ultra"), "undeclared ultra must not appear:\n{text}");
+    assert!(
+        !text.contains("ultra"),
+        "undeclared ultra must not appear:\n{text}"
+    );
 }
 
 #[test]
@@ -2776,7 +3197,10 @@ fn declared_shader_profiles_enforce_selection_and_fallback_across_themes() {
     let rejected = sandbox.run(&["profile", "ultra", "--render-only"]);
     assert!(!rejected.status.success());
     let stderr = String::from_utf8_lossy(&rejected.stderr);
-    assert!(stderr.contains("ultra") && stderr.contains("balanced"), "{stderr}");
+    assert!(
+        stderr.contains("ultra") && stderr.contains("balanced"),
+        "{stderr}"
+    );
 
     // `crt` command is removed.
     let crt = sandbox.run(&["crt", "on"]);
@@ -2885,12 +3309,7 @@ fn coding_agent_theme_dual_slot_surface_and_targets_end_to_end() {
             .any(|c| c["name"] == "markdown.heading"),
         "expected agent/markdown contrast checks in:\n{val}"
     );
-    run_with_agents(&[
-        "theme",
-        "install",
-        agent_dir.to_str().unwrap(),
-        "--quiet",
-    ]);
+    run_with_agents(&["theme", "install", agent_dir.to_str().unwrap(), "--quiet"]);
 
     // 3. Switching to the agent theme routes to the agent slot only; terminal slot & ghostty stay untouched.
     let switched = json_with_agents(&[
@@ -2921,8 +3340,7 @@ fn coding_agent_theme_dual_slot_surface_and_targets_end_to_end() {
     assert!(oc_solid["theme"]["markdownHeading"].is_string());
     assert!(oc_solid["theme"]["diffAddedBg"].is_string());
 
-    let cc_solid: Value =
-        serde_json::from_str(&fs::read_to_string(&claude_file).unwrap()).unwrap();
+    let cc_solid: Value = serde_json::from_str(&fs::read_to_string(&claude_file).unwrap()).unwrap();
     assert_eq!(cc_solid["base"], "dark");
     assert!(cc_solid["overrides"]["claude"].is_string());
 
@@ -2930,12 +3348,24 @@ fn coding_agent_theme_dual_slot_surface_and_targets_end_to_end() {
     assert!(codex_solid.contains("<key>background</key>"));
 
     // 4. Configure persistent targets and verify unchecking unhooks the removed agent cleanly.
-    let set_two = json_with_agents(&["agent", "targets", "--set", "claude-code,opencode", "--json"]);
-    assert_eq!(set_two["agentTargets"], serde_json::json!(["claude-code", "opencode"]));
+    let set_two = json_with_agents(&[
+        "agent",
+        "targets",
+        "--set",
+        "claude-code,opencode",
+        "--json",
+    ]);
+    assert_eq!(
+        set_two["agentTargets"],
+        serde_json::json!(["claude-code", "opencode"])
+    );
 
     let set_one = json_with_agents(&["agent", "targets", "--set", "claude-code", "--json"]);
     assert_eq!(set_one["unhooked"], serde_json::json!(["opencode"]));
-    assert!(!opencode_file.exists(), "unchecking opencode must remove its drop-in");
+    assert!(
+        !opencode_file.exists(),
+        "unchecking opencode must remove its drop-in"
+    );
     assert!(claude_file.exists());
 
     // 5. Re-enable all three and toggle `agent surface transparent` vs `solid`.
@@ -2955,8 +3385,7 @@ fn coding_agent_theme_dual_slot_surface_and_targets_end_to_end() {
     assert_eq!(oc_trans["theme"]["backgroundPanel"], "none");
     assert_eq!(oc_trans["theme"]["backgroundElement"], "none");
 
-    let cc_trans: Value =
-        serde_json::from_str(&fs::read_to_string(&claude_file).unwrap()).unwrap();
+    let cc_trans: Value = serde_json::from_str(&fs::read_to_string(&claude_file).unwrap()).unwrap();
     assert_eq!(cc_trans["base"], "dark-ansi");
 
     let codex_trans = fs::read_to_string(&codex_file).unwrap();
@@ -3073,19 +3502,34 @@ fn coding_agent_phase2_pi_gemini_crush_agy_profile_and_phase3_import_end_to_end(
     assert_eq!(crush_json["theme"]["background"], "none");
 
     let gemini_raw = fs::read_to_string(&gemini_settings).unwrap();
-    assert!(gemini_raw.contains("// preserve user comment"), "{gemini_raw}");
+    assert!(
+        gemini_raw.contains("// preserve user comment"),
+        "{gemini_raw}"
+    );
     assert!(gemini_raw.contains("\"selectedAuthType\""), "{gemini_raw}");
     assert!(gemini_raw.contains("\"MyOwn\""), "{gemini_raw}");
     assert!(gemini_raw.contains("\"Kiseki\""), "{gemini_raw}");
-    assert!(gemini_raw.contains("\"Background\": \"none\""), "{gemini_raw}");
+    assert!(
+        gemini_raw.contains("\"Background\": \"none\""),
+        "{gemini_raw}"
+    );
 
     // 3. Unchecking gemini-cli removes only Kiseki's entries while preserving user keys & comments.
     let unhooked = json_env(&["agent", "targets", "--set", "pi", "--json"]);
-    assert_eq!(unhooked["unhooked"], serde_json::json!(["gemini-cli", "crush"]));
+    assert_eq!(
+        unhooked["unhooked"],
+        serde_json::json!(["gemini-cli", "crush"])
+    );
     assert!(!crush_file.exists());
     let gemini_after = fs::read_to_string(&gemini_settings).unwrap();
-    assert!(gemini_after.contains("// preserve user comment"), "{gemini_after}");
-    assert!(gemini_after.contains("\"selectedAuthType\""), "{gemini_after}");
+    assert!(
+        gemini_after.contains("// preserve user comment"),
+        "{gemini_after}"
+    );
+    assert!(
+        gemini_after.contains("\"selectedAuthType\""),
+        "{gemini_after}"
+    );
     assert!(gemini_after.contains("\"MyOwn\""), "{gemini_after}");
     assert!(!gemini_after.contains("\"Kiseki\""), "{gemini_after}");
 
@@ -3106,14 +3550,20 @@ fn coding_agent_phase2_pi_gemini_crush_agy_profile_and_phase3_import_end_to_end(
     let wt_on = fs::read_to_string(sandbox.path("wt-settings.json")).unwrap();
     assert!(wt_on.contains("// keep this comment"), "{wt_on}");
     assert!(wt_on.contains("Kiseki Agent: Midnight Agent"), "{wt_on}");
-    assert!(wt_on.contains("{b4f7c2a1-9e6d-4b3a-8c1e-5d2f7a8b9c0e}"), "{wt_on}");
+    assert!(
+        wt_on.contains("{b4f7c2a1-9e6d-4b3a-8c1e-5d2f7a8b9c0e}"),
+        "{wt_on}"
+    );
 
     let prof_off = json_env(&["agent", "profile", "off", "--json"]);
     assert_eq!(prof_off["enabled"], false);
     let wt_off = fs::read_to_string(sandbox.path("wt-settings.json")).unwrap();
     assert!(wt_off.contains("// keep this comment"), "{wt_off}");
     assert!(!wt_off.contains("Kiseki Agent: Midnight Agent"), "{wt_off}");
-    assert!(!wt_off.contains("{b4f7c2a1-9e6d-4b3a-8c1e-5d2f7a8b9c0e}"), "{wt_off}");
+    assert!(
+        !wt_off.contains("{b4f7c2a1-9e6d-4b3a-8c1e-5d2f7a8b9c0e}"),
+        "{wt_off}"
+    );
 
     // 6. Phase 3: `kiseki theme import --from opencode|claude-code|tmtheme` -> validate -> install.
     let oc_src = sandbox.dir.path().join("sample-opencode.json");
@@ -3168,28 +3618,49 @@ fn iterm2_unreadable_files_block_recovery_and_purge_but_allow_retry() {
     let sandbox = Sandbox::new();
     let root = sandbox.kiseki_home();
     fs::create_dir_all(&root).unwrap();
-    fs::write(root.join("config.toml"), "enabledAdapters = [\"iterm2\", \"pwsh\"]\n").unwrap();
+    fs::write(
+        root.join("config.toml"),
+        "enabledAdapters = [\"iterm2\", \"pwsh\"]\n",
+    )
+    .unwrap();
     fs::create_dir_all(sandbox.home().join("Library/Application Support/iTerm2")).unwrap();
     // The explicit Active path can legitimately use the usual Agent filename.
     let host = sandbox.path("kiseki-agent.json");
-    let cli = |args: &[&str]| sandbox.command().env("KISEKI_ITERM2_DYNAMIC_PROFILE", &host)
-        .args(args).arg("--json").output().unwrap();
+    let cli = |args: &[&str]| {
+        sandbox
+            .command()
+            .env("KISEKI_ITERM2_DYNAMIC_PROFILE", &host)
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap()
+    };
     let installed = cli(&["use", "kyoto-sakura", "--target", "terminal"]);
     assert!(installed.status.success());
     assert!(host.exists());
-    let receipt = root.join("data/iterm2-profiles").join(kiseki_tx::sha256_hex(host.as_os_str().as_encoded_bytes()));
+    let receipt = root
+        .join("data/iterm2-profiles")
+        .join(kiseki_tx::sha256_hex(host.as_os_str().as_encoded_bytes()));
     let good_receipt = fs::read(&receipt).unwrap();
     fs::write(&receipt, "{").unwrap();
     let out = cli(&["use", "nerv-eva", "--only", "iterm2,pwsh"]);
     let report: Value = serde_json::from_slice(&out.stdout).unwrap();
     let targets = report["targets"].as_array().unwrap();
-    assert!(targets.iter().any(|t| t["adapter"] == "pwsh" && t["status"] == "applied"));
-    assert!(targets.iter().any(|t| t["adapter"] == "iterm2" && t["status"] == "render-only"));
+    assert!(targets
+        .iter()
+        .any(|t| t["adapter"] == "pwsh" && t["status"] == "applied"));
+    assert!(targets
+        .iter()
+        .any(|t| t["adapter"] == "iterm2" && t["status"] == "render-only"));
     fs::write(&receipt, good_receipt).unwrap();
 
     let pid = std::process::id().to_string();
-    assert!(cli(&["use", "starlight-8bit", "--target", "agent"]).status.success());
-    assert!(cli(&["agent", "enter", "--agent", "pi", "--pid", &pid]).status.success());
+    assert!(cli(&["use", "starlight-8bit", "--target", "agent"])
+        .status
+        .success());
+    assert!(cli(&["agent", "enter", "--agent", "pi", "--pid", &pid])
+        .status
+        .success());
     let leases = root.join("agent-sessions.json");
     let backup = root.join("agent-switch-restore/iterm2-terminal.json");
     let restore_data = fs::read(&backup).unwrap();
@@ -3207,7 +3678,8 @@ fn iterm2_unreadable_files_block_recovery_and_purge_but_allow_retry() {
     assert!(!leases.exists());
 
     fs::set_permissions(&host, fs::Permissions::from_mode(0o200)).unwrap();
-    if fs::read(&host).is_err() { // Root may read a write-only file.
+    if fs::read(&host).is_err() {
+        // Root may read a write-only file.
         assert!(!cli(&["recover", "--safe"]).status.success());
         let out = cli(&["uninstall", "--purge"]);
         let report: Value = serde_json::from_slice(&out.stdout).unwrap();
@@ -3237,40 +3709,73 @@ fn check_filtered_terminal_apply(prune: bool) {
     let sandbox = Sandbox::new();
     let config_dir = sandbox.kiseki_home();
     fs::create_dir_all(&config_dir).unwrap();
-    fs::write(config_dir.join("config.toml"),
-        "enabledAdapters = [\"iterm2\", \"wezterm\", \"pwsh\"]\nagentTargets = []\n").unwrap();
+    fs::write(
+        config_dir.join("config.toml"),
+        "enabledAdapters = [\"iterm2\", \"wezterm\", \"pwsh\"]\nagentTargets = []\n",
+    )
+    .unwrap();
     let iterm_profile = sandbox.path("kiseki-terminal.json");
     let wezterm_host = sandbox.path("wezterm.lua");
     let wezterm_live = config_dir.join("generated/wezterm.lua");
     fs::write(&wezterm_host, "local config = {}\nreturn config\n").unwrap();
     let cli = |args: &[&str]| {
-        let output = sandbox.command()
+        let output = sandbox
+            .command()
             .env("KISEKI_ITERM2_DYNAMIC_PROFILE", &iterm_profile)
             .env("KISEKI_WEZTERM_CONFIG", &wezterm_host)
-            .args(args).arg("--json").output().unwrap();
-        assert!(output.status.success(), "{args:?}: {}", String::from_utf8_lossy(&output.stderr));
+            .args(args)
+            .arg("--json")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
-    let profile = || serde_json::from_slice::<Value>(&fs::read(&iterm_profile).unwrap()).unwrap()["Profiles"][0].clone();
-    cli(&["use", "kyoto-sakura", "--target", "terminal", "--only", "wezterm,pwsh"]);
+    let profile = || {
+        serde_json::from_slice::<Value>(&fs::read(&iterm_profile).unwrap()).unwrap()["Profiles"][0]
+            .clone()
+    };
+    cli(&[
+        "use",
+        "kyoto-sakura",
+        "--target",
+        "terminal",
+        "--only",
+        "wezterm,pwsh",
+    ]);
     // Seed an existing managed host profile with its own parent on every test OS.
     let raw = fs::read_to_string(config_dir.join("generated/iterm2-dynamic-profile.json")).unwrap();
     let base = kiseki_compiler::iterm2::with_parent_name(&raw, "My Work Profile").unwrap();
-    let paths = kiseki_platform::KisekiPaths::new(&config_dir, config_dir.join("cache"), config_dir.join("data"));
+    let paths = kiseki_platform::KisekiPaths::new(
+        &config_dir,
+        config_dir.join("cache"),
+        config_dir.join("data"),
+    );
     let platform = kiseki_platform::SystemPlatform::new(paths);
     kiseki_tx::iterm2::replace(&platform, &iterm_profile, None, base.as_bytes(), true).unwrap();
     cli(&["use", "starlight-8bit", "--target", "agent"]);
     let pid = if prune {
-        let mut child = sandbox.command().arg("--version").stdout(std::process::Stdio::null()).spawn().unwrap();
+        let mut child = sandbox
+            .command()
+            .arg("--version")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
         let pid = child.id();
         assert!(child.wait().unwrap().success());
         pid
     } else {
         std::process::id()
-    }.to_string();
+    }
+    .to_string();
     cli(&["agent", "enter", "--agent", "pi", "--pid", &pid]);
     assert_eq!(profile()["Tags"][1], "starlight-8bit");
-    assert!(fs::read_to_string(&wezterm_live).unwrap().contains("starlight-8bit"));
+    assert!(fs::read_to_string(&wezterm_live)
+        .unwrap()
+        .contains("starlight-8bit"));
 
     cli(&["use", "nerv-eva", "--target", "terminal", "--only", "pwsh"]);
     assert_eq!(profile()["Tags"][1], "starlight-8bit");
@@ -3294,9 +3799,10 @@ fn agent_auto_switch_and_pi_hud_end_to_end() {
     let pi_theme = pi_dir.join("themes").join("kiseki.json");
     let pi_hud = pi_dir.join("extensions").join("kiseki-hud.ts");
     let wt_settings = sandbox.path("wt-settings.json");
-    let env = vec![
-        ("PI_CODING_AGENT_DIR".to_string(), pi_dir.to_string_lossy().into_owned()),
-    ];
+    let env = vec![(
+        "PI_CODING_AGENT_DIR".to_string(),
+        pi_dir.to_string_lossy().into_owned(),
+    )];
 
     let json_env = |args: &[&str]| -> Value {
         let mut cmd = sandbox.command();
@@ -3345,7 +3851,9 @@ fn agent_auto_switch_and_pi_hud_end_to_end() {
 
     // Simulate live shell entering & leaving Pi
     let my_pid = std::process::id().to_string();
-    let entered = json_env(&["agent", "enter", "--agent", "pi", "--pid", &my_pid, "--json"]);
+    let entered = json_env(&[
+        "agent", "enter", "--agent", "pi", "--pid", &my_pid, "--json",
+    ]);
     assert_eq!(entered["action"], "switched-to-agent");
     assert_eq!(entered["themeId"], "starlight-8bit");
     let wt_agent = fs::read_to_string(&wt_settings).unwrap();
@@ -3356,13 +3864,19 @@ fn agent_auto_switch_and_pi_hud_end_to_end() {
     assert_eq!(left["action"], "restored-terminal");
     assert_eq!(left["themeId"], "kyoto-sakura");
     let wt_restored = fs::read_to_string(&wt_settings).unwrap();
-    assert!(wt_restored.contains("Kiseki: Kyoto Sakura"), "{wt_restored}");
+    assert!(
+        wt_restored.contains("Kiseki: Kyoto Sakura"),
+        "{wt_restored}"
+    );
     assert!(!sandbox.kiseki_home().join("agent-sessions.json").exists());
 
     // Disabling HUD removes extension file cleanly
     let hud_off = json_env(&["agent", "hud", "off", "--json"]);
     assert_eq!(hud_off["enabled"], false);
-    assert!(!pi_hud.exists(), "kiseki-hud.ts must be removed when hud off");
+    assert!(
+        !pi_hud.exists(),
+        "kiseki-hud.ts must be removed when hud off"
+    );
 
     // Disabling switch removes `function global:pi` from env.ps1
     let sw_off = json_env(&["agent", "switch", "off", "--json"]);

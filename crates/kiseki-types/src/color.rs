@@ -50,8 +50,10 @@ impl Color {
         }
         let mut channels = [0u8; 3];
         for (index, slot) in channels.iter_mut().enumerate() {
-            let hi = hex_value(bytes[1 + index * 2]).ok_or_else(|| KisekiError::invalid_color(raw.to_string()))?;
-            let lo = hex_value(bytes[2 + index * 2]).ok_or_else(|| KisekiError::invalid_color(raw.to_string()))?;
+            let hi = hex_value(bytes[1 + index * 2])
+                .ok_or_else(|| KisekiError::invalid_color(raw.to_string()))?;
+            let lo = hex_value(bytes[2 + index * 2])
+                .ok_or_else(|| KisekiError::invalid_color(raw.to_string()))?;
             *slot = (hi << 4) | lo;
         }
         Ok(Self::from_rgb(channels[0], channels[1], channels[2]))
@@ -307,7 +309,17 @@ mod tests {
 
     #[test]
     fn rejects_malformed_hex() {
-        for bad in ["", "#", "#FFF", "F06A22", "#F06A2", "#F06A222", "#GGGGGG", "#F06A22\n", " #F06A22"] {
+        for bad in [
+            "",
+            "#",
+            "#FFF",
+            "F06A22",
+            "#F06A2",
+            "#F06A222",
+            "#GGGGGG",
+            "#F06A22\n",
+            " #F06A22",
+        ] {
             assert!(Color::parse_hex(bad).is_err(), "{bad:?} must be rejected");
         }
     }
@@ -320,7 +332,10 @@ mod tests {
             let delta = (i16::from(color.r()) - i16::from(roundtrip.r())).abs()
                 + (i16::from(color.g()) - i16::from(roundtrip.g())).abs()
                 + (i16::from(color.b()) - i16::from(roundtrip.b())).abs();
-            assert!(delta <= 3, "{hex} roundtrip drifted by {delta}: {roundtrip}");
+            assert!(
+                delta <= 3,
+                "{hex} roundtrip drifted by {delta}: {roundtrip}"
+            );
         }
     }
 
@@ -363,10 +378,19 @@ mod tests {
         let dim = Color::parse_hex("#55383B").unwrap();
         assert!(dim.contrast_ratio(bg) < 7.0);
         let boosted = dim.boost_contrast_to(bg, 7.0);
-        assert!(boosted.contrast_ratio(bg) >= 7.0, "got {}", boosted.contrast_ratio(bg));
+        assert!(
+            boosted.contrast_ratio(bg) >= 7.0,
+            "got {}",
+            boosted.contrast_ratio(bg)
+        );
         let before = dim.to_oklch();
         let after = boosted.to_oklch();
-        assert!((before.h - after.h).abs() < 12.0, "hue drifted {} -> {}", before.h, after.h);
+        assert!(
+            (before.h - after.h).abs() < 12.0,
+            "hue drifted {} -> {}",
+            before.h,
+            after.h
+        );
     }
 
     #[test]

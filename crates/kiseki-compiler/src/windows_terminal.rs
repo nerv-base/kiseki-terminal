@@ -48,7 +48,10 @@ pub const MANAGED_DEFAULTS_KEYS: &[&str] = &[
 /// survive a patch (`font.features`, `font.axes`, ...) along with its comments.
 pub const MANAGED_NESTED_KEYS: &[(&str, &[&str])] = &[
     ("font", &["face", "size", "cellHeight", "weight"]),
-    ("unfocusedAppearance", &["opacity", "backgroundImageOpacity"]),
+    (
+        "unfocusedAppearance",
+        &["opacity", "backgroundImageOpacity"],
+    ),
 ];
 
 /// The managed leaves of `key`, when it is a leaf-managed object.
@@ -126,7 +129,8 @@ impl WtVisualPayload {
 
     /// Parses the generated payload back from JSON.
     pub fn from_json(raw: &str) -> Result<Self> {
-        serde_json::from_str(raw).map_err(|error| kiseki_types::KisekiError::Json(error.to_string()))
+        serde_json::from_str(raw)
+            .map_err(|error| kiseki_types::KisekiError::Json(error.to_string()))
     }
 
     /// Rejects payloads that would smuggle a forbidden key past the adapter.
@@ -247,10 +251,7 @@ pub fn build(
         .and_then(|terminal| terminal.cursor_shape)
         .unwrap_or(CursorShape::Block);
     defaults.insert("cursorShape".to_string(), json!(cursor.windows_terminal()));
-    defaults.insert(
-        "opacity".to_string(),
-        json!(percent(theme.window_opacity)),
-    );
+    defaults.insert("opacity".to_string(), json!(percent(theme.window_opacity)));
 
     let mut unfocused_appearance = Map::new();
     if let Some(window) = theme.atmosphere.window.as_ref() {
@@ -258,7 +259,10 @@ pub fn build(
         if let Some(padding) = window.padding {
             defaults.insert(
                 "padding".to_string(),
-                json!(format!("{}, {}, {}, {}", padding.x, padding.y, padding.x, padding.y)),
+                json!(format!(
+                    "{}, {}, {}, {}",
+                    padding.x, padding.y, padding.x, padding.y
+                )),
             );
         }
         if let Some(unfocused) = window.unfocused_opacity {
@@ -420,14 +424,16 @@ fn wt_stretch(fit: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiseki_schema::{ThemePack, ResolvedTheme};
+    use kiseki_schema::{ResolvedTheme, ThemePack};
     use kiseki_types::RenderingProfile;
     use std::path::PathBuf;
 
     fn theme(profile: RenderingProfile) -> ResolvedTheme {
         let pack = ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         };
         ResolvedTheme::from_pack(&pack, profile)
     }
@@ -449,12 +455,20 @@ mod tests {
             assert!(!payload.defaults.contains_key(*forbidden), "{forbidden}");
         }
         assert_eq!(payload.scheme_name(), "Kiseki: NERV UNIT-02");
-        assert_eq!(payload.top_level_theme.as_deref(), Some("Kiseki: NERV UNIT-02"));
+        assert_eq!(
+            payload.top_level_theme.as_deref(),
+            Some("Kiseki: NERV UNIT-02")
+        );
     }
 
     #[test]
     fn scheme_maps_magenta_to_purple() {
-        let payload = build(&theme(RenderingProfile::Balanced), &["monospace".into()], None, None);
+        let payload = build(
+            &theme(RenderingProfile::Balanced),
+            &["monospace".into()],
+            None,
+            None,
+        );
         assert_eq!(payload.scheme["purple"], "#E05A6D");
         assert_eq!(payload.scheme["brightPurple"], "#FFA58F");
         assert!(payload.scheme.get("magenta").is_none());
@@ -463,7 +477,12 @@ mod tests {
 
     #[test]
     fn defaults_carry_font_cursor_opacity_and_padding() {
-        let payload = build(&theme(RenderingProfile::Balanced), &["Maple Mono NF CN".into()], None, None);
+        let payload = build(
+            &theme(RenderingProfile::Balanced),
+            &["Maple Mono NF CN".into()],
+            None,
+            None,
+        );
         assert_eq!(payload.defaults["font"]["face"], "Maple Mono NF CN");
         assert_eq!(payload.defaults["font"]["size"], 12.0);
         assert_eq!(payload.defaults["font"]["cellHeight"], "1.26");
@@ -518,7 +537,11 @@ mod tests {
         assert!(!static_payload
             .defaults
             .contains_key("experimental.pixelShaderPath"));
-        assert!(static_payload.lint().is_empty(), "{:?}", static_payload.lint());
+        assert!(
+            static_payload.lint().is_empty(),
+            "{:?}",
+            static_payload.lint()
+        );
     }
 
     #[test]
@@ -531,8 +554,13 @@ mod tests {
             Some(&PathBuf::from("/wall.png")),
             Some(&PathBuf::from("/active.hlsl")),
         );
-        assert_eq!(live.defaults["experimental.pixelShaderPath"], "/active.hlsl");
-        assert!(!live.defaults.contains_key("experimental.pixelShaderImagePath"));
+        assert_eq!(
+            live.defaults["experimental.pixelShaderPath"],
+            "/active.hlsl"
+        );
+        assert!(!live
+            .defaults
+            .contains_key("experimental.pixelShaderImagePath"));
         assert!(!live.defaults.contains_key("backgroundImage"));
 
         let static_off = build(
@@ -547,7 +575,12 @@ mod tests {
 
     #[test]
     fn accessibility_payload_has_no_wallpaper_or_shader() {
-        let payload = build(&theme(RenderingProfile::Accessibility), &["monospace".into()], None, None);
+        let payload = build(
+            &theme(RenderingProfile::Accessibility),
+            &["monospace".into()],
+            None,
+            None,
+        );
         assert!(!payload.defaults.contains_key("backgroundImage"));
         assert!(payload
             .defaults
@@ -568,7 +601,12 @@ mod tests {
 
     #[test]
     fn payload_roundtrips_through_json() {
-        let payload = build(&theme(RenderingProfile::Balanced), &["monospace".into()], None, None);
+        let payload = build(
+            &theme(RenderingProfile::Balanced),
+            &["monospace".into()],
+            None,
+            None,
+        );
         let encoded = serde_json::to_string(&payload).unwrap();
         let decoded = WtVisualPayload::from_json(&encoded).unwrap();
         assert_eq!(decoded, payload);
@@ -576,8 +614,15 @@ mod tests {
 
     #[test]
     fn lint_rejects_forbidden_and_unmanaged_keys() {
-        let mut payload = build(&theme(RenderingProfile::Balanced), &["monospace".into()], None, None);
-        payload.defaults.insert("scrollbarState".into(), json!("hidden"));
+        let mut payload = build(
+            &theme(RenderingProfile::Balanced),
+            &["monospace".into()],
+            None,
+            None,
+        );
+        payload
+            .defaults
+            .insert("scrollbarState".into(), json!("hidden"));
         payload.defaults.insert("somethingElse".into(), json!(1));
         let codes: Vec<String> = payload.lint().into_iter().map(|d| d.code).collect();
         assert!(codes.contains(&"adapter.wt.forbidden-key".to_string()));

@@ -37,7 +37,9 @@ pub enum Durability {
 }
 
 /// Primary usage category of a theme pack (RFC-0007).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum ThemeCategory {
     /// Classic terminal / shell theme (wallpaper, shaders, prompt, fastfetch).
@@ -237,8 +239,14 @@ mod tests {
             "managed-template".parse::<PromptPolicy>().unwrap(),
             PromptPolicy::ManagedTemplate
         );
-        assert_eq!("Palette".parse::<PromptPolicy>().unwrap(), PromptPolicy::PaletteOnly);
-        assert_eq!("off".parse::<PromptPolicy>().unwrap(), PromptPolicy::Disabled);
+        assert_eq!(
+            "Palette".parse::<PromptPolicy>().unwrap(),
+            PromptPolicy::PaletteOnly
+        );
+        assert_eq!(
+            "off".parse::<PromptPolicy>().unwrap(),
+            PromptPolicy::Disabled
+        );
         assert!("maybe".parse::<PromptPolicy>().is_err());
         assert_eq!(PromptPolicy::default(), PromptPolicy::ManagedTemplate);
     }
@@ -271,6 +279,9 @@ mod tests {
         assert!("bogus".parse::<Durability>().is_err());
         assert_eq!(Durability::Full.as_str(), "full");
         assert_eq!(Durability::Batch.to_string(), "batch");
-        assert_eq!(serde_json::to_string(&Durability::None).unwrap(), "\"none\"");
+        assert_eq!(
+            serde_json::to_string(&Durability::None).unwrap(),
+            "\"none\""
+        );
     }
 }

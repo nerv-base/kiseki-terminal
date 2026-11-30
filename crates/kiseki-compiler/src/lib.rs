@@ -28,8 +28,8 @@ use std::path::PathBuf;
 use kiseki_schema::ResolvedTheme;
 use kiseki_types::{Diagnostic, DiagnosticReport, KisekiError, PromptPolicy, Result};
 
-pub use artifact::{ArtifactMap, ArtifactPath};
 pub use artifact::names as artifact_names;
+pub use artifact::{ArtifactMap, ArtifactPath};
 pub use shell::ShellKind;
 pub use windows_terminal::{WtAgentProfilePayload, WtVisualPayload};
 
@@ -39,7 +39,8 @@ pub struct MacOsFontScale(Option<f64>);
 
 impl MacOsFontScale {
     fn points(self, size: f64) -> f64 {
-        self.0.map_or(size, |scale| (size * scale * 2.0).round() / 2.0)
+        self.0
+            .map_or(size, |scale| (size * scale * 2.0).round() / 2.0)
     }
 }
 
@@ -465,7 +466,8 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
     diagnostics.extend(payload.lint());
     artifacts.insert(
         artifact::names::WT_VISUAL,
-        serde_json::to_string_pretty(&payload).map_err(|error| KisekiError::Json(error.to_string()))?,
+        serde_json::to_string_pretty(&payload)
+            .map_err(|error| KisekiError::Json(error.to_string()))?,
     )?;
 
     // --- shell environments ---------------------------------------------
@@ -546,7 +548,10 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
     artifacts.insert(artifact::names::HELIX_TOML, tier2::render_helix(theme))?;
     artifacts.insert(artifact::names::TMUX_CONF, tier2::render_tmux(theme))?;
     artifacts.insert(artifact::names::ZELLIJ_KDL, tier2::render_zellij(theme))?;
-    artifacts.insert(artifact::names::BAT_TMTHEME, tier2::render_bat_tmtheme(theme))?;
+    artifacts.insert(
+        artifact::names::BAT_TMTHEME,
+        tier2::render_bat_tmtheme(theme),
+    )?;
     artifacts.insert(artifact::names::DELTA_GITCONFIG, tier2::render_delta(theme))?;
     artifacts.insert(artifact::names::LAZYGIT_YML, tier2::render_lazygit(theme))?;
     artifacts.insert(artifact::names::BTOP_THEME, tier2::render_btop(theme))?;
@@ -774,7 +779,7 @@ pub fn shell_init_script(shell: ShellKind, config_dir: &std::path::Path, aliases
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiseki_schema::{ThemePack, ResolvedTheme};
+    use kiseki_schema::{ResolvedTheme, ThemePack};
     use kiseki_types::RenderingProfile;
     use std::path::Path;
 
@@ -784,8 +789,10 @@ mod tests {
 
     fn pack() -> ThemePack {
         let mut pack = ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         };
         if let Some(shader) = pack
             .tokens
@@ -852,7 +859,11 @@ mod tests {
         assert!(glsl.contains("mainImage"));
         assert!(!glsl.contains("#version"));
         assert!(!glsl.contains("void main()"));
-        assert!(output.artifacts.get("shaders/active.hlsl").unwrap().contains("46.0000"));
+        assert!(output
+            .artifacts
+            .get("shaders/active.hlsl")
+            .unwrap()
+            .contains("46.0000"));
         assert!(!output.diagnostics.has_fatal());
     }
 
@@ -864,8 +875,14 @@ mod tests {
             RenderingProfile::Ultra,
         ] {
             let output = compile_at(profile);
-            assert!(output.artifacts.contains("shaders/active.glsl"), "{profile}");
-            assert!(output.artifacts.contains("shaders/active.hlsl"), "{profile}");
+            assert!(
+                output.artifacts.contains("shaders/active.glsl"),
+                "{profile}"
+            );
+            assert!(
+                output.artifacts.contains("shaders/active.hlsl"),
+                "{profile}"
+            );
             assert!(!output.diagnostics.has_fatal(), "{profile}");
             let level = profile.quality_level().to_string();
             assert!(output
@@ -880,13 +897,24 @@ mod tests {
     fn static_and_accessibility_profiles_emit_no_shader() {
         for profile in [RenderingProfile::Static, RenderingProfile::Accessibility] {
             let output = compile_at(profile);
-            assert!(!output.artifacts.contains("shaders/active.glsl"), "{profile}");
-            assert!(!output.artifacts.contains("shaders/active.hlsl"), "{profile}");
+            assert!(
+                !output.artifacts.contains("shaders/active.glsl"),
+                "{profile}"
+            );
+            assert!(
+                !output.artifacts.contains("shaders/active.hlsl"),
+                "{profile}"
+            );
             let ghostty = output.artifacts.get("ghostty.conf").unwrap();
             assert!(ghostty.contains("custom-shader =\n"), "{ghostty}");
-            assert!(ghostty.contains("custom-shader-animation = false\n"), "{ghostty}");
+            assert!(
+                ghostty.contains("custom-shader-animation = false\n"),
+                "{ghostty}"
+            );
             assert!(!ghostty.contains("active.glsl"), "{ghostty}");
-            let payload = WtVisualPayload::from_json(output.artifacts.get("wt-visual.json").unwrap()).unwrap();
+            let payload =
+                WtVisualPayload::from_json(output.artifacts.get("wt-visual.json").unwrap())
+                    .unwrap();
             assert!(payload
                 .defaults
                 .keys()
@@ -928,7 +956,10 @@ mod tests {
         let parsed = fastfetch::parse_body(raw).unwrap();
         let logo = parsed["logo"]["source"].as_str().unwrap();
         assert!(Path::new(logo).is_absolute(), "{logo}");
-        assert!(logo.replace('\\', "/").ends_with("/assets/logo.txt"), "{logo}");
+        assert!(
+            logo.replace('\\', "/").ends_with("/assets/logo.txt"),
+            "{logo}"
+        );
         #[cfg(windows)]
         assert!(!logo.contains('/'), "mixed separators on Windows: {logo}");
         assert!(fastfetch::is_declarative(&parsed));
@@ -1013,7 +1044,8 @@ mod tests {
             .with_logo(Some(LOGO)),
         )
         .unwrap();
-        let payload = WtVisualPayload::from_json(output.artifacts.get("wt-visual.json").unwrap()).unwrap();
+        let payload =
+            WtVisualPayload::from_json(output.artifacts.get("wt-visual.json").unwrap()).unwrap();
         let wallpaper = payload.defaults["experimental.pixelShaderImagePath"]
             .as_str()
             .unwrap();
@@ -1024,10 +1056,17 @@ mod tests {
         // Live shader mode composites the wallpaper in t1 and omits static `backgroundImage`.
         assert!(!payload.defaults.contains_key("backgroundImage"));
         let ghostty = output.artifacts.get("ghostty.conf").unwrap();
-        assert!(ghostty.contains(&donor.to_string_lossy().to_string()), "{ghostty}");
-        let fastfetch = fastfetch::parse_body(output.artifacts.get("fastfetch.jsonc").unwrap()).unwrap();
+        assert!(
+            ghostty.contains(&donor.to_string_lossy().to_string()),
+            "{ghostty}"
+        );
+        let fastfetch =
+            fastfetch::parse_body(output.artifacts.get("fastfetch.jsonc").unwrap()).unwrap();
         let logo = fastfetch["logo"]["source"].as_str().unwrap();
-        assert!(logo.starts_with(&donor.to_string_lossy().to_string()), "{logo}");
+        assert!(
+            logo.starts_with(&donor.to_string_lossy().to_string()),
+            "{logo}"
+        );
 
         // Static profile (no shader) carries the donor wallpaper on `backgroundImage`.
         let (static_theme, static_options) = input(RenderingProfile::Static);
@@ -1040,7 +1079,8 @@ mod tests {
         )
         .unwrap();
         let static_payload =
-            WtVisualPayload::from_json(static_output.artifacts.get("wt-visual.json").unwrap()).unwrap();
+            WtVisualPayload::from_json(static_output.artifacts.get("wt-visual.json").unwrap())
+                .unwrap();
         let static_wall = static_payload.defaults["backgroundImage"].as_str().unwrap();
         assert!(
             static_wall.starts_with(&donor.to_string_lossy().to_string()),

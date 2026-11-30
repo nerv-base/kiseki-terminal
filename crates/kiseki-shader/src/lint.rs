@@ -109,20 +109,27 @@ fn tokenize(expr: &str) -> Option<Vec<Token>> {
             c if c.is_ascii_digit() || c == '.' => {
                 let start = index;
                 while index < chars.len()
-                    && (chars[index].is_ascii_digit() || chars[index] == '.' || chars[index] == 'e' || chars[index] == 'E')
+                    && (chars[index].is_ascii_digit()
+                        || chars[index] == '.'
+                        || chars[index] == 'e'
+                        || chars[index] == 'E')
                 {
                     index += 1;
                 }
                 let literal: String = chars[start..index].iter().collect();
                 // Skip a trailing float suffix (0.5f, 0.5F, 0.5lf).
-                while index < chars.len() && matches!(chars[index], 'f' | 'F' | 'l' | 'L' | 'u' | 'U') {
+                while index < chars.len()
+                    && matches!(chars[index], 'f' | 'F' | 'l' | 'L' | 'u' | 'U')
+                {
                     index += 1;
                 }
                 tokens.push(Token::Number(literal.parse().ok()?));
             }
             c if c.is_ascii_alphabetic() || c == '_' => {
                 let start = index;
-                while index < chars.len() && (chars[index].is_ascii_alphanumeric() || chars[index] == '_') {
+                while index < chars.len()
+                    && (chars[index].is_ascii_alphanumeric() || chars[index] == '_')
+                {
                     index += 1;
                 }
                 tokens.push(Token::Ident(chars[start..index].iter().collect()));
@@ -387,9 +394,7 @@ fn check_divisions(source: &str, eval: &ConstEval, lint: &mut SourceLint) {
                         "potential divide-by-zero at line {line}: `/ {divisor}` is not guarded"
                     ),
                 )
-                .with_hint(format!(
-                    "guard the divisor, e.g. `/ max({divisor}, 0.001)`"
-                )),
+                .with_hint(format!("guard the divisor, e.g. `/ max({divisor}, 0.001)`")),
             );
         }
         index = cursor;
@@ -429,7 +434,9 @@ fn read_divisor(rest: &str) -> String {
                 }
             }
             c if c.is_ascii_alphanumeric() || c == '_' => {
-                while index < chars.len() && (chars[index].is_ascii_alphanumeric() || chars[index] == '_') {
+                while index < chars.len()
+                    && (chars[index].is_ascii_alphanumeric() || chars[index] == '_')
+                {
                     out.push(chars[index]);
                     index += 1;
                 }
@@ -488,7 +495,13 @@ fn read_operator_tail(chars: &[char], from: usize) -> (String, usize) {
                 depth -= 1;
                 out.push(ch);
             }
-            c if c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '*' || c == '/' || c.is_whitespace() => {
+            c if c.is_ascii_alphanumeric()
+                || c == '_'
+                || c == '.'
+                || c == '*'
+                || c == '/'
+                || c.is_whitespace() =>
+            {
                 out.push(c);
             }
             _ => break,
@@ -504,19 +517,30 @@ fn read_operator_tail(chars: &[char], from: usize) -> (String, usize) {
 /// (`term.rgb / term.a`), where the channel can be exactly zero. The check is
 /// therefore conservative about *derived* arithmetic and strict about member
 /// access on a value that was never guarded.
-fn is_guarded_divisor(divisor: &str, eval: &ConstEval, guarded: &BTreeSet<String>, risky: &BTreeSet<String>) -> bool {
+fn is_guarded_divisor(
+    divisor: &str,
+    eval: &ConstEval,
+    guarded: &BTreeSet<String>,
+    risky: &BTreeSet<String>,
+) -> bool {
     let divisor = divisor.trim();
     if divisor.is_empty() {
         return false;
     }
-    if eval.eval(divisor).is_some_and(|value| value.abs() > f64::EPSILON) {
+    if eval
+        .eval(divisor)
+        .is_some_and(|value| value.abs() > f64::EPSILON)
+    {
         return true;
     }
     // A parenthesised group is judged by its contents: `(a * b)` is exactly as
     // safe as `a * b`, and treating the parentheses as opaque produced false
     // positives for `/ (KISEKI_PARAM_X * max(Scale, 1.0))`.
     let inner = strip_outer_parens(divisor);
-    if eval.eval(inner).is_some_and(|value| value.abs() > f64::EPSILON) {
+    if eval
+        .eval(inner)
+        .is_some_and(|value| value.abs() > f64::EPSILON)
+    {
         return true;
     }
     // Arithmetic at the top level (`a * b`, `a / b`) is a computed scalar, not
@@ -617,7 +641,16 @@ fn classify_identifiers(source: &str) -> (BTreeSet<String>, BTreeSet<String>) {
         };
         if matches!(
             name,
-            "const" | "static" | "float" | "int" | "vec2" | "vec3" | "vec4" | "float2" | "float3" | "float4"
+            "const"
+                | "static"
+                | "float"
+                | "int"
+                | "vec2"
+                | "vec3"
+                | "vec4"
+                | "float2"
+                | "float3"
+                | "float4"
         ) {
             continue;
         }
@@ -630,7 +663,9 @@ fn classify_identifiers(source: &str) -> (BTreeSet<String>, BTreeSet<String>) {
         let before = (guarded.len(), risky.len());
         for (name, rhs) in &assignments {
             let head = rhs.trim_start_matches('(').trim_end_matches(')').trim();
-            let guarded_rhs = rhs.parse::<f64>().is_ok_and(|value| value.abs() > f64::EPSILON)
+            let guarded_rhs = rhs
+                .parse::<f64>()
+                .is_ok_and(|value| value.abs() > f64::EPSILON)
                 || ["max(", "max (", "abs(", "saturate(", "length(", "sqrt("]
                     .iter()
                     .any(|prefix| head.starts_with(prefix))
@@ -732,7 +767,8 @@ fn check_loops(source: &str, lint: &mut SourceLint) {
             let (nested_depth, nested_iterations) = scan_nested(source, body_start);
             max_depth = max_depth.max(1 + nested_depth);
             if let Some(iterations) = nested_iterations {
-                max_iterations = Some(max_iterations.map_or(iterations, |current| current.max(iterations)));
+                max_iterations =
+                    Some(max_iterations.map_or(iterations, |current| current.max(iterations)));
             }
             index = body_start.max(index + len);
             continue;
@@ -750,7 +786,10 @@ fn check_loops(source: &str, lint: &mut SourceLint) {
         };
 
         if kind == LoopKind::While {
-            let condition = head.first().map(|clause| clause.trim().to_string()).unwrap_or_default();
+            let condition = head
+                .first()
+                .map(|clause| clause.trim().to_string())
+                .unwrap_or_default();
             lint.diagnostics.push(
                 Diagnostic::error(
                     "shader.loop.unbounded",
@@ -763,7 +802,8 @@ fn check_loops(source: &str, lint: &mut SourceLint) {
         } else {
             match for_trip_count(&head, &eval) {
                 Ok(iterations) => {
-                    max_iterations = Some(max_iterations.map_or(iterations, |current| current.max(iterations)));
+                    max_iterations =
+                        Some(max_iterations.map_or(iterations, |current| current.max(iterations)));
                 }
                 Err(reason) => {
                     let condition = head
@@ -788,7 +828,8 @@ fn check_loops(source: &str, lint: &mut SourceLint) {
         let (nested_depth, nested_iterations) = scan_nested(source, body_start);
         max_depth = max_depth.max(1 + nested_depth);
         if let Some(iterations) = nested_iterations {
-            max_iterations = Some(max_iterations.map_or(iterations, |current| current.max(iterations)));
+            max_iterations =
+                Some(max_iterations.map_or(iterations, |current| current.max(iterations)));
         }
         index = body_start.max(index + len);
     }
@@ -875,10 +916,10 @@ fn for_trip_count(header: &[String], eval: &ConstEval) -> std::result::Result<u3
     if header.len() != 3 {
         return Err("the header must have init, condition and step clauses".to_string());
     }
-    let (variable, start) =
-        parse_init(&header[0], eval).ok_or_else(|| "the initialiser is not a constant assignment".to_string())?;
-    let (condition_variable, op, bound_raw) =
-        parse_condition(&header[1]).ok_or_else(|| "the condition is not a constant comparison".to_string())?;
+    let (variable, start) = parse_init(&header[0], eval)
+        .ok_or_else(|| "the initialiser is not a constant assignment".to_string())?;
+    let (condition_variable, op, bound_raw) = parse_condition(&header[1])
+        .ok_or_else(|| "the condition is not a constant comparison".to_string())?;
     if condition_variable != variable {
         return Err(format!(
             "the condition tests `{condition_variable}` but the initialiser defines `{variable}`"
@@ -906,7 +947,11 @@ fn for_trip_count(header: &[String], eval: &ConstEval) -> std::result::Result<u3
         ));
     }
 
-    let distance = if ascending { bound - start } else { start - bound };
+    let distance = if ascending {
+        bound - start
+    } else {
+        start - bound
+    };
     let trip = match op {
         CmpOp::Lt | CmpOp::Gt => {
             if distance <= 0.0 {
@@ -972,7 +1017,10 @@ fn find_body_start(source: &str, args_start: usize) -> usize {
             b')' => {
                 depth -= 1;
                 if depth == 0 {
-                    return source[index..].find('{').map(|offset| index + offset).unwrap_or(index);
+                    return source[index..]
+                        .find('{')
+                        .map(|offset| index + offset)
+                        .unwrap_or(index);
                 }
             }
             _ => {}
@@ -1012,7 +1060,15 @@ fn check_unsafe_directives(source: &str, lint: &mut SourceLint) {
 
 fn count_texture_samples(source: &str) -> usize {
     let mut count = 0;
-    for needle in ["texture(", "textureLod(", "textureGrad(", "textureProj(", ".Sample(", ".SampleLevel(", ".Load("] {
+    for needle in [
+        "texture(",
+        "textureLod(",
+        "textureGrad(",
+        "textureProj(",
+        ".Sample(",
+        ".SampleLevel(",
+        ".Load(",
+    ] {
         count += source.matches(needle).count();
     }
     count
@@ -1160,7 +1216,11 @@ fn boundary_before(bytes: &[u8], index: usize) -> bool {
 
 fn line_of(source: &str, index: usize) -> usize {
     let limit = index.min(source.len());
-    source.as_bytes()[..limit].iter().filter(|b| **b == b'\n').count() + 1
+    source.as_bytes()[..limit]
+        .iter()
+        .filter(|b| **b == b'\n')
+        .count()
+        + 1
 }
 
 #[cfg(test)]
@@ -1186,7 +1246,11 @@ mod tests {
         assert!(lint.has_fatal());
         let diagnostic = &lint.diagnostics.items[0];
         assert_eq!(diagnostic.code, "shader.smoothstep.reversed");
-        assert!(diagnostic.hint.as_ref().unwrap().contains("1.0 - smoothstep"));
+        assert!(diagnostic
+            .hint
+            .as_ref()
+            .unwrap()
+            .contains("1.0 - smoothstep"));
     }
 
     #[test]
@@ -1214,7 +1278,10 @@ mod tests {
         ] {
             let lint = lint_source(source);
             assert!(
-                lint.diagnostics.items.iter().all(|d| d.code != "shader.smoothstep.reversed"),
+                lint.diagnostics
+                    .items
+                    .iter()
+                    .all(|d| d.code != "shader.smoothstep.reversed"),
                 "{source} -> {:?}",
                 lint.diagnostics
             );
@@ -1226,7 +1293,11 @@ mod tests {
         let lint = lint_source("vec3 c = term.rgb / term.a;");
         assert!(lint.has_fatal());
         assert_eq!(lint.diagnostics.items[0].code, "shader.division.unguarded");
-        assert!(lint.diagnostics.items[0].hint.as_ref().unwrap().contains("max(term.a, 0.001)"));
+        assert!(lint.diagnostics.items[0]
+            .hint
+            .as_ref()
+            .unwrap()
+            .contains("max(term.a, 0.001)"));
     }
 
     #[test]
@@ -1240,7 +1311,10 @@ mod tests {
         ] {
             let lint = lint_source(source);
             assert!(
-                lint.diagnostics.items.iter().all(|d| d.code != "shader.division.unguarded"),
+                lint.diagnostics
+                    .items
+                    .iter()
+                    .all(|d| d.code != "shader.division.unguarded"),
                 "{source} -> {:?}",
                 lint.diagnostics
             );

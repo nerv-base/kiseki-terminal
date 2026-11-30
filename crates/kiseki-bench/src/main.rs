@@ -622,7 +622,10 @@ fn main() {
         let full_kyoto_artifacts = compile(
             &CompileInput::new(
                 kyoto_resolved,
-                CompileOptions::new(full_platform.paths().config_dir(), theme_root.join(kyoto.id)),
+                CompileOptions::new(
+                    full_platform.paths().config_dir(),
+                    theme_root.join(kyoto.id),
+                ),
             )
             .with_glsl(Some(&kyoto.glsl))
             .with_hlsl(Some(&kyoto.hlsl))

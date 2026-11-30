@@ -372,12 +372,20 @@ pub fn run_self_update(
                 Some(
                     options
                         .lang
-                        .pick("运行 `kiseki update` 立即更新。", "Run `kiseki update` to install it.")
+                        .pick(
+                            "运行 `kiseki update` 立即更新。",
+                            "Run `kiseki update` to install it.",
+                        )
                         .to_string(),
                 )
             })
         } else if downgrade {
-            Some(ahead_of_channel_hint(&current_ver, &target_ver, options.channel, options.lang))
+            Some(ahead_of_channel_hint(
+                &current_ver,
+                &target_ver,
+                options.channel,
+                options.lang,
+            ))
         } else {
             None
         };
@@ -563,13 +571,9 @@ pub fn run_self_update(
             use_color,
             options.lang,
         );
-        match stream_download_with_resume(
-            &stream_agent,
-            url,
-            &archive_path,
-            &expected_sha,
-            |ev| bar.on_event(ev),
-        ) {
+        match stream_download_with_resume(&stream_agent, url, &archive_path, &expected_sha, |ev| {
+            bar.on_event(ev)
+        }) {
             Ok(bytes) => {
                 bar.finish_ok(bytes);
                 download_ok = Some((bytes, mirror_label.clone()));
@@ -593,7 +597,10 @@ pub fn run_self_update(
     let extracted_bin = staging_dir.path().join(binary_file_name(target_triple));
     extract_binary_from_archive(&archive_path, &target_tag, target_triple, &extracted_bin)?;
 
-    let has_receipt = matches!(install_source, InstallSource::Standalone { has_receipt: true });
+    let has_receipt = matches!(
+        install_source,
+        InstallSource::Standalone { has_receipt: true }
+    );
     let write_receipt = should_write_receipt(&canonical_exe, has_receipt, platform);
 
     replace_executable_atomically(
@@ -697,11 +704,8 @@ pub fn load_update_cache(paths: &KisekiPaths) -> Option<UpdateCache> {
 pub fn save_update_cache(paths: &KisekiPaths, cache: &UpdateCache) {
     let path = paths.cache_dir().join(UPDATE_CACHE_FILE);
     if let Ok(encoded) = serde_json::to_vec_pretty(cache) {
-        let _ = kiseki_platform::fs::atomic_write_with_sync(
-            &path,
-            &encoded,
-            SyncMode::AtomicNoSync,
-        );
+        let _ =
+            kiseki_platform::fs::atomic_write_with_sync(&path, &encoded, SyncMode::AtomicNoSync);
     }
 }
 
@@ -757,8 +761,9 @@ fn current_binary_version(platform: &dyn Platform, loopback_only: bool) -> Resul
 }
 
 pub fn current_executable_paths() -> Result<(PathBuf, PathBuf)> {
-    let raw = std::env::current_exe()
-        .map_err(|e| KisekiError::other(format!("could not determine current executable path: {e}")))?;
+    let raw = std::env::current_exe().map_err(|e| {
+        KisekiError::other(format!("could not determine current executable path: {e}"))
+    })?;
     // On Linux `/proc/self/exe` can carry a `" (deleted)"` suffix if another
     // terminal already replaced the binary while this process was alive.
     let raw_str = raw.to_string_lossy();
@@ -834,11 +839,7 @@ fn normalize_slashes(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-fn detect_homebrew_prefix(
-    norm: &str,
-    lower: &str,
-    platform: &dyn Platform,
-) -> Option<PathBuf> {
+fn detect_homebrew_prefix(norm: &str, lower: &str, platform: &dyn Platform) -> Option<PathBuf> {
     if let Some(idx) = lower.find("/cellar/kiseki/") {
         let prefix = if idx == 0 { "/" } else { &norm[..idx] };
         return Some(PathBuf::from(prefix));
@@ -953,7 +954,10 @@ fn check_binary_writable(path: &Path) -> std::result::Result<(), String> {
     // Same-directory rename requires write permission on the parent directory.
     match tempfile::NamedTempFile::new_in(parent) {
         Ok(_) => Ok(()),
-        Err(err) => Err(format!("directory `{}` is not writable: {err}", parent.display())),
+        Err(err) => Err(format!(
+            "directory `{}` is not writable: {err}",
+            parent.display()
+        )),
     }
 }
 
@@ -1028,8 +1032,8 @@ fn extract_binary_from_tar_gz(
         .map_err(|e| KisekiError::other(format!("invalid tar.gz release archive: {e}")))?;
 
     for entry_res in entries {
-        let mut entry = entry_res
-            .map_err(|e| KisekiError::other(format!("corrupt tar entry: {e}")))?;
+        let mut entry =
+            entry_res.map_err(|e| KisekiError::other(format!("corrupt tar entry: {e}")))?;
         let ty = entry.header().entry_type();
         if ty.is_pax_global_extensions()
             || ty.is_pax_local_extensions()
@@ -1052,7 +1056,9 @@ fn extract_binary_from_tar_gz(
         if ty.is_file() && (clean == expected_nested || clean == bin_name) {
             let written = copy_bounded_entry(&mut entry, out_path, MAX_BINARY_BYTES)?;
             if written == 0 {
-                return Err(KisekiError::other("extracted empty binary from release archive"));
+                return Err(KisekiError::other(
+                    "extracted empty binary from release archive",
+                ));
             }
             return Ok(());
         }
@@ -1127,7 +1133,9 @@ fn extract_binary_from_zip(
         if name == expected_nested || name == bin_name {
             let written = copy_bounded_entry(&mut entry, out_path, MAX_BINARY_BYTES)?;
             if written == 0 {
-                return Err(KisekiError::other("extracted empty binary from release zip"));
+                return Err(KisekiError::other(
+                    "extracted empty binary from release zip",
+                ));
             }
             return Ok(());
         }
@@ -1182,7 +1190,10 @@ fn replace_executable_atomically(
     staging_dir: &Path,
 ) -> Result<()> {
     let dest_dir = dest.parent().ok_or_else(|| {
-        KisekiError::other(format!("invalid destination binary path `{}`", dest.display()))
+        KisekiError::other(format!(
+            "invalid destination binary path `{}`",
+            dest.display()
+        ))
     })?;
     let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
@@ -1301,7 +1312,8 @@ fn replace_executable_atomically(
         if let Ok(bin_sha) = sha256_file(dest) {
             let tmp_receipt = staging_dir.join("core.receipt");
             if fs::write(&tmp_receipt, format!("{target_tag}\t{bin_sha}\n")).is_ok() {
-                let _ = atomic_install_file(&tmp_receipt, &dest_dir.join(RELEASE_RECEIPT_NAME), false);
+                let _ =
+                    atomic_install_file(&tmp_receipt, &dest_dir.join(RELEASE_RECEIPT_NAME), false);
             }
         }
     }
@@ -1367,7 +1379,12 @@ fn run_post_update_sync(
         }
 
         let res = if capture_output {
-            cmd.output().map(|out| (out.status.success(), String::from_utf8_lossy(&out.stderr).trim().to_string()))
+            cmd.output().map(|out| {
+                (
+                    out.status.success(),
+                    String::from_utf8_lossy(&out.stderr).trim().to_string(),
+                )
+            })
         } else {
             cmd.status().map(|st| (st.success(), String::new()))
         };
@@ -1541,12 +1558,24 @@ impl SingleProgressBar {
             20
         };
         let short_label = truncate_label(&self.label, label_limit);
-        let bar_width = if term_cols >= 100 { 18 } else if term_cols >= 80 { 12 } else { 8 };
+        let bar_width = if term_cols >= 100 {
+            18
+        } else if term_cols >= 80 {
+            12
+        } else {
+            8
+        };
 
         let raw_line = match ev {
-            DownloadEvent::Started { offset, total } => {
-                self.format_dl_line(spinner, &short_label, bar_width, term_cols, offset, total, 0.0)
-            }
+            DownloadEvent::Started { offset, total } => self.format_dl_line(
+                spinner,
+                &short_label,
+                bar_width,
+                term_cols,
+                offset,
+                total,
+                0.0,
+            ),
             DownloadEvent::Progress {
                 downloaded,
                 total,
@@ -1773,7 +1802,11 @@ mod tests {
         let standalone_bin = standalone_dir.join("kiseki");
         fs::create_dir_all(&standalone_dir).unwrap();
         fs::write(&standalone_bin, b"bin").unwrap();
-        fs::write(standalone_dir.join(RELEASE_RECEIPT_NAME), "v2.0.0\tdeadbeef\n").unwrap();
+        fs::write(
+            standalone_dir.join(RELEASE_RECEIPT_NAME),
+            "v2.0.0\tdeadbeef\n",
+        )
+        .unwrap();
         assert_eq!(
             classify_install_source(&standalone_bin, &standalone_bin, &platform),
             InstallSource::Standalone { has_receipt: true }
@@ -1813,7 +1846,11 @@ mod tests {
             header.set_size(0);
             header.set_cksum();
             builder
-                .append_link(&mut header, "kiseki-v2.0.0-x86_64-unknown-linux-musl/kiseki", "/etc/passwd")
+                .append_link(
+                    &mut header,
+                    "kiseki-v2.0.0-x86_64-unknown-linux-musl/kiseki",
+                    "/etc/passwd",
+                )
                 .unwrap();
             builder.into_inner().unwrap().finish().unwrap();
         }
@@ -1854,7 +1891,10 @@ mod tests {
         }
         let out_unix = dir.path().join("kiseki-unix");
         extract_binary_from_archive(&tgz, "v2.0.1", "aarch64-apple-darwin", &out_unix).unwrap();
-        assert_eq!(fs::read(&out_unix).unwrap(), b"#!/bin/sh\necho kiseki 2.0.1\n");
+        assert_eq!(
+            fs::read(&out_unix).unwrap(),
+            b"#!/bin/sh\necho kiseki 2.0.1\n"
+        );
 
         // zip
         let zip_path = dir.path().join("ok.zip");

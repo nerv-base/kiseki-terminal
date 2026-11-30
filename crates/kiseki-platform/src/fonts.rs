@@ -412,7 +412,8 @@ impl FontScanner {
             }
             match parse_face(&path) {
                 Some(face) => {
-                    self.parses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    self.parses
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     direct_faces.push(face);
                 }
                 None => inventory.unreadable_files += 1,
@@ -724,7 +725,11 @@ fn parse_face_slow(path: &Path) -> Option<FontFaceInfo> {
 }
 
 /// Conventional font directories for the host.
-pub fn default_font_dirs(os: OsKind, home: Option<&Path>, env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
+pub fn default_font_dirs(
+    os: OsKind,
+    home: Option<&Path>,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     match os {
         OsKind::MacOs => {
@@ -752,7 +757,12 @@ pub fn default_font_dirs(os: OsKind, home: Option<&Path>, env: &dyn Fn(&str) -> 
                 dirs.push(PathBuf::from("C:\\Windows\\Fonts"));
             }
             if let Some(local) = env("LOCALAPPDATA") {
-                dirs.push(PathBuf::from(local).join("Microsoft").join("Windows").join("Fonts"));
+                dirs.push(
+                    PathBuf::from(local)
+                        .join("Microsoft")
+                        .join("Windows")
+                        .join("Fonts"),
+                );
             }
         }
     }
@@ -1062,7 +1072,11 @@ mod tests {
                     version: "7.9".to_string(),
                     core: false, // merge must preserve core=true from embedded
                     filename_pattern: Some("-(Regular|Medium|Bold|Italic)\\.ttf$".to_string()),
-                    families: base.resolve_id("maple-mono-nf-cn").unwrap().families.clone(),
+                    families: base
+                        .resolve_id("maple-mono-nf-cn")
+                        .unwrap()
+                        .families
+                        .clone(),
                     post_script_names: vec![],
                     download: Some(FontDownload {
                         url: "https://dl.kisekiterm.dev/fonts/packs/abc.zip".to_string(),
@@ -1125,7 +1139,12 @@ mod tests {
     #[test]
     fn scanner_reads_family_and_postscript_names() {
         let dir = tempfile::tempdir().unwrap();
-        write_font(dir.path(), "TestMono.ttf", "Test Mono", Some("TestMono-Regular"));
+        write_font(
+            dir.path(),
+            "TestMono.ttf",
+            "Test Mono",
+            Some("TestMono-Regular"),
+        );
         let scanner = FontScanner::new();
         let inventory = scanner.scan(&[dir.path().to_path_buf()]);
         assert_eq!(inventory.faces.len(), 1);
@@ -1228,7 +1247,12 @@ mod tests {
     #[test]
     fn catalog_ids_resolve_to_installed_families() {
         let dir = tempfile::tempdir().unwrap();
-        write_font(dir.path(), "JetBrains.ttf", "JetBrainsMono Nerd Font", Some("JetBrainsMonoNF-Regular"));
+        write_font(
+            dir.path(),
+            "JetBrains.ttf",
+            "JetBrainsMono Nerd Font",
+            Some("JetBrainsMonoNF-Regular"),
+        );
         let scanner = FontScanner::new();
         let inventory = scanner.scan(&[dir.path().to_path_buf()]);
 
@@ -1240,7 +1264,10 @@ mod tests {
         assert_eq!(statuses[0].catalog_id.as_deref(), Some("jetbrains-mono-nf"));
         assert!(statuses[0].installed);
         assert_eq!(statuses[0].resolved_family, "JetBrainsMono Nerd Font");
-        assert_eq!(statuses[0].path.as_ref().unwrap().file_name().unwrap(), "JetBrains.ttf");
+        assert_eq!(
+            statuses[0].path.as_ref().unwrap().file_name().unwrap(),
+            "JetBrains.ttf"
+        );
 
         assert!(!statuses[1].installed);
         assert_eq!(statuses[1].resolved_family, "Missing Mono");
@@ -1394,11 +1421,18 @@ mod tests {
         let inventory = FontScanner::new().scan(&[dir.path().to_path_buf()]);
         assert_eq!(inventory.faces.len(), 1);
         assert_eq!(inventory.faces[0].family, "JetBrainsMono Nerd Font");
-        assert!(inventory.faces[0].aliases.iter().any(|a| a == "JetBrainsMono NF"));
+        assert!(inventory.faces[0]
+            .aliases
+            .iter()
+            .any(|a| a == "JetBrainsMono NF"));
         assert!(inventory.has_family("JetBrainsMono Nerd Font"));
         assert!(inventory.has_family("JetBrainsMono NF"));
 
-        let statuses = font_status(&["jetbrains-mono-nf".to_string()], &inventory, OsKind::Windows);
+        let statuses = font_status(
+            &["jetbrains-mono-nf".to_string()],
+            &inventory,
+            OsKind::Windows,
+        );
         assert!(statuses[0].installed);
         assert_eq!(statuses[0].resolved_family, "JetBrainsMono Nerd Font");
         assert_eq!(statuses[0].path.as_deref(), Some(font_path.as_path()));

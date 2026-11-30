@@ -117,15 +117,14 @@ pub fn extract_tar_gz_safely(
         // Apply wrapper prefix and subpath filters before checking special types
         // outside the requested subpath; inside the target subtree, reject ALL
         // non-regular / non-directory entries unconditionally.
-        let Some(rel_segments) =
-            strip_prefix_and_subpath(&clean_segments, effective_strip.as_deref(), normalized_subpath.as_deref())
-        else {
+        let Some(rel_segments) = strip_prefix_and_subpath(
+            &clean_segments,
+            effective_strip.as_deref(),
+            normalized_subpath.as_deref(),
+        ) else {
             // Even outside the subpath, refuse symlinks/hardlinks when no
             // subpath isolation was requested.
-            if normalized_subpath.is_none()
-                && !entry_type.is_dir()
-                && !entry_type.is_file()
-            {
+            if normalized_subpath.is_none() && !entry_type.is_dir() && !entry_type.is_file() {
                 return Err(KisekiError::unsafe_path(
                     raw_path.to_string_lossy(),
                     "archive contains a disallowed symlink, hardlink, or special file",

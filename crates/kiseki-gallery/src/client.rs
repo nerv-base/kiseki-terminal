@@ -350,8 +350,8 @@ impl GalleryClient {
         if let Some(bytes) = body {
             std::fs::write(body_path, bytes).map_err(|e| KisekiError::io(body_path, e))?;
         }
-        let encoded = serde_json::to_string_pretty(meta)
-            .map_err(|e| KisekiError::Json(e.to_string()))?;
+        let encoded =
+            serde_json::to_string_pretty(meta).map_err(|e| KisekiError::Json(e.to_string()))?;
         std::fs::write(meta_path, encoded.as_bytes()).map_err(|e| KisekiError::io(meta_path, e))?;
         Ok(())
     }
@@ -370,7 +370,8 @@ impl GalleryClient {
             }
         }
 
-        let FetchOutcome::Body { bytes, .. } = self.fetch_remote_bounded(url, MAX_THUMB_BYTES, None)?
+        let FetchOutcome::Body { bytes, .. } =
+            self.fetch_remote_bounded(url, MAX_THUMB_BYTES, None)?
         else {
             return Err(KisekiError::other("unexpected empty thumbnail response"));
         };
@@ -437,8 +438,8 @@ impl GalleryClient {
             }
             InstallTarget::LocalArchive(archive_path) => {
                 let bytes = read_file_bounded(&archive_path, MAX_BYTES)?;
-                let temp = tempfile::tempdir()
-                    .map_err(|e| KisekiError::io(std::env::temp_dir(), e))?;
+                let temp =
+                    tempfile::tempdir().map_err(|e| KisekiError::io(std::env::temp_dir(), e))?;
                 let stats = extract_tar_gz_safely(&bytes, None, None, None, temp.path())?;
                 self.finish_extracted_install(
                     platform,
@@ -475,20 +476,14 @@ impl GalleryClient {
                 let canonical_url =
                     format!("https://codeload.github.com/{owner}/{repo}/tar.gz/{ref_seg}");
                 let url = self.apply_github_proxy(&canonical_url);
-                let FetchOutcome::Body { bytes, .. } =
-                    self.fetch_bounded(&url, MAX_BYTES, None)?
+                let FetchOutcome::Body { bytes, .. } = self.fetch_bounded(&url, MAX_BYTES, None)?
                 else {
                     return Err(KisekiError::other("unexpected empty archive response"));
                 };
-                let temp = tempfile::tempdir()
-                    .map_err(|e| KisekiError::io(std::env::temp_dir(), e))?;
-                let stats = extract_tar_gz_safely(
-                    &bytes,
-                    None,
-                    None,
-                    subpath.as_deref(),
-                    temp.path(),
-                )?;
+                let temp =
+                    tempfile::tempdir().map_err(|e| KisekiError::io(std::env::temp_dir(), e))?;
+                let stats =
+                    extract_tar_gz_safely(&bytes, None, None, subpath.as_deref(), temp.path())?;
                 let repo_slug = format!("{owner}/{repo}");
                 let owner_lc = owner.to_ascii_lowercase();
                 let scope_owner = ThemeId::is_valid_owner(&owner_lc).then_some(owner_lc.as_str());
@@ -525,8 +520,7 @@ impl GalleryClient {
     ) -> Result<GalleryInstallReport> {
         let bytes = self.download_gallery_archive(entry)?;
         let subpath = normalize_subpath(&entry.subpath)?;
-        let temp =
-            tempfile::tempdir().map_err(|e| KisekiError::io(std::env::temp_dir(), e))?;
+        let temp = tempfile::tempdir().map_err(|e| KisekiError::io(std::env::temp_dir(), e))?;
         let stats = extract_tar_gz_safely(
             &bytes,
             Some(&entry.download.sha256),
@@ -653,8 +647,8 @@ impl GalleryClient {
                 .sha256
                 .as_deref()
                 .is_some_and(|s| s.eq_ignore_ascii_case(&entry.download.sha256));
-            let commit_matches = !entry.commit.is_empty()
-                && origin.commit.as_deref() == Some(entry.commit.as_str());
+            let commit_matches =
+                !entry.commit.is_empty() && origin.commit.as_deref() == Some(entry.commit.as_str());
             if sha_matches || commit_matches {
                 outcomes.push(UpdateOutcome {
                     id: origin.id.clone(),
@@ -720,10 +714,7 @@ impl GalleryClient {
                 .unwrap_or_else(|_| raw_slug.clone()),
             None => raw_slug,
         };
-        let version = validation
-            .pack
-            .as_ref()
-            .map(|p| p.manifest.version.clone());
+        let version = validation.pack.as_ref().map(|p| p.manifest.version.clone());
 
         if dry_run {
             return Ok(GalleryInstallReport {
@@ -827,9 +818,10 @@ impl GalleryClient {
             .build();
         let agent: ureq::Agent = config.into();
 
-        let mut req = agent
-            .get(location)
-            .header("User-Agent", concat!("kiseki-cli/", env!("CARGO_PKG_VERSION")));
+        let mut req = agent.get(location).header(
+            "User-Agent",
+            concat!("kiseki-cli/", env!("CARGO_PKG_VERSION")),
+        );
         if let Some(tag) = etag {
             req = req.header("If-None-Match", tag);
         }
@@ -857,7 +849,9 @@ impl GalleryClient {
             .by_ref()
             .take(max_bytes + 1)
             .read_to_end(&mut bytes)
-            .map_err(|error| KisekiError::other(format!("failed reading response body: {error}")))?;
+            .map_err(|error| {
+                KisekiError::other(format!("failed reading response body: {error}"))
+            })?;
         if bytes.len() as u64 > max_bytes {
             return Err(KisekiError::other(format!(
                 "response from {location} exceeded maximum allowed size ({max_bytes} bytes)"
@@ -883,7 +877,10 @@ impl GalleryClient {
 
 enum FetchOutcome {
     NotModified,
-    Body { bytes: Vec<u8>, etag: Option<String> },
+    Body {
+        bytes: Vec<u8>,
+        etag: Option<String>,
+    },
 }
 
 fn validate_fetch_location(location: &str, policy: EntryFetchPolicy) -> Result<()> {
@@ -918,7 +915,9 @@ fn is_loopback_http_url(location: &str) -> bool {
         host_port.split(':').next().unwrap_or_default()
     };
     host.eq_ignore_ascii_case("localhost")
-        || host.parse::<IpAddr>().is_ok_and(|address| address.is_loopback())
+        || host
+            .parse::<IpAddr>()
+            .is_ok_and(|address| address.is_loopback())
 }
 
 fn read_file_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>> {
@@ -1020,17 +1019,42 @@ mod tests {
             derive_sibling_url(r"C:\Users\alice\gallery\index.json", "updates.json"),
             "C:/Users/alice/gallery/updates.json"
         );
-        assert_eq!(derive_sibling_url("index.json", "updates.json"), "updates.json");
+        assert_eq!(
+            derive_sibling_url("index.json", "updates.json"),
+            "updates.json"
+        );
     }
 
     #[test]
     fn remote_urls_reject_local_files_and_plaintext_http() {
-        assert!(validate_fetch_location("file:///etc/passwd", EntryFetchPolicy::RemoteHttpsOnly).is_err());
+        assert!(
+            validate_fetch_location("file:///etc/passwd", EntryFetchPolicy::RemoteHttpsOnly)
+                .is_err()
+        );
         assert!(validate_fetch_location("/etc/passwd", EntryFetchPolicy::RemoteHttpsOnly).is_err());
-        assert!(validate_fetch_location("http://example.test/theme.tar.gz", EntryFetchPolicy::RemoteHttpsOnly).is_err());
-        assert!(validate_fetch_location("http://127.0.0.1:8080/theme.tar.gz", EntryFetchPolicy::RemoteHttpsOnly).is_err());
-        assert!(validate_fetch_location("http://127.0.0.1:8080/theme.tar.gz", EntryFetchPolicy::LoopbackHttp).is_ok());
-        assert!(validate_fetch_location("file:///tmp/theme.tar.gz", EntryFetchPolicy::LocalFiles).is_ok());
-        assert!(validate_fetch_location("https://example.test/theme.tar.gz", EntryFetchPolicy::RemoteHttpsOnly).is_ok());
+        assert!(validate_fetch_location(
+            "http://example.test/theme.tar.gz",
+            EntryFetchPolicy::RemoteHttpsOnly
+        )
+        .is_err());
+        assert!(validate_fetch_location(
+            "http://127.0.0.1:8080/theme.tar.gz",
+            EntryFetchPolicy::RemoteHttpsOnly
+        )
+        .is_err());
+        assert!(validate_fetch_location(
+            "http://127.0.0.1:8080/theme.tar.gz",
+            EntryFetchPolicy::LoopbackHttp
+        )
+        .is_ok());
+        assert!(
+            validate_fetch_location("file:///tmp/theme.tar.gz", EntryFetchPolicy::LocalFiles)
+                .is_ok()
+        );
+        assert!(validate_fetch_location(
+            "https://example.test/theme.tar.gz",
+            EntryFetchPolicy::RemoteHttpsOnly
+        )
+        .is_ok());
     }
 }

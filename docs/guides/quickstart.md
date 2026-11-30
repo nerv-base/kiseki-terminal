@@ -47,7 +47,7 @@ tap 通常随正式版更新，可能晚于独立脚本。Homebrew 安装 Oh My 
 # Cargo Binstall（不自动安装外部工具与字体）
 cargo binstall --git https://github.com/nerv-base/kiseki-terminal kiseki-cli
 
-# 或从源码编译（需要 Rust 1.85+）
+# 或从源码编译（需要 Rust 1.90+）
 git clone -b v2 https://github.com/nerv-base/kiseki-terminal.git
 cd kiseki-terminal
 cargo build --release -p kiseki-cli

@@ -226,14 +226,16 @@ pub fn renamed_labels(labels: &FastfetchFieldLabels) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kiseki_schema::{ThemePack, ResolvedTheme};
+    use kiseki_schema::{ResolvedTheme, ThemePack};
     use kiseki_types::RenderingProfile;
     use std::path::PathBuf;
 
     fn theme() -> ResolvedTheme {
         let pack = ThemePack {
-            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json")).unwrap(),
-            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json")).unwrap(),
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
         };
         ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced)
     }
@@ -250,7 +252,10 @@ mod tests {
         // 7 static modules + header + bottom palette swatch bar = 9.
         assert_eq!(parsed.get("modules").unwrap().as_array().unwrap().len(), 9);
         assert!(!parsed.to_string().contains("command"));
-        assert!(parsed.get("title").is_none(), "fastfetch has no top-level title key");
+        assert!(
+            parsed.get("title").is_none(),
+            "fastfetch has no top-level title key"
+        );
         assert_eq!(parsed["modules"][0]["type"], "custom");
         assert!(parsed["modules"][0]["format"]
             .as_str()

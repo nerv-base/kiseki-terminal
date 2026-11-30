@@ -54,10 +54,16 @@ mod tests {
     #[test]
     fn profile_budgets_match_rfc_table() {
         assert_eq!(Budget::for_profile(RenderingProfile::Eco), Budget::ECO);
-        assert_eq!(Budget::for_profile(RenderingProfile::Balanced), Budget::HIGH);
+        assert_eq!(
+            Budget::for_profile(RenderingProfile::Balanced),
+            Budget::HIGH
+        );
         assert_eq!(Budget::for_profile(RenderingProfile::Ultra), Budget::HIGH);
         assert_eq!(Budget::for_profile(RenderingProfile::Static), Budget::ECO);
-        assert_eq!(Budget::for_profile(RenderingProfile::Accessibility), Budget::ECO);
+        assert_eq!(
+            Budget::for_profile(RenderingProfile::Accessibility),
+            Budget::ECO
+        );
     }
 
     #[test]

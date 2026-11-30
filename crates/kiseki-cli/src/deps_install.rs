@@ -23,17 +23,17 @@ use kiseki_types::{KisekiError, Lang, OsKind, Result};
 use regex::Regex;
 use serde::Serialize;
 
-pub use crate::release_net::{
-    build_mirror_origins, format_bytes, format_eta, format_speed, has_unsafe_zip_path,
-    is_sha256_hex, lookup_release_checksum, normalize_origin, normalize_release_tag, sha256_bytes,
-    sha256_file, CN_ORIGIN, DEFAULT_REPO, GLOBAL_ORIGIN,
-};
 use crate::release_net::{
     atomic_install_file, atomic_install_file_io, copy_bounded_entry, fetch_release_asset,
     fetch_small_bytes, is_executable_file, is_loopback_only, paint, render_bar,
     render_indeterminate_bar, replace_file, resolve_latest_tag, set_executable, short_host,
     stream_download_chunked_or_resume, strip_scheme, validate_https_or_loopback, DownloadEvent,
     IoTimeouts, DEFAULT_RANGE_CHUNK_SIZE, SPINNER,
+};
+pub use crate::release_net::{
+    build_mirror_origins, format_bytes, format_eta, format_speed, has_unsafe_zip_path,
+    is_sha256_hex, lookup_release_checksum, normalize_origin, normalize_release_tag, sha256_bytes,
+    sha256_file, CN_ORIGIN, DEFAULT_REPO, GLOBAL_ORIGIN,
 };
 
 pub const DEFAULT_CONCURRENCY: usize = 8;
@@ -46,8 +46,7 @@ const FALLBACK_REMOTE_FONT_CATALOG_URL: &str =
     "https://nerv-base.github.io/kiseki-themes/fonts-catalog.json";
 const MAX_SINGLE_EXTRACTED_BYTES: u64 = 128 * 1024 * 1024;
 const MAX_TOTAL_EXTRACTED_BYTES: u64 = 512 * 1024 * 1024;
-const ZERO_SHA256: &str =
-    "0000000000000000000000000000000000000000000000000000000000000000";
+const ZERO_SHA256: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 const FONT_OFL_LICENSES: &[(&str, &str)] = &[
     ("jetbrains-mono-nf", "OFL-JetBrainsMono.txt"),
     ("departure-mono-nf", "OFL-DepartureMono.txt"),
@@ -1126,8 +1125,7 @@ fn fetch_verified_manifest(
             .map_err(|e| KisekiError::other(format!("checksums.txt is not valid UTF-8: {e}")))?
     };
 
-    let manifest_bytes =
-        fetch_release_asset(agent, tag, "deps.tsv", mirrors, repo, loopback_only)?;
+    let manifest_bytes = fetch_release_asset(agent, tag, "deps.tsv", mirrors, repo, loopback_only)?;
     verify_manifest_bytes(&manifest_bytes, &checksums_text)?;
     String::from_utf8(manifest_bytes)
         .map_err(|e| KisekiError::other(format!("deps.tsv is not valid UTF-8: {e}")))
@@ -1334,10 +1332,7 @@ fn vendor_root_dir(platform: &dyn Platform, paths: &KisekiPaths) -> PathBuf {
         {
             return PathBuf::from(install_dir).join("vendor");
         }
-        if let Some(local) = platform
-            .env_var("LOCALAPPDATA")
-            .filter(|v| !v.is_empty())
-        {
+        if let Some(local) = platform.env_var("LOCALAPPDATA").filter(|v| !v.is_empty()) {
             return PathBuf::from(local).join("Programs/kiseki/vendor");
         }
     }
@@ -1408,7 +1403,12 @@ fn catalog_trimmed_candidates(
         return Vec::new();
     }
     let mut out = Vec::new();
-    if let Some(pack_path) = dl.pack_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(pack_path) = dl
+        .pack_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         let rel = pack_path.trim_start_matches('/');
         for origin in mirrors {
             out.push(CandidateSource {
@@ -1425,7 +1425,8 @@ fn catalog_trimmed_candidates(
             expected_sha256: dl.sha256.to_ascii_lowercase(),
         });
     }
-    if let (Some(up_url), Some(up_sha)) = (dl.upstream_url.as_deref(), dl.upstream_sha256.as_deref())
+    if let (Some(up_url), Some(up_sha)) =
+        (dl.upstream_url.as_deref(), dl.upstream_sha256.as_deref())
     {
         if !up_url.trim().is_empty() && is_real_sha256(up_sha) {
             out.push(CandidateSource {
@@ -1670,7 +1671,9 @@ fn plan_jobs(
                 let file_name = Path::new(&row.dest)
                     .file_name()
                     .and_then(|s| s.to_str())
-                    .ok_or_else(|| KisekiError::other(format!("invalid tool dest `{}`", row.dest)))?;
+                    .ok_or_else(|| {
+                        KisekiError::other(format!("invalid tool dest `{}`", row.dest))
+                    })?;
                 let dest = vendor_bin_dir.join(file_name);
                 let is_fastfetch = file_name == "fastfetch" || file_name == "fastfetch.exe";
                 let ready = if force {
@@ -1682,8 +1685,7 @@ fn plan_jobs(
                             .map(|s| s.trim() == row.sha256)
                             .unwrap_or(false)
                 } else {
-                    is_executable_file(&dest)
-                        && sha256_file(&dest).is_ok_and(|h| h == row.sha256)
+                    is_executable_file(&dest) && sha256_file(&dest).is_ok_and(|h| h == row.sha256)
                 };
                 let files = if ready {
                     vec![VerifiedFile {
@@ -1720,13 +1722,9 @@ fn plan_jobs(
                 let fdir = font_dir.ok_or_else(|| {
                     KisekiError::other("could not determine user font directory for this platform")
                 })?;
-                let pattern = manifest
-                    .font_patterns
-                    .get(&id)
-                    .cloned()
-                    .ok_or_else(|| {
-                        KisekiError::other(format!("missing `# font` pattern metadata for `{id}`"))
-                    })?;
+                let pattern = manifest.font_patterns.get(&id).cloned().ok_or_else(|| {
+                    KisekiError::other(format!("missing `# font` pattern metadata for `{id}`"))
+                })?;
                 let (ready, files) = if force {
                     (false, Vec::new())
                 } else {
@@ -1901,7 +1899,10 @@ fn execute_job(
         }
         DepKind::FontZip => {
             let fdir = font_dir.expect("validated during planning");
-            let pattern = job.font_pattern.as_deref().expect("validated during planning");
+            let pattern = job
+                .font_pattern
+                .as_deref()
+                .expect("validated during planning");
             install_zip_font_asset(
                 job,
                 &asset_path,
@@ -2097,7 +2098,9 @@ fn extract_fastfetch_from_zip(zip_path: &Path, out_path: &Path, bin_name: &str) 
         let matches = if bin_name == "fastfetch.exe" {
             name == "fastfetch.exe" || name.ends_with("/fastfetch.exe")
         } else {
-            name.ends_with("/usr/bin/fastfetch") || name == "usr/bin/fastfetch" || name == "fastfetch"
+            name.ends_with("/usr/bin/fastfetch")
+                || name == "usr/bin/fastfetch"
+                || name == "fastfetch"
         };
         if matches {
             copy_bounded_entry(&mut entry, out_path, MAX_SINGLE_EXTRACTED_BYTES)?;
@@ -2137,10 +2140,12 @@ fn font_slot_candidates(canonical_dest: &Path) -> Vec<PathBuf> {
 /// Returns the first existing canonical or side-by-side slot file whose SHA-256
 /// matches one of `accepted_hashes`.
 fn find_matching_font_slot(canonical_dest: &Path, accepted_hashes: &[&str]) -> Option<PathBuf> {
-    font_slot_candidates(canonical_dest).into_iter().find(|candidate| {
-        candidate.is_file()
-            && sha256_file(candidate).is_ok_and(|h| accepted_hashes.iter().any(|exp| *exp == h))
-    })
+    font_slot_candidates(canonical_dest)
+        .into_iter()
+        .find(|candidate| {
+            candidate.is_file()
+                && sha256_file(candidate).is_ok_and(|h| accepted_hashes.iter().any(|exp| *exp == h))
+        })
 }
 
 fn collect_other_existing_slots(candidates: &[PathBuf], chosen: &Path) -> Vec<PathBuf> {
@@ -2155,11 +2160,15 @@ fn collect_other_existing_slots(candidates: &[PathBuf], chosen: &Path) -> Vec<Pa
 /// (`ERROR_ACCESS_DENIED` = 5, `ERROR_SHARING_VIOLATION` = 32,
 /// `ERROR_LOCK_VIOLATION` = 33, or generic `PermissionDenied`).
 fn is_font_lock_error(err: &io::Error) -> bool {
-    err.kind() == io::ErrorKind::PermissionDenied
-        || matches!(err.raw_os_error(), Some(5 | 32 | 33))
+    err.kind() == io::ErrorKind::PermissionDenied || matches!(err.raw_os_error(), Some(5 | 32 | 33))
 }
 
-fn format_font_install_error(dest: &Path, action: &str, err: &io::Error, lang: Lang) -> KisekiError {
+fn format_font_install_error(
+    dest: &Path,
+    action: &str,
+    err: &io::Error,
+    lang: Lang,
+) -> KisekiError {
     if is_font_lock_error(err) {
         return KisekiError::other(match lang {
             Lang::Zh => format!(
@@ -2433,9 +2442,8 @@ pub fn is_safe_font_filename(name: &str) -> bool {
     if name.is_empty() || name.starts_with('.') || name.contains("..") {
         return false;
     }
-    name.bytes().all(|b| {
-        b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b' ')
-    })
+    name.bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b' '))
 }
 
 fn fastfetch_receipt_path(dest: &Path) -> PathBuf {
@@ -2541,8 +2549,7 @@ fn write_font_zip_receipt(
         body.push_str(&format!("file:{name}\n"));
     }
     let tmp = job_dir.join(format!("font-{family_id}.receipt"));
-    fs::write(&tmp, body)
-        .map_err(|e| KisekiError::other(format!("write font receipt: {e}")))?;
+    fs::write(&tmp, body).map_err(|e| KisekiError::other(format!("write font receipt: {e}")))?;
     let dest = font_zip_receipt_path(receipts_dir, family_id);
     atomic_install_file(&tmp, &dest, false)
 }
@@ -2579,10 +2586,7 @@ fn download_font_ofl_licenses(
         if let Err(error) = download_ofl_license(mirrors, &dest, timeouts) {
             warnings.push(format!(
                 "{}{font_id} ({name}): {error}",
-                lang.pick(
-                    "无法下载字体许可证：",
-                    "Could not download font license: ",
-                )
+                lang.pick("无法下载字体许可证：", "Could not download font license: ",)
             ));
         }
     }
@@ -2600,8 +2604,7 @@ fn download_ofl_license(mirrors: &[String], dest: &Path, timeouts: IoTimeouts) -
         if let Ok(bytes) = fetch_small_bytes(&agent, &url, MAX_LICENSE_BYTES) {
             if !bytes.is_empty() {
                 if let Some(parent) = dest.parent() {
-                    fs::create_dir_all(parent)
-                        .map_err(|error| KisekiError::io(parent, error))?;
+                    fs::create_dir_all(parent).map_err(|error| KisekiError::io(parent, error))?;
                 }
                 let tmp = dest.with_extension("txt.tmp");
                 fs::write(&tmp, &bytes).map_err(|error| KisekiError::io(&tmp, error))?;
@@ -2712,14 +2715,16 @@ fn finalize_platform_fonts(
                 .stderr(std::process::Stdio::null())
                 .status();
             match status {
-                Ok(s) if s.success() => Ok(FontFinalization { changed: true, ..Default::default() }),
-                _ => Err(
-                    lang.pick(
+                Ok(s) if s.success() => Ok(FontFinalization {
+                    changed: true,
+                    ..Default::default()
+                }),
+                _ => Err(lang
+                    .pick(
                         "无法刷新字体缓存，可手动运行 `fc-cache -f`。",
                         "Could not refresh font cache; run `fc-cache -f` manually.",
                     )
-                    .to_string(),
-                ),
+                    .to_string()),
             }
         }
         OsKind::Windows => {
@@ -3097,10 +3102,7 @@ fn enum_windows_hkcu_font_values(hkey: isize) -> io::Result<Vec<(String, String)
                 .chunks_exact(2)
                 .map(|c| u16::from_le_bytes([c[0], c[1]]))
                 .collect();
-            let trimmed_len = units
-                .iter()
-                .rposition(|&u| u != 0)
-                .map_or(0, |i| i + 1);
+            let trimmed_len = units.iter().rposition(|&u| u != 0).map_or(0, |i| i + 1);
             let value = String::from_utf16_lossy(&units[..trimmed_len]);
             existing.push((name, value));
         }
@@ -3134,7 +3136,15 @@ fn read_windows_hkcu_font_values() -> io::Result<Vec<(String, String)>> {
         .chain(std::iter::once(0))
         .collect();
     let mut hkey: isize = 0;
-    let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_QUERY_VALUE, &mut hkey) };
+    let rc = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            KEY_QUERY_VALUE,
+            &mut hkey,
+        )
+    };
     if rc != 0 {
         return Err(io::Error::from_raw_os_error(rc));
     }
@@ -3404,12 +3414,7 @@ impl LiveRenderer {
         let max_cols = term_width.saturating_sub(1);
 
         let lines = format_progress_frame(
-            state,
-            self.frame,
-            term_width,
-            self.color,
-            is_final,
-            self.lang,
+            state, self.frame, term_width, self.color, is_final, self.lang,
         );
         self.frame = self.frame.wrapping_add(1);
 
@@ -3452,7 +3457,13 @@ fn format_progress_frame(
     lang: Lang,
 ) -> Vec<String> {
     let spinner = SPINNER[frame % SPINNER.len()];
-    let bar_width: usize = if width >= 96 { 16 } else if width >= 76 { 10 } else { 8 };
+    let bar_width: usize = if width >= 96 {
+        16
+    } else if width >= 76 {
+        10
+    } else {
+        8
+    };
     let label_width: usize = if width >= 76 { 24 } else { 18 };
     let show_mirror = width >= 108;
 
@@ -3504,9 +3515,11 @@ fn format_progress_frame(
             ItemPhase::Retrying { attempt, max } => {
                 let icon = paint(color, "1;33", spinner);
                 let bar = match item.total {
-                    Some(total) if total > 0 => {
-                        render_bar((item.downloaded as f64 / total as f64).clamp(0.0, 1.0), bar_width, color)
-                    }
+                    Some(total) if total > 0 => render_bar(
+                        (item.downloaded as f64 / total as f64).clamp(0.0, 1.0),
+                        bar_width,
+                        color,
+                    ),
                     _ => render_indeterminate_bar(frame, bar_width, color),
                 };
                 let retry_msg = match lang {
@@ -3523,7 +3536,11 @@ fn format_progress_frame(
                 let bar = render_bar(1.0, bar_width, color);
                 format!(
                     "  {icon} {padded_label}  {bar}  {}",
-                    paint(color, "1;36", lang.pick("校验 SHA-256…", "verifying SHA-256…"))
+                    paint(
+                        color,
+                        "1;36",
+                        lang.pick("校验 SHA-256…", "verifying SHA-256…")
+                    )
                 )
             }
             ItemPhase::Installing => {
@@ -3534,7 +3551,10 @@ fn format_progress_frame(
                 } else {
                     lang.pick("安装中…", "installing…")
                 };
-                format!("  {icon} {padded_label}  {bar}  {}", paint(color, "1;36", verb))
+                format!(
+                    "  {icon} {padded_label}  {bar}  {}",
+                    paint(color, "1;36", verb)
+                )
             }
             ItemPhase::UpToDate => {
                 format!(
@@ -3547,8 +3567,13 @@ fn format_progress_frame(
             ItemPhase::Done { files_count, bytes } => {
                 let detail = if item.kind == DepKind::FontZip && *files_count > 1 {
                     match lang {
-                        Lang::Zh => format!("已安装 ({files_count} 个字重 · {})", format_bytes(*bytes)),
-                        Lang::En => format!("installed ({files_count} weights · {})", format_bytes(*bytes)),
+                        Lang::Zh => {
+                            format!("已安装 ({files_count} 个字重 · {})", format_bytes(*bytes))
+                        }
+                        Lang::En => format!(
+                            "installed ({files_count} weights · {})",
+                            format_bytes(*bytes)
+                        ),
                     }
                 } else {
                     match lang {
@@ -3564,7 +3589,8 @@ fn format_progress_frame(
                 )
             }
             ItemPhase::Failed(err) => {
-                let short_err = truncate_ascii_or_chars(err, width.saturating_sub(label_width + 14).max(16));
+                let short_err =
+                    truncate_ascii_or_chars(err, width.saturating_sub(label_width + 14).max(16));
                 let fail_msg = match lang {
                     Lang::Zh => format!("失败: {short_err}"),
                     Lang::En => format!("failed: {short_err}"),
@@ -3618,9 +3644,9 @@ fn format_progress_frame(
         })
         .sum();
     let all_totals_known = !active_items.is_empty()
-        && active_items
-            .iter()
-            .all(|i| matches!(i.phase, ItemPhase::Done { .. } | ItemPhase::Failed(_)) || i.total.is_some());
+        && active_items.iter().all(|i| {
+            matches!(i.phase, ItemPhase::Done { .. } | ItemPhase::Failed(_)) || i.total.is_some()
+        });
     let agg_speed: f64 = active_items
         .iter()
         .filter(|i| matches!(i.phase, ItemPhase::Downloading))
@@ -3748,9 +3774,15 @@ mod tests {
              font\tdarwin-arm64\thttps://example.test/maple.zip\t{sha}\tfonts/maple-mono-nf-cn\t0644\n"
         );
         let parsed = parse_deps_tsv(&tsv).unwrap();
-        assert_eq!(parsed.font_dirs.get("macos").map(String::as_str), Some("~/Library/Fonts"));
         assert_eq!(
-            parsed.font_patterns.get("maple-mono-nf-cn").map(String::as_str),
+            parsed.font_dirs.get("macos").map(String::as_str),
+            Some("~/Library/Fonts")
+        );
+        assert_eq!(
+            parsed
+                .font_patterns
+                .get("maple-mono-nf-cn")
+                .map(String::as_str),
             Some("-(Regular|Medium|Bold|Italic)\\.ttf$")
         );
         assert_eq!(parsed.rows.len(), 3);
@@ -3800,7 +3832,10 @@ mod tests {
             Some("cn"),
             &platform,
         );
-        assert_eq!(local, vec!["http://127.0.0.1:9001", "http://127.0.0.1:9002"]);
+        assert_eq!(
+            local,
+            vec!["http://127.0.0.1:9001", "http://127.0.0.1:9002"]
+        );
     }
 
     #[test]
@@ -3846,8 +3881,12 @@ mod tests {
     fn checksum_lookup_handles_binary_star_and_plain_format() {
         let h1 = "1".repeat(64);
         let h2 = "2".repeat(64);
-        let body = format!("{h1}  kiseki-v2.0.0-beta.1-aarch64-apple-darwin.tar.gz\n{h2} *deps.tsv\n");
-        assert_eq!(lookup_release_checksum(&body, "deps.tsv").as_deref(), Some(h2.as_str()));
+        let body =
+            format!("{h1}  kiseki-v2.0.0-beta.1-aarch64-apple-darwin.tar.gz\n{h2} *deps.tsv\n");
+        assert_eq!(
+            lookup_release_checksum(&body, "deps.tsv").as_deref(),
+            Some(h2.as_str())
+        );
         assert_eq!(lookup_release_checksum(&body, "missing.txt"), None);
     }
 
@@ -3918,12 +3957,18 @@ mod tests {
         )
         .unwrap();
 
-        let (ok, files) = check_font_zip_receipt(&receipts_dir, "maple-mono-nf-cn", &sha, &font_dir);
+        let (ok, files) =
+            check_font_zip_receipt(&receipts_dir, "maple-mono-nf-cn", &sha, &font_dir);
         assert!(ok);
         assert_eq!(files.len(), 1);
 
         // Hash change invalidates receipt.
-        let (ok2, _) = check_font_zip_receipt(&receipts_dir, "maple-mono-nf-cn", &"e".repeat(64), &font_dir);
+        let (ok2, _) = check_font_zip_receipt(
+            &receipts_dir,
+            "maple-mono-nf-cn",
+            &"e".repeat(64),
+            &font_dir,
+        );
         assert!(!ok2);
 
         // Missing font file invalidates receipt (auto-heals on rerun!).
@@ -4020,7 +4065,10 @@ mod tests {
         assert!(r_v3.written_on_disk);
         assert!(r_v3.used_side_by_side_slot);
         assert_eq!(r_v3.path, slot2);
-        assert_eq!(r_v3.superseded_paths, vec![canonical.clone(), slot1.clone()]);
+        assert_eq!(
+            r_v3.superseded_paths,
+            vec![canonical.clone(), slot1.clone()]
+        );
         assert_eq!(fs::read(&slot2).unwrap(), b"NEW-DEPARTURE-V3");
 
         // Once `canonical` unlocks, upgrading to v4 returns cleanly to `canonical`
@@ -4058,7 +4106,10 @@ mod tests {
         assert_eq!(calls, 1);
         let msg = err.to_string();
         assert!(msg.contains("无法写入字体"), "unexpected error: {msg}");
-        assert!(msg.contains("kiseki deps install"), "unexpected error: {msg}");
+        assert!(
+            msg.contains("kiseki deps install"),
+            "unexpected error: {msg}"
+        );
     }
 
     #[test]
@@ -4318,13 +4369,19 @@ mod tests {
             &registered,
         );
 
-        assert!(!stale_old.exists(), "unlocked superseded font should be deleted");
+        assert!(
+            !stale_old.exists(),
+            "unlocked superseded font should be deleted"
+        );
         assert!(active_slot.is_file(), "active font must never be deleted");
         assert!(
             still_registered.is_file(),
             "font still referenced in HKCU Fonts must never be deleted"
         );
-        assert!(outside.is_file(), "files outside font_dir must never be touched");
+        assert!(
+            outside.is_file(),
+            "files outside font_dir must never be touched"
+        );
         assert!(
             !stale_fonts_manifest_path(&receipts_dir).exists(),
             "empty stale-fonts manifest should be removed"
