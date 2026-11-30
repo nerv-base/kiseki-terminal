@@ -10,3 +10,4 @@ site/dist/
 site/src/generated/
 site/public/install.sh
 site/public/install.ps1
+docs/audit/
