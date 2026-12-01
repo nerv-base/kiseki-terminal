@@ -63,7 +63,7 @@
 
 ### 独立安装脚本（推荐）
 
-各平台脚本都校验 SHA-256，默认安装同一 stable 渠道正式版（可通过 `KISEKI_CHANNEL=beta` 跟随测试版），并安装该版本的工具与四族核心字体。
+各平台脚本都校验 SHA-256，默认安装同一 stable 渠道正式版（可通过 `KISEKI_CHANNEL=beta` 跟随测试版），并并行安装 Oh My Posh、Fastfetch、`bat`、`fzf`、`zoxide` 与四族核心字体（`env.*` 会将私有 `vendor/bin` 追加到 `PATH` 末尾，系统已装版本优先，绝不注入别名或 `zoxide init`）。
 
 ```bash
 # macOS / Linux（自动探测系统语言；可用 --lang zh|en 或 KISEKI_LANG=zh|en 指定）
@@ -81,7 +81,7 @@ macOS / Linux 如使用自定义安装目录，可复制脚本最后打印的可
 
 ### 通过包管理器安装
 
-Homebrew 安装 tap 中的 CLI 版本与四项外部工具。tap 通常随正式版更新，可能晚于独立脚本。安装后请用同一版 CLI 为当前用户补齐四族核心字体。
+Homebrew 安装 tap 中的 CLI 版本与全部外部工具（Oh My Posh、Fastfetch、`eza`、`bat`、`fzf`、`zoxide` 与两个 Zsh 插件）。tap 通常随正式版更新，可能晚于独立脚本。安装后请用同一版 CLI 为当前用户补齐四族核心字体。
 
 ```bash
 brew install nerv-base/tap/kiseki

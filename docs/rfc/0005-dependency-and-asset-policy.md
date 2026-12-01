@@ -45,8 +45,8 @@ v2 主题包本身**不携带** `prompt.omp.json` / `fastfetch.jsonc`——二�
 
 | 渠道 | 供给机制 | 覆盖组件 |
 | :--- | :--- | :--- |
-| Homebrew | formula `depends_on` | OMP、fastfetch、两个 zsh 插件 |
-| `install.sh` / `install.ps1` | 从本仓库 release 下载到 `$KISEKI_HOME/vendor/bin` | OMP、fastfetch + 4 族字体 |
+| Homebrew | formula `depends_on` | OMP、fastfetch、eza、bat、fzf、zoxide、两个 zsh 插件 |
+| `install.sh` / `install.ps1` | 从本仓库 release 下载到 `$KISEKI_HOME/vendor/bin` | OMP、fastfetch、bat、fzf、zoxide + 4 族字体 |
 | 编译进二进制 | `include_str!` | 两个 zsh 插件 |
 | cargo binstall | **不做任何处理**，仅诊断提示 | — |
 | 源码构建 | **不做任何处理**，仅诊断提示 | — |
@@ -234,7 +234,7 @@ BSD-3-Clause 要求在**二进制分发**时复现版权声明。因此 vendor �
 2. **退出码 0**：仅当 `kiseki` 本体安装失败时才非 0。依赖缺失属于可降级状态，主题与语法高亮仍然可用
 3. **末尾能力清单**。逐项显示工具与字体安装结果。使用 `--skip-fonts`（Windows 使用 `-SkipFonts`）时，跳过全部四族字体并明确显示本次未安装字体。
 4. **幂等**：重复运行不产生重复文件、不破坏已有安装
-5. **不进 `PATH`**：vendor 二进制落在 `$KISEKI_HOME/vendor/bin`，由 `env.zsh` / `env.ps1` 以绝对路径调用。避免与用户已有的 `oh-my-posh` / `fastfetch` 冲突，也让 `kiseki uninstall` 能只删除自己那份
+5. **私有目录 + `PATH` 尾部兜底**：vendor 二进制落在 `$KISEKI_HOME/vendor/bin`（Windows 为 `%LOCALAPPDATA%\Programs\kiseki\vendor\bin`），由 `env.{zsh,bash,fish,ps1}` 幂等追加到 `PATH` **末尾**。用户已装的系统工具永远优先，同时缺失的 `bat`/`fzf`/`zoxide` 开箱可用，且 `kiseki uninstall` 可一键干净移除 `vendor/bin` 而不留残留 `PATH` 条目；绝不注入任何 `ls`/`cat` 别名或 `zoxide init`。
 6. **ZIP 解压**。macOS 和 Linux 的 ZIP 资产需要 `unzip`，Windows 使用系统自带的 .NET ZIP 组件。安装器在下载 ZIP 前检查所需组件。缺失时明确提示安装或修复方式，并继续处理其余资产。
 
 ---

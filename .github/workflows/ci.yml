@@ -66,7 +66,7 @@ jobs:
 
   update-dependency-pins:
     if: github.event_name == 'schedule'
-    name: Check for newer Oh My Posh and Fastfetch releases
+    name: Check for newer standalone tool releases
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -117,9 +117,24 @@ jobs:
                 unzip -p "$asset" '*/usr/bin/fastfetch' > "$tmp/fastfetch"
                 chmod +x "$tmp/fastfetch"
                 ;;
+              vendor/bin/bat)
+                tar -xzf "$asset" -C "$tmp" --wildcards '*/bat' --strip-components=1
+                chmod +x "$tmp/bat"
+                ;;
+              vendor/bin/fzf)
+                tar -xzf "$asset" -C "$tmp" fzf
+                chmod +x "$tmp/fzf"
+                ;;
+              vendor/bin/zoxide)
+                tar -xzf "$asset" -C "$tmp" zoxide
+                chmod +x "$tmp/zoxide"
+                ;;
             esac
           done < <(awk -F '\t' '$1 == "tool" && $2 == "linux-amd64" { print $3 "\t" $4 "\t" $5 }' dist/deps.tsv)
           "$tmp/fastfetch" --version
+          "$tmp/bat" --version
+          "$tmp/fzf" --version
+          "$tmp/zoxide" --version
           snapshots="$PWD/crates/kiseki-compiler/tests/snapshots"
           export XDG_CACHE_HOME="$tmp/cache"
           for pair in 'tactical-bar ▛' 'shrine-ribbon 「' 'cinematic-line ╭─' 'pixel-frame ░▒▓'; do

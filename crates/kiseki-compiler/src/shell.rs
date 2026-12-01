@@ -171,6 +171,16 @@ pub(crate) fn env_zsh_with_agent_switch(
         "export EZA_COLORS={}\n",
         shell_single_quote(&eza_colors(theme))
     ));
+    // Expose Kiseki's vendored CLI tools at the tail of PATH so system binaries
+    // always take precedence and `kiseki uninstall` leaves zero PATH residue.
+    out.push_str(
+        "if [[ -d \"$KISEKI_CONFIG_DIR/vendor/bin\" && \"$KISEKI_CONFIG_DIR\" != *:* ]]; then\n",
+    );
+    out.push_str("  case \":$PATH:\" in\n");
+    out.push_str("    *\":$KISEKI_CONFIG_DIR/vendor/bin:\"*) ;;\n");
+    out.push_str("    *) export PATH=\"${PATH:+$PATH:}$KISEKI_CONFIG_DIR/vendor/bin\" ;;\n");
+    out.push_str("  esac\n");
+    out.push_str("fi\n");
 
     match policy {
         PromptPolicy::ManagedTemplate => {
@@ -427,6 +437,25 @@ pub(crate) fn env_ps1_with_options(
         "$env:EZA_COLORS = {}\n",
         powershell_single_quote(&eza_colors(theme))
     ));
+    // Expose Kiseki's vendored CLI tools at the tail of PATH so system binaries
+    // always take precedence and `kiseki uninstall` leaves zero PATH residue.
+    let vendor_bin_quoted = powershell_single_quote(&vendor_bin.to_string_lossy());
+    out.push_str(&format!("$kisekiVendorBin = {vendor_bin_quoted}\n"));
+    out.push_str("$kisekiPathSep = [string][IO.Path]::PathSeparator\n");
+    out.push_str("if (-not $kisekiVendorBin.Contains($kisekiPathSep) -and (Test-Path -LiteralPath $kisekiVendorBin -PathType Container)) {\n");
+    out.push_str("    $kisekiPathCmp = if ([IO.Path]::DirectorySeparatorChar -eq '\\') { [System.StringComparison]::OrdinalIgnoreCase } else { [System.StringComparison]::Ordinal }\n");
+    out.push_str("    $kisekiVendorNorm = $kisekiVendorBin.TrimEnd('\\', '/')\n");
+    out.push_str("    $kisekiHasVendor = $false\n");
+    out.push_str("    foreach ($kisekiPathEntry in @($env:PATH -split [regex]::Escape($kisekiPathSep) | Where-Object { $_ -ne '' })) {\n");
+    out.push_str("        if ([string]::Equals($kisekiPathEntry.TrimEnd('\\', '/'), $kisekiVendorNorm, $kisekiPathCmp)) {\n");
+    out.push_str("            $kisekiHasVendor = $true\n");
+    out.push_str("            break\n");
+    out.push_str("        }\n");
+    out.push_str("    }\n");
+    out.push_str("    if (-not $kisekiHasVendor) {\n");
+    out.push_str("        $env:PATH = if ($env:PATH) { \"$env:PATH$kisekiPathSep$kisekiVendorBin\" } else { $kisekiVendorBin }\n");
+    out.push_str("    }\n");
+    out.push_str("}\n");
 
     let omp_path = format!("{config_dir_str}{sep}generated{sep}prompt.omp.json");
     let starship_path = format!("{config_dir_str}{sep}generated{sep}starship-palette.toml");
@@ -994,6 +1023,16 @@ pub(crate) fn env_bash_with_agent_switch(
         "export EZA_COLORS={}\n",
         shell_single_quote(&eza_colors(theme))
     ));
+    // Expose Kiseki's vendored CLI tools at the tail of PATH so system binaries
+    // always take precedence and `kiseki uninstall` leaves zero PATH residue.
+    out.push_str(
+        "if [[ -d \"$KISEKI_CONFIG_DIR/vendor/bin\" && \"$KISEKI_CONFIG_DIR\" != *:* ]]; then\n",
+    );
+    out.push_str("  case \":$PATH:\" in\n");
+    out.push_str("    *\":$KISEKI_CONFIG_DIR/vendor/bin:\"*) ;;\n");
+    out.push_str("    *) export PATH=\"${PATH:+$PATH:}$KISEKI_CONFIG_DIR/vendor/bin\" ;;\n");
+    out.push_str("  esac\n");
+    out.push_str("fi\n");
 
     match policy {
         PromptPolicy::ManagedTemplate => {
@@ -1162,6 +1201,11 @@ pub(crate) fn env_fish_with_agent_switch(
         "set -gx EZA_COLORS {}\n",
         fish_single_quote(&eza_colors(theme))
     ));
+    // Expose Kiseki's vendored CLI tools at the tail of PATH so system binaries
+    // always take precedence and `kiseki uninstall` leaves zero PATH residue.
+    out.push_str("if test -d \"$KISEKI_CONFIG_DIR/vendor/bin\"; and not string match -q '*:*' -- \"$KISEKI_CONFIG_DIR\"\n");
+    out.push_str("  contains -- \"$KISEKI_CONFIG_DIR/vendor/bin\" $PATH; or set -gx PATH $PATH \"$KISEKI_CONFIG_DIR/vendor/bin\"\n");
+    out.push_str("end\n");
 
     // Native Fish syntax highlighting colours (visual only, never binds keys).
     out.push_str("\n# Fish syntax highlighting palette (visual only).\n");
@@ -2196,5 +2240,104 @@ mod tests {
         assert!(fish.contains("command pi --use-theme kiseki"));
         assert!(fish.contains("_kiseki_agent_prune_hook"));
         assert!(lint_shell_artifacts(&fish).is_empty());
+    }
+
+    #[test]
+    fn all_shell_envs_append_vendor_bin_to_path_tail_cleanly() {
+        let zsh = env_zsh(&theme(), &config_dir(), PromptPolicy::Disabled, false);
+        assert!(zsh.contains("export PATH=\"${PATH:+$PATH:}$KISEKI_CONFIG_DIR/vendor/bin\""));
+        assert!(lint_shell_artifacts(&zsh).is_empty());
+
+        let bash = env_bash(&theme(), &config_dir(), PromptPolicy::Disabled, false);
+        assert!(bash.contains("export PATH=\"${PATH:+$PATH:}$KISEKI_CONFIG_DIR/vendor/bin\""));
+        assert!(lint_shell_artifacts(&bash).is_empty());
+
+        let fish = env_fish(&theme(), &config_dir(), PromptPolicy::Disabled, false);
+        assert!(fish.contains(
+            "contains -- \"$KISEKI_CONFIG_DIR/vendor/bin\" $PATH; or set -gx PATH $PATH \"$KISEKI_CONFIG_DIR/vendor/bin\""
+        ));
+        assert!(lint_shell_artifacts(&fish).is_empty());
+
+        let ps1 = env_ps1(&theme(), &config_dir(), PromptPolicy::Disabled, false);
+        assert!(ps1.contains("$kisekiVendorBin = "));
+        assert!(ps1.contains("\"$env:PATH$kisekiPathSep$kisekiVendorBin\""));
+        assert!(lint_shell_artifacts(&ps1).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn posix_envs_append_vendor_bin_idempotently_with_system_priority() {
+        use std::{fs, io::ErrorKind, os::unix::fs::PermissionsExt, process::Command};
+
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("kiseki");
+        let vendor = cfg.join("vendor/bin");
+        let sys = dir.path().join("sysbin");
+        fs::create_dir_all(&vendor).unwrap();
+        fs::create_dir_all(&sys).unwrap();
+
+        for (bin_dir, label) in [(&vendor, "vendor"), (&sys, "system")] {
+            let fzf = bin_dir.join("fzf");
+            fs::write(&fzf, format!("#!/bin/sh\necho {label}-fzf\n")).unwrap();
+            fs::set_permissions(&fzf, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let bat = vendor.join("bat");
+        fs::write(&bat, "#!/bin/sh\necho vendor-bat\n").unwrap();
+        fs::set_permissions(&bat, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let zsh_env = cfg.join("env.zsh");
+        let bash_env = cfg.join("env.bash");
+        fs::write(
+            &zsh_env,
+            env_zsh(&theme(), &cfg, PromptPolicy::Disabled, false),
+        )
+        .unwrap();
+        fs::write(
+            &bash_env,
+            env_bash(&theme(), &cfg, PromptPolicy::Disabled, false),
+        )
+        .unwrap();
+
+        for (shell, args, env_file) in [
+            ("zsh", vec!["-f", "-c"], &zsh_env),
+            ("bash", vec!["--noprofile", "--norc", "-c"], &bash_env),
+        ] {
+            let script = format!(
+                "PATH={sys}:/usr/bin:/bin; source {env}; source {env}; \
+                 printf '%s\\n%s\\n%s\\n' \"$(fzf)\" \"$(bat)\" \"$PATH\"",
+                sys = shell_single_quote(&sys.to_string_lossy()),
+                env = shell_single_quote(&env_file.to_string_lossy()),
+            );
+            let mut cmd = Command::new(shell);
+            cmd.args(&args).arg(&script).env("KISEKI_NO_FETCH", "1");
+            let out = match cmd.output() {
+                Err(err) if err.kind() == ErrorKind::NotFound => continue,
+                result => result.unwrap(),
+            };
+            assert!(
+                out.status.success(),
+                "{shell} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let stdout = String::from_utf8(out.stdout).unwrap();
+            let lines: Vec<&str> = stdout.lines().collect();
+            assert_eq!(lines[0], "system-fzf", "{shell}: system binary must win");
+            assert_eq!(
+                lines[1], "vendor-bat",
+                "{shell}: vendored fallback binary must be runnable"
+            );
+            let vendor_str = vendor.to_string_lossy();
+            assert_eq!(
+                lines[2].matches(vendor_str.as_ref()).count(),
+                1,
+                "{shell}: vendor/bin must appear exactly once at tail of PATH: {}",
+                lines[2]
+            );
+            assert!(
+                lines[2].ends_with(vendor_str.as_ref()),
+                "{shell}: vendor/bin must be at tail of PATH: {}",
+                lines[2]
+            );
+        }
     }
 }

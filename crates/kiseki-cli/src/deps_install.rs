@@ -1675,11 +1675,11 @@ fn plan_jobs(
                         KisekiError::other(format!("invalid tool dest `{}`", row.dest))
                     })?;
                 let dest = vendor_bin_dir.join(file_name);
-                let is_fastfetch = file_name == "fastfetch" || file_name == "fastfetch.exe";
+                let is_archive = tool_asset_format(&row.url) != ToolAssetFormat::RawBinary;
                 let ready = if force {
                     false
-                } else if is_fastfetch {
-                    let receipt = fastfetch_receipt_path(&dest);
+                } else if is_archive {
+                    let receipt = tool_receipt_path(&dest);
                     is_executable_file(&dest)
                         && fs::read_to_string(&receipt)
                             .map(|s| s.trim() == row.sha256)
@@ -1749,13 +1749,14 @@ fn plan_jobs(
 fn validate_row_security(row: &DepRow) -> Result<()> {
     match row.kind {
         DepKind::Tool => {
-            let allowed = matches!(
-                row.dest.as_str(),
-                "vendor/bin/oh-my-posh"
-                    | "vendor/bin/fastfetch"
-                    | "vendor/bin/oh-my-posh.exe"
-                    | "vendor/bin/fastfetch.exe"
-            );
+            let allowed = row.dest.strip_prefix("vendor/bin/").is_some_and(|file| {
+                !file.contains('/')
+                    && !file.contains('\\')
+                    && deps::TOOLS.iter().any(|tool| {
+                        tool.installer_asset
+                            && (file == tool.id || file == format!("{}.exe", tool.id))
+                    })
+            });
             if !allowed || row.mode != "0755" {
                 return Err(KisekiError::other(format!(
                     "unexpected tool destination or mode: {} {}",
@@ -2027,6 +2028,28 @@ fn download_with_chunking(
 // Extraction & atomic file installation
 // ---------------------------------------------------------------------------
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ToolAssetFormat {
+    RawBinary,
+    Zip,
+    TarGz,
+}
+
+fn tool_asset_format(url: &str) -> ToolAssetFormat {
+    let path = url
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(url)
+        .to_ascii_lowercase();
+    if path.ends_with(".zip") {
+        ToolAssetFormat::Zip
+    } else if path.ends_with(".tar.gz") || path.ends_with(".tgz") {
+        ToolAssetFormat::TarGz
+    } else {
+        ToolAssetFormat::RawBinary
+    }
+}
+
 fn install_tool_asset(
     job: &PlannedJob,
     asset_path: &Path,
@@ -2040,13 +2063,15 @@ fn install_tool_asset(
         .ok_or_else(|| KisekiError::other("invalid tool filename"))?;
     let dest = vendor_bin_dir.join(file_name);
     let staged_bin = job_dir.join(file_name);
-    let is_fastfetch = file_name == "fastfetch" || file_name == "fastfetch.exe";
+    let format = tool_asset_format(&job.row.url);
 
-    if is_fastfetch {
-        extract_fastfetch_from_zip(asset_path, &staged_bin, file_name)?;
-    } else {
-        fs::copy(asset_path, &staged_bin)
-            .map_err(|e| KisekiError::other(format!("copy staged tool: {e}")))?;
+    match format {
+        ToolAssetFormat::Zip => extract_tool_from_zip(asset_path, &staged_bin, file_name)?,
+        ToolAssetFormat::TarGz => extract_tool_from_tar_gz(asset_path, &staged_bin, file_name)?,
+        ToolAssetFormat::RawBinary => {
+            fs::copy(asset_path, &staged_bin)
+                .map_err(|e| KisekiError::other(format!("copy staged tool: {e}")))?;
+        }
     }
 
     set_executable(&staged_bin)?;
@@ -2066,49 +2091,96 @@ fn install_tool_asset(
 
     atomic_install_file(&staged_bin, &dest, true)?;
 
-    if is_fastfetch {
-        let receipt = fastfetch_receipt_path(&dest);
-        let tmp_receipt = job_dir.join("fastfetch.receipt");
+    if format != ToolAssetFormat::RawBinary {
+        let receipt = tool_receipt_path(&dest);
+        let tmp_receipt = job_dir.join(format!("{file_name}.receipt"));
         let content = format!("{}\n", job.row.sha256);
         fs::write(&tmp_receipt, content)
-            .map_err(|e| KisekiError::other(format!("write fastfetch receipt: {e}")))?;
+            .map_err(|e| KisekiError::other(format!("write `{file_name}` receipt: {e}")))?;
         let _ = atomic_install_file(&tmp_receipt, &receipt, false);
     }
     let _ = os;
     Ok(vec![dest])
 }
 
-fn extract_fastfetch_from_zip(zip_path: &Path, out_path: &Path, bin_name: &str) -> Result<()> {
-    let file =
-        File::open(zip_path).map_err(|e| KisekiError::other(format!("open fastfetch zip: {e}")))?;
+fn archive_entry_matches_tool_bin(raw_name: &str, bin_name: &str) -> bool {
+    let normalized = raw_name.replace('\\', "/");
+    let mut name = normalized.as_str();
+    while let Some(rest) = name.strip_prefix("./") {
+        name = rest;
+    }
+    if has_unsafe_zip_path(name) {
+        return false;
+    }
+    let segs: Vec<&str> = name.split('/').collect();
+    if segs.last().copied() != Some(bin_name) {
+        return false;
+    }
+    match segs.as_slice() {
+        [_] => true,
+        [top, _] => !matches!(
+            *top,
+            "completions" | "autocomplete" | "man" | "doc" | "docs" | "share" | "etc"
+        ),
+        ["usr", "bin", _] => true,
+        [_, "usr", "bin", _] => true,
+        _ => false,
+    }
+}
+
+fn extract_tool_from_zip(zip_path: &Path, out_path: &Path, bin_name: &str) -> Result<()> {
+    let file = File::open(zip_path)
+        .map_err(|e| KisekiError::other(format!("open `{bin_name}` zip: {e}")))?;
     let mut archive = zip::ZipArchive::new(file)
-        .map_err(|e| KisekiError::other(format!("invalid fastfetch zip: {e}")))?;
+        .map_err(|e| KisekiError::other(format!("invalid `{bin_name}` zip: {e}")))?;
 
     for i in 0..archive.len() {
         let mut entry = archive
             .by_index(i)
             .map_err(|e| KisekiError::other(format!("read zip entry {i}: {e}")))?;
-        if entry.is_dir() {
+        if entry.is_dir()
+            || entry
+                .unix_mode()
+                .is_some_and(|mode| (mode & 0o170000) == 0o120000)
+        {
             continue;
         }
-        let name = entry.name().replace('\\', "/");
-        if has_unsafe_zip_path(&name) {
-            continue;
-        }
-        let matches = if bin_name == "fastfetch.exe" {
-            name == "fastfetch.exe" || name.ends_with("/fastfetch.exe")
-        } else {
-            name.ends_with("/usr/bin/fastfetch")
-                || name == "usr/bin/fastfetch"
-                || name == "fastfetch"
-        };
-        if matches {
+        if archive_entry_matches_tool_bin(entry.name(), bin_name) {
             copy_bounded_entry(&mut entry, out_path, MAX_SINGLE_EXTRACTED_BYTES)?;
             return Ok(());
         }
     }
     Err(KisekiError::other(format!(
-        "`{bin_name}` executable not found inside fastfetch archive"
+        "`{bin_name}` executable not found inside zip archive"
+    )))
+}
+
+fn extract_tool_from_tar_gz(tar_gz_path: &Path, out_path: &Path, bin_name: &str) -> Result<()> {
+    let file = File::open(tar_gz_path)
+        .map_err(|e| KisekiError::other(format!("open `{bin_name}` tar.gz: {e}")))?;
+    let decoder = flate2::read::GzDecoder::new(file);
+    let mut archive = tar::Archive::new(decoder);
+    let entries = archive
+        .entries()
+        .map_err(|e| KisekiError::other(format!("invalid `{bin_name}` tar.gz: {e}")))?;
+
+    for entry in entries {
+        let mut entry =
+            entry.map_err(|e| KisekiError::other(format!("read `{bin_name}` tar entry: {e}")))?;
+        if !entry.header().entry_type().is_file() {
+            continue;
+        }
+        let Ok(path) = entry.path() else {
+            continue;
+        };
+        let name = path.to_string_lossy();
+        if archive_entry_matches_tool_bin(&name, bin_name) {
+            copy_bounded_entry(&mut entry, out_path, MAX_SINGLE_EXTRACTED_BYTES)?;
+            return Ok(());
+        }
+    }
+    Err(KisekiError::other(format!(
+        "`{bin_name}` executable not found inside tar.gz archive"
     )))
 }
 
@@ -2446,7 +2518,7 @@ pub fn is_safe_font_filename(name: &str) -> bool {
         .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b' '))
 }
 
-fn fastfetch_receipt_path(dest: &Path) -> PathBuf {
+fn tool_receipt_path(dest: &Path) -> PathBuf {
     let mut os = dest.as_os_str().to_os_string();
     os.push(".asset-sha256");
     PathBuf::from(os)
@@ -3856,15 +3928,44 @@ mod tests {
     #[test]
     fn validates_security_whitelist_on_rows() {
         let sha = "b".repeat(64);
-        let evil_tool = DepRow {
-            kind: DepKind::Tool,
-            platform: "darwin-arm64".into(),
-            url: "https://example.test/x".into(),
-            sha256: sha.clone(),
-            dest: "vendor/bin/rm".into(),
-            mode: "0755".into(),
-        };
-        assert!(validate_row_security(&evil_tool).is_err());
+        for allowed_dest in [
+            "vendor/bin/oh-my-posh",
+            "vendor/bin/fastfetch",
+            "vendor/bin/bat",
+            "vendor/bin/bat.exe",
+            "vendor/bin/fzf",
+            "vendor/bin/fzf.exe",
+            "vendor/bin/zoxide",
+            "vendor/bin/zoxide.exe",
+        ] {
+            let ok_tool = DepRow {
+                kind: DepKind::Tool,
+                platform: "darwin-arm64".into(),
+                url: "https://example.test/tool.tar.gz".into(),
+                sha256: sha.clone(),
+                dest: allowed_dest.into(),
+                mode: "0755".into(),
+            };
+            assert!(
+                validate_row_security(&ok_tool).is_ok(),
+                "{allowed_dest} should be accepted"
+            );
+        }
+
+        for rejected_dest in ["vendor/bin/rm", "vendor/bin/eza", "vendor/bin/../bat"] {
+            let evil_tool = DepRow {
+                kind: DepKind::Tool,
+                platform: "darwin-arm64".into(),
+                url: "https://example.test/x".into(),
+                sha256: sha.clone(),
+                dest: rejected_dest.into(),
+                mode: "0755".into(),
+            };
+            assert!(
+                validate_row_security(&evil_tool).is_err(),
+                "{rejected_dest} should be rejected"
+            );
+        }
 
         let evil_font = DepRow {
             kind: DepKind::FontRaw,
@@ -3875,6 +3976,61 @@ mod tests {
             mode: "0644".into(),
         };
         assert!(validate_row_security(&evil_font).is_err());
+    }
+
+    #[test]
+    fn detects_tool_archive_format_and_matches_expected_binary_paths() {
+        assert_eq!(
+            tool_asset_format("https://example.test/posh-darwin-arm64"),
+            ToolAssetFormat::RawBinary
+        );
+        assert_eq!(
+            tool_asset_format("https://example.test/fastfetch-macos-universal.zip"),
+            ToolAssetFormat::Zip
+        );
+        assert_eq!(
+            tool_asset_format("https://example.test/bat-v0.27.0-aarch64-apple-darwin.tar.gz?x=1"),
+            ToolAssetFormat::TarGz
+        );
+        assert_eq!(
+            tool_asset_format("https://example.test/fzf.tgz"),
+            ToolAssetFormat::TarGz
+        );
+
+        assert!(archive_entry_matches_tool_bin(
+            "bat-v0.27.0-aarch64-apple-darwin/bat",
+            "bat"
+        ));
+        assert!(archive_entry_matches_tool_bin(
+            "bat-v0.27.0-x86_64-pc-windows-msvc/bat.exe",
+            "bat.exe"
+        ));
+        assert!(archive_entry_matches_tool_bin("./fzf", "fzf"));
+        assert!(archive_entry_matches_tool_bin("fzf.exe", "fzf.exe"));
+        assert!(archive_entry_matches_tool_bin("zoxide", "zoxide"));
+        assert!(archive_entry_matches_tool_bin("zoxide.exe", "zoxide.exe"));
+        assert!(archive_entry_matches_tool_bin(
+            "fastfetch-macos-universal/usr/bin/fastfetch",
+            "fastfetch"
+        ));
+        assert!(archive_entry_matches_tool_bin(
+            "usr/bin/fastfetch",
+            "fastfetch"
+        ));
+
+        assert!(!archive_entry_matches_tool_bin("../bat", "bat"));
+        assert!(!archive_entry_matches_tool_bin("/usr/bin/bat", "bat"));
+        assert!(!archive_entry_matches_tool_bin("completions/bat", "bat"));
+        assert!(!archive_entry_matches_tool_bin("autocomplete/bat", "bat"));
+        assert!(!archive_entry_matches_tool_bin("man/zoxide", "zoxide"));
+        assert!(!archive_entry_matches_tool_bin(
+            "bat-v0.27.0-aarch64-apple-darwin/bat.1",
+            "bat"
+        ));
+        assert!(!archive_entry_matches_tool_bin(
+            "deep/nested/dir/bat",
+            "bat"
+        ));
     }
 
     #[test]

@@ -340,7 +340,7 @@ fn localize_root_zh(cmd: Command) -> Command {
         .mut_subcommand("deps", |sc| {
             sc.about("检查或安装主题依赖、版本及修复方式")
                 .mut_subcommand("install", |c| {
-                    c.about("并行下载并安装外部工具（Oh My Posh、Fastfetch）与推荐字体")
+                    c.about("并行下载并安装外部工具（Oh My Posh、Fastfetch、bat、fzf、zoxide）与推荐字体")
                         .mut_arg("version", |a| {
                             a.help("指定发布标签（默认当前版本或最新 v2 版本；也可通过 KISEKI_VERSION 设置）")
                         })
@@ -381,7 +381,7 @@ fn localize_root_zh(cmd: Command) -> Command {
                     a.help("安装指定发布标签（例如 `v2.0.0-beta.2`；也可通过 KISEKI_VERSION 设置）")
                 })
                 .mut_arg("force", |a| a.help("强制重装当前版本，或允许向更旧 `--version` 降级"))
-                .mut_arg("skip_deps", |a| a.help("更新后跳过同步 vendored 外部工具（Oh My Posh、Fastfetch）"))
+                .mut_arg("skip_deps", |a| a.help("更新后跳过同步 vendored 外部工具（Oh My Posh、Fastfetch、bat、fzf、zoxide）"))
                 .mut_arg("with_fonts", |a| a.help("更新后一并检查并同步 4 族主题字体"))
                 .mut_arg("no_refresh", |a| a.help("更新后跳过自动刷新内置官方主题与 generated/ 产物"))
                 .mut_arg("mirror", |a| {

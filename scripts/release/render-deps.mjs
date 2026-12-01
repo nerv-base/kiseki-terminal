@@ -17,18 +17,79 @@ const { values: options } = parseArgs({ options: {
 const toolReleases = {
   "oh-my-posh": { repo: "JanDeDobbeleer/oh-my-posh", pin: "OMP_VERSION", tagPrefix: "v" },
   fastfetch: { repo: "fastfetch-cli/fastfetch", pin: "FASTFETCH_VERSION", tagPrefix: "" },
+  bat: { repo: "sharkdp/bat", pin: "BAT_VERSION", tagPrefix: "v" },
+  fzf: { repo: "junegunn/fzf", pin: "FZF_VERSION", tagPrefix: "v" },
+  zoxide: { repo: "ajeetdsouza/zoxide", pin: "ZOXIDE_VERSION", tagPrefix: "v" },
 };
 
 // Release assets differ even though the Kiseki Linux binary itself always targets musl.
+// Static musl archives are used for Linux `bat` and `zoxide` so they run cleanly on
+// both glibc and musl distros without host glibc version mismatches.
 const platforms = [
-  ["darwin-arm64", "darwin-arm64", "macos-universal.zip"],
-  ["darwin-amd64", "darwin-amd64", "macos-universal.zip"],
-  ["linux-arm64", "linux-arm64", "linux-aarch64-polyfilled.zip"],
-  ["linux-amd64", "linux-amd64", "linux-amd64-polyfilled.zip"],
-  ["linux-musl-arm64", "linux-arm64", null], // No native upstream Fastfetch archive.
-  ["linux-musl-amd64", "linux-amd64", "musl-amd64.zip"],
-  ["windows-arm64", "windows-arm64.exe", "windows-aarch64.zip"],
-  ["windows-amd64", "windows-amd64.exe", "windows-amd64.zip"],
+  {
+    platform: "darwin-arm64",
+    "oh-my-posh": () => "posh-darwin-arm64",
+    fastfetch: () => "fastfetch-macos-universal.zip",
+    bat: (v) => `bat-v${v}-aarch64-apple-darwin.tar.gz`,
+    fzf: (v) => `fzf-${v}-darwin_arm64.tar.gz`,
+    zoxide: (v) => `zoxide-${v}-aarch64-apple-darwin.tar.gz`,
+  },
+  {
+    platform: "darwin-amd64",
+    "oh-my-posh": () => "posh-darwin-amd64",
+    fastfetch: () => "fastfetch-macos-universal.zip",
+    bat: (v) => `bat-v${v}-x86_64-apple-darwin.tar.gz`,
+    fzf: (v) => `fzf-${v}-darwin_amd64.tar.gz`,
+    zoxide: (v) => `zoxide-${v}-x86_64-apple-darwin.tar.gz`,
+  },
+  {
+    platform: "linux-arm64",
+    "oh-my-posh": () => "posh-linux-arm64",
+    fastfetch: () => "fastfetch-linux-aarch64-polyfilled.zip",
+    bat: (v) => `bat-v${v}-aarch64-unknown-linux-musl.tar.gz`,
+    fzf: (v) => `fzf-${v}-linux_arm64.tar.gz`,
+    zoxide: (v) => `zoxide-${v}-aarch64-unknown-linux-musl.tar.gz`,
+  },
+  {
+    platform: "linux-amd64",
+    "oh-my-posh": () => "posh-linux-amd64",
+    fastfetch: () => "fastfetch-linux-amd64-polyfilled.zip",
+    bat: (v) => `bat-v${v}-x86_64-unknown-linux-musl.tar.gz`,
+    fzf: (v) => `fzf-${v}-linux_amd64.tar.gz`,
+    zoxide: (v) => `zoxide-${v}-x86_64-unknown-linux-musl.tar.gz`,
+  },
+  {
+    platform: "linux-musl-arm64",
+    "oh-my-posh": () => "posh-linux-arm64",
+    fastfetch: () => null, // No native upstream Fastfetch archive.
+    bat: (v) => `bat-v${v}-aarch64-unknown-linux-musl.tar.gz`,
+    fzf: (v) => `fzf-${v}-linux_arm64.tar.gz`,
+    zoxide: (v) => `zoxide-${v}-aarch64-unknown-linux-musl.tar.gz`,
+  },
+  {
+    platform: "linux-musl-amd64",
+    "oh-my-posh": () => "posh-linux-amd64",
+    fastfetch: () => "fastfetch-musl-amd64.zip",
+    bat: (v) => `bat-v${v}-x86_64-unknown-linux-musl.tar.gz`,
+    fzf: (v) => `fzf-${v}-linux_amd64.tar.gz`,
+    zoxide: (v) => `zoxide-${v}-x86_64-unknown-linux-musl.tar.gz`,
+  },
+  {
+    platform: "windows-arm64",
+    "oh-my-posh": () => "posh-windows-arm64.exe",
+    fastfetch: () => "fastfetch-windows-aarch64.zip",
+    bat: (v) => `bat-v${v}-aarch64-pc-windows-msvc.zip`,
+    fzf: (v) => `fzf-${v}-windows_arm64.zip`,
+    zoxide: (v) => `zoxide-${v}-aarch64-pc-windows-msvc.zip`,
+  },
+  {
+    platform: "windows-amd64",
+    "oh-my-posh": () => "posh-windows-amd64.exe",
+    fastfetch: () => "fastfetch-windows-amd64.zip",
+    bat: (v) => `bat-v${v}-x86_64-pc-windows-msvc.zip`,
+    fzf: (v) => `fzf-${v}-windows_amd64.zip`,
+    zoxide: (v) => `zoxide-${v}-x86_64-pc-windows-msvc.zip`,
+  },
 ];
 
 const source = await readFile(depsPath, "utf8");
@@ -105,7 +166,7 @@ const checksums = new Map();
 function checksum({ browser_download_url: url, digest: upstreamDigest, name: assetName }, releaseInfo) {
   if (!checksums.has(url)) {
     checksums.set(url, (async () => {
-      const upstream = releaseInfo?.assets.find(({ name }) => name === "checksums.txt");
+      const upstream = releaseInfo?.assets.find(({ name }) => name === "checksums.txt" || name.endsWith("_checksums.txt"));
       if (upstream) {
         const body = await assetText(upstream);
         for (const line of body.split(/\r?\n/)) {
@@ -139,19 +200,19 @@ function assetText(asset) {
 }
 
 function toolRows() {
-  return platforms.flatMap(([platform, posh, fastfetch]) => installerTools.flatMap((id) => {
-    const asset = id === "oh-my-posh" ? `posh-${posh}` : fastfetch && `fastfetch-${fastfetch}`;
-    if (!asset) return [];
+  return platforms.flatMap((entry) => installerTools.flatMap((id) => {
     const { repo, pin, tagPrefix } = toolReleases[id];
     const version = constant(pin);
     if (!version) throw new Error(`Missing version constant ${pin}`);
-    const suffix = platform.startsWith("windows-") ? ".exe" : "";
-    return [{ kind: "tool", platform, repo, tag: tagPrefix + version, asset, dest: `vendor/bin/${id}${suffix}`, mode: "0755" }];
+    const asset = entry[id]?.(version);
+    if (!asset) return [];
+    const suffix = entry.platform.startsWith("windows-") ? ".exe" : "";
+    return [{ kind: "tool", platform: entry.platform, repo, tag: tagPrefix + version, asset, dest: `vendor/bin/${id}${suffix}`, mode: "0755" }];
   }));
 }
 
 function fontRows() {
-  return platforms.flatMap(([platform]) => fonts.flatMap((font) => {
+  return platforms.flatMap(({ platform }) => fonts.flatMap((font) => {
     if (font.files) {
       const base = `https://raw.githubusercontent.com/${font.repo}/${font.tag}/${font.directory}`;
       return font.files.map((name) => ({

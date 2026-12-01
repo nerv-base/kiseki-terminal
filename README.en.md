@@ -63,7 +63,7 @@
 
 ### Standalone installers (recommended)
 
-Both installers verify SHA-256 checksums and default to the stable channel (set `KISEKI_CHANNEL=beta` to follow prereleases). Each installs the release’s tools and four core font families. Override the detected language with `--lang en|zh` / `-Lang en|zh` or `KISEKI_LANG`.
+Both installers verify SHA-256 checksums and default to the stable channel (set `KISEKI_CHANNEL=beta` to follow prereleases). Each installs the release’s CLI tools (Oh My Posh, Fastfetch, `bat`, `fzf`, `zoxide` into private `vendor/bin`, appended to the tail of `PATH` by `env.*` with zero alias/keybinding hijacking) and four core font families. Override the detected language with `--lang en|zh` / `-Lang en|zh` or `KISEKI_LANG`.
 
 ```bash
 # macOS / Linux
@@ -81,7 +81,7 @@ Use the printed executable path in the current macOS/Linux shell if you chose a 
 
 ### Package managers
 
-Homebrew installs the tap’s CLI version and four external tools. The tap normally updates on stable releases and may lag behind the scripts. Install the matching four font families for your user after installing the formula.
+Homebrew installs the tap’s CLI version and external tools (Oh My Posh, Fastfetch, `eza`, `bat`, `fzf`, `zoxide`, and both Zsh plugins). The tap normally updates on stable releases and may lag behind the scripts. Install the matching four font families for your user after installing the formula.
 
 ```bash
 brew install nerv-base/tap/kiseki

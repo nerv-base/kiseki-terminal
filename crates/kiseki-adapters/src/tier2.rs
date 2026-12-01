@@ -1844,7 +1844,7 @@ impl Adapter for BatAdapter {
             .as_deref()
             .map(|p| platform.inspect(p))
             .unwrap_or(PathKind::Missing);
-        let installed = platform.which("bat").is_some()
+        let installed = kiseki_platform::deps::executable(platform, "bat").is_some()
             || platform.which("batcat").is_some()
             || path_kind != PathKind::Missing;
         Ok(DetectionReport {
@@ -1888,11 +1888,12 @@ impl Adapter for BatAdapter {
         platform: &dyn Platform,
     ) -> Result<ReloadOutcome> {
         let bin = if platform.which("bat").is_some() {
-            Some("bat")
+            Some("bat".to_string())
         } else if platform.which("batcat").is_some() {
-            Some("batcat")
+            Some("batcat".to_string())
         } else {
-            None
+            kiseki_platform::deps::executable(platform, "bat")
+                .map(|path| path.to_string_lossy().into_owned())
         };
         let Some(bin) = bin else {
             return Ok(ReloadOutcome::Skipped {
@@ -1900,7 +1901,7 @@ impl Adapter for BatAdapter {
                     .to_string(),
             });
         };
-        match platform.run(bin, &["cache", "--build"]) {
+        match platform.run(&bin, &["cache", "--build"]) {
             Ok(out) if out.success() => Ok(ReloadOutcome::Signalled {
                 detail: format!("rebuilt bat theme cache (`{bin} cache --build`)"),
             }),

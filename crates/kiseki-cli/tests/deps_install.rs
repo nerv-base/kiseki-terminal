@@ -1811,3 +1811,186 @@ fn deps_install_windows_locked_fonts_use_side_by_side_slot_and_cleanup() {
     assert!(slot_zip_face.is_file());
     assert!(slot_raw_face.is_file());
 }
+
+fn make_tar_gz(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    let encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut builder = tar::Builder::new(encoder);
+    for (name, bytes) in entries {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(bytes.len() as u64);
+        header.set_mode(0o755);
+        header.set_cksum();
+        builder.append_data(&mut header, *name, *bytes).unwrap();
+    }
+    let encoder = builder.into_inner().unwrap();
+    encoder.finish().unwrap()
+}
+
+#[test]
+fn installs_bat_fzf_zoxide_archives_with_receipts_and_idempotency() {
+    let env = TestEnv::new();
+    let tag = "v2.0.0-cli-tools";
+    let plat = current_dep_platform();
+    let suffix = tool_suffix();
+
+    let bat_bin = mock_executable_bytes("bat 0.27.0");
+    let fzf_bin = mock_executable_bytes("0.75.0 (mock)");
+    let zoxide_bin = mock_executable_bytes("zoxide 0.10.0");
+
+    let (bat_ext, bat_archive, fzf_ext, fzf_archive, zoxide_ext, zoxide_archive) = if cfg!(windows)
+    {
+        (
+            "zip",
+            make_zip(&[
+                ("bat-v0.27.0-x86_64-pc-windows-msvc/bat.exe", &bat_bin),
+                ("bat-v0.27.0-x86_64-pc-windows-msvc/README.md", b"docs"),
+            ]),
+            "zip",
+            make_zip(&[("fzf.exe", &fzf_bin)]),
+            "zip",
+            make_zip(&[
+                ("completions/_zoxide.ps1", b"completion"),
+                ("zoxide.exe", &zoxide_bin),
+            ]),
+        )
+    } else {
+        (
+            "tar.gz",
+            make_tar_gz(&[
+                (
+                    "bat-v0.27.0-aarch64-apple-darwin/autocomplete/bat.zsh",
+                    b"comp",
+                ),
+                ("bat-v0.27.0-aarch64-apple-darwin/bat", &bat_bin),
+            ]),
+            "tar.gz",
+            make_tar_gz(&[("./fzf", &fzf_bin)]),
+            "tar.gz",
+            make_tar_gz(&[
+                ("completions/zoxide.zsh", b"comp"),
+                ("man/man1/zoxide.1", b"man"),
+                ("zoxide", &zoxide_bin),
+            ]),
+        )
+    };
+
+    let bat_sha = sha256_hex(&bat_archive);
+    let fzf_sha = sha256_hex(&fzf_archive);
+    let zoxide_sha = sha256_hex(&zoxide_archive);
+
+    let deps_tsv = format!(
+        "# kind\tplatform\turl\tsha256\tdest\tmode\n\
+         # font-dir\tmacos\t~/Library/Fonts\n\
+         # font-dir\tlinux\t~/.local/share/fonts/kiseki\n\
+         # font-dir\twindows\t%LOCALAPPDATA%\\Microsoft\\Windows\\Fonts\n\
+         tool\t{plat}\thttps://upstream.test/bat.{bat_ext}\t{bat_sha}\tvendor/bin/bat{suffix}\t0755\n\
+         tool\t{plat}\thttps://upstream.test/fzf.{fzf_ext}\t{fzf_sha}\tvendor/bin/fzf{suffix}\t0755\n\
+         tool\t{plat}\thttps://upstream.test/zoxide.{zoxide_ext}\t{zoxide_sha}\tvendor/bin/zoxide{suffix}\t0755\n"
+    );
+    let deps_sha = sha256_hex(deps_tsv.as_bytes());
+    let checksums_txt = format!("{deps_sha}  deps.tsv\n");
+
+    let mut routes = HashMap::new();
+    routes.insert(
+        format!("/releases/{tag}/checksums.txt"),
+        MockRoute::Bytes {
+            body: checksums_txt.into_bytes(),
+            delay_ms: 0,
+        },
+    );
+    routes.insert(
+        format!("/releases/{tag}/deps.tsv"),
+        MockRoute::Bytes {
+            body: deps_tsv.into_bytes(),
+            delay_ms: 0,
+        },
+    );
+    routes.insert(
+        format!("/deps/{bat_sha}"),
+        MockRoute::Bytes {
+            body: bat_archive,
+            delay_ms: 0,
+        },
+    );
+    routes.insert(
+        format!("/deps/{fzf_sha}"),
+        MockRoute::Bytes {
+            body: fzf_archive,
+            delay_ms: 0,
+        },
+    );
+    routes.insert(
+        format!("/deps/{zoxide_sha}"),
+        MockRoute::Bytes {
+            body: zoxide_archive,
+            delay_ms: 0,
+        },
+    );
+    let mirror = MockHttpServer::start(routes);
+
+    // 1) Install bat, fzf, zoxide from tar.gz (Unix) / zip (Windows).
+    let (ok, rep) = env.run_json(
+        &[
+            "deps",
+            "install",
+            "--version",
+            tag,
+            "--dl-base",
+            &mirror.base_url,
+            "--only-tools",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(ok, "deps install failed: {rep:#}");
+    assert_eq!(rep["summary"]["installed"], 3);
+    assert_eq!(rep["summary"]["failed"], 0);
+
+    for (name, sha) in [
+        ("bat", &bat_sha),
+        ("fzf", &fzf_sha),
+        ("zoxide", &zoxide_sha),
+    ] {
+        let bin = env.vendor_bin_dir().join(format!("{name}{suffix}"));
+        assert!(bin.is_file(), "{name} missing at {}", bin.display());
+        let mut receipt_os = bin.into_os_string();
+        receipt_os.push(".asset-sha256");
+        let receipt = fs::read_to_string(Path::new(&receipt_os))
+            .unwrap_or_else(|e| panic!("missing receipt for {name}: {e}"));
+        assert_eq!(receipt.trim(), sha.as_str());
+    }
+
+    // 2) Second run must skip all 3 archived tools via their `.asset-sha256` receipts.
+    let (ok2, rep2) = env.run_json(
+        &[
+            "deps",
+            "install",
+            "--version",
+            tag,
+            "--dl-base",
+            &mirror.base_url,
+            "--only-tools",
+            "--json",
+        ],
+        &[],
+    );
+    assert!(ok2, "idempotent rerun failed: {rep2:#}");
+    assert_eq!(rep2["summary"]["installed"], 0);
+    assert_eq!(rep2["summary"]["upToDate"], 3);
+
+    // 3) `kiseki deps --json` reports all 3 as `vendored` even when vendor/bin is on PATH.
+    let path_env = env.vendor_bin_dir().to_string_lossy().into_owned();
+    let (deps_ok, deps_json) = env.run_json(&["deps", "--json"], &[("PATH", &path_env)]);
+    assert!(deps_ok, "kiseki deps failed: {deps_json:#}");
+    let tools = deps_json["tools"].as_array().expect("tools array");
+    for id in ["bat", "fzf", "zoxide"] {
+        let probe = tools
+            .iter()
+            .find(|t| t["tool_id"] == id)
+            .unwrap_or_else(|| panic!("missing probe for {id}"));
+        assert_eq!(
+            probe["status"], "vendored",
+            "{id} should remain vendored even when vendor/bin is on PATH: {probe:#}"
+        );
+    }
+}

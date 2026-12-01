@@ -10,6 +10,9 @@ use crate::Platform;
 pub const OMP_VERSION: &str = "33.4.1";
 // GitHub fastfetch-cli/fastfetch releases/latest on 2026-11-26.
 pub const FASTFETCH_VERSION: &str = "2.71.0";
+pub const BAT_VERSION: &str = "0.27.0";
+pub const FZF_VERSION: &str = "0.75.0";
+pub const ZOXIDE_VERSION: &str = "0.10.0";
 pub const JETBRAINS_MONO_NF_TAG: &str = "v3.5.1";
 
 pub const INSTALLER_REMEDY: &str = "运行 `kiseki deps install`";
@@ -98,7 +101,7 @@ pub const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         id: "eza",
         probe: ProbeKind::OnPath,
-        brew_package: None,
+        brew_package: Some("eza"),
         version_range: VersionRange::Unrestricted,
         capability: "文件列表配色",
         capability_en: "File Listing Colors",
@@ -109,35 +112,35 @@ pub const TOOLS: &[ToolSpec] = &[
     ToolSpec {
         id: "bat",
         probe: ProbeKind::OnPath,
-        brew_package: None,
+        brew_package: Some("bat"),
         version_range: VersionRange::Unrestricted,
         capability: "文件预览配色",
         capability_en: "File Preview Colors",
-        remedy: "安装 bat（Homebrew 使用 `brew install bat`）",
-        remedy_en: "Install bat (`brew install bat` on Homebrew)",
-        installer_asset: false,
+        remedy: INSTALLER_REMEDY,
+        remedy_en: INSTALLER_REMEDY_EN,
+        installer_asset: true,
     },
     ToolSpec {
         id: "fzf",
         probe: ProbeKind::OnPath,
-        brew_package: None,
+        brew_package: Some("fzf"),
         version_range: VersionRange::Unrestricted,
         capability: "模糊搜索配色",
         capability_en: "Fuzzy Finder Colors",
-        remedy: "安装 fzf（Homebrew 使用 `brew install fzf`）",
-        remedy_en: "Install fzf (`brew install fzf` on Homebrew)",
-        installer_asset: false,
+        remedy: INSTALLER_REMEDY,
+        remedy_en: INSTALLER_REMEDY_EN,
+        installer_asset: true,
     },
     ToolSpec {
         id: "zoxide",
         probe: ProbeKind::OnPath,
-        brew_package: None,
+        brew_package: Some("zoxide"),
         version_range: VersionRange::Unrestricted,
         capability: "目录跳转",
         capability_en: "Smart Directory Jump",
-        remedy: "安装 zoxide（Homebrew 使用 `brew install zoxide`）",
-        remedy_en: "Install zoxide (`brew install zoxide` on Homebrew)",
-        installer_asset: false,
+        remedy: INSTALLER_REMEDY,
+        remedy_en: INSTALLER_REMEDY_EN,
+        installer_asset: true,
     },
     ToolSpec {
         id: "zsh-syntax-highlighting",
@@ -388,7 +391,7 @@ pub fn installed_binary_path(platform: &dyn Platform, tool_id: &str) -> PathBuf 
 }
 
 /// Resolves the executable used for a command that can be provisioned by the installer.
-/// The private directory is never added to PATH.
+/// System binaries on PATH always take precedence over Kiseki's vendored copy.
 pub fn executable(platform: &dyn Platform, tool_id: &str) -> Option<PathBuf> {
     let tool = TOOLS
         .iter()
@@ -397,18 +400,26 @@ pub fn executable(platform: &dyn Platform, tool_id: &str) -> Option<PathBuf> {
 }
 
 fn locate(platform: &dyn Platform, tool: &ToolSpec) -> Option<(ToolStatus, PathBuf)> {
+    let os = platform.os();
     let (system, vendor) = match tool.probe {
         ProbeKind::OnPath => {
-            let system = platform.which(tool.id);
             let vendor = tool
                 .installer_asset
                 .then(|| installed_binary_path(platform, tool.id));
+            // `env.*` appends `vendor/bin` to the tail of PATH so users can invoke
+            // vendored CLI tools directly; filter out Kiseki's own vendored binary
+            // here so it is still reported as `Vendored` rather than `System`.
+            let system = platform.which(tool.id).filter(|found| {
+                !vendor
+                    .as_ref()
+                    .is_some_and(|vendor_path| same_executable_path(os, found, vendor_path))
+            });
             (system, vendor)
         }
         ProbeKind::KnownPaths(paths) | ProbeKind::KnownPathsOrVendored(paths) => {
             let system = paths
                 .iter()
-                .filter(|path| known_path_applicable(platform.os(), path))
+                .filter(|path| known_path_applicable(os, path))
                 .map(Path::new)
                 .find(|path| platform.exists(path))
                 .map(Path::to_path_buf);
@@ -427,6 +438,28 @@ fn locate(platform: &dyn Platform, tool: &ToolSpec) -> Option<(ToolStatus, PathB
             .filter(|path| platform.exists(path))
             .map(|path| (ToolStatus::Vendored, path))
     })
+}
+
+fn same_executable_path(os: OsKind, a: &Path, b: &Path) -> bool {
+    if a == b {
+        return true;
+    }
+    let norm = |p: &Path| {
+        let s = p.to_string_lossy().replace('\\', "/");
+        let s = s.strip_prefix("//?/").unwrap_or(&s).to_string();
+        if os == OsKind::Windows {
+            s.to_ascii_lowercase()
+        } else {
+            s
+        }
+    };
+    if norm(a) == norm(b) {
+        return true;
+    }
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(ca), Ok(cb)) => ca == cb || norm(&ca) == norm(&cb),
+        _ => false,
+    }
 }
 
 fn known_path_applicable(os: OsKind, path: &str) -> bool {
@@ -737,6 +770,49 @@ mod tests {
                 "Windows remedy for {} must not suggest brew: {}",
                 probe.tool_id,
                 probe.remedy
+            );
+        }
+    }
+
+    #[test]
+    fn vendored_binary_found_via_tail_path_remains_vendored() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = MockPlatform::new(dir.path());
+        platform.set_os(OsKind::Linux);
+        for id in ["bat", "fzf", "zoxide"] {
+            let vendor_bin = installed_binary_path(&platform, id);
+            platform
+                .write_preserving_symlinks(&vendor_bin, b"#!/bin/sh\necho 1.0.0\n")
+                .unwrap();
+            platform
+                .set_env(&format!("KISEKI_WHICH_{id}"), &vendor_bin.to_string_lossy())
+                .set_command_output(
+                    &vendor_bin.to_string_lossy(),
+                    CommandOutput::new(0, format!("{id} 1.2.3"), ""),
+                );
+        }
+        // A separate system binary ahead on PATH must still be reported as System.
+        platform
+            .set_env("KISEKI_WHICH_fzf", "/usr/local/bin/fzf")
+            .set_command_output("/usr/local/bin/fzf", CommandOutput::new(0, "0.75.0", ""));
+
+        let probes = probe_all(&platform);
+        let find = |id| probes.iter().find(|tool| tool.tool_id == id).unwrap();
+        assert_eq!(find("bat").status, ToolStatus::Vendored);
+        assert_eq!(find("zoxide").status, ToolStatus::Vendored);
+        assert_eq!(find("fzf").status, ToolStatus::System);
+        assert_eq!(find("eza").status, ToolStatus::Missing);
+        assert!(
+            !TOOLS
+                .iter()
+                .find(|t| t.id == "eza")
+                .unwrap()
+                .installer_asset
+        );
+        for id in ["oh-my-posh", "fastfetch", "bat", "fzf", "zoxide"] {
+            assert!(
+                TOOLS.iter().find(|t| t.id == id).unwrap().installer_asset,
+                "{id} should be marked installer_asset"
             );
         }
     }

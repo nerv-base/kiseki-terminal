@@ -39,7 +39,7 @@ brew install nerv-base/tap/kiseki
 kiseki deps install --only-fonts
 ```
 
-tap 通常随正式版更新，可能晚于独立脚本。Homebrew 安装 Oh My Posh、Fastfetch、Zsh 语法高亮与自动建议。第二条命令按 CLI 版本的依赖清单安装 JetBrains Mono Nerd Font、Departure Mono、Maple Mono 和 Fusion Pixel。
+tap 通常随正式版更新，可能晚于独立脚本。Homebrew 安装 Oh My Posh、Fastfetch、`eza`、`bat`、`fzf`、`zoxide`、Zsh 语法高亮与自动建议。第二条命令按 CLI 版本的依赖清单安装 JetBrains Mono Nerd Font、Departure Mono、Maple Mono 和 Fusion Pixel。
 
 ### 方式三：Cargo Binstall 或源码构建
 
@@ -53,7 +53,7 @@ cd kiseki-terminal
 cargo build --release -p kiseki-cli
 ```
 
-> 通过 Cargo Binstall 或源码构建后，可运行 `kiseki deps install` 一键并行补齐 Oh My Posh、Fastfetch 与核心开源字体。
+> 通过 Cargo Binstall 或源码构建后，可运行 `kiseki deps install` 一键并行补齐 Oh My Posh、Fastfetch、`bat`、`fzf`、`zoxide` 与核心开源字体。
 
 ---
 
@@ -89,7 +89,7 @@ kiseki init --aliases
 
 ## 3. 依赖工具与 16+ 开源字体目录
 
-一键安装脚本采用两阶段并行架构：Stage 1 校验安装主程序 `kiseki`，Stage 2 调用原生 Rust 下载器（`kiseki deps install`），默认 **8 路并发 + 8 MiB 多 Range 分片 + 断点续传 + 纯 Rust ZIP 解压**，将 Oh My Posh 与 Fastfetch 安装至私有 `vendor/bin`（若系统 `PATH` 已有对应工具则优先复用系统版本）。
+一键安装脚本采用两阶段并行架构：Stage 1 校验安装主程序 `kiseki`，Stage 2 调用原生 Rust 下载器（`kiseki deps install`），默认 **8 路并发 + 8 MiB 多 Range 分片 + 断点续传 + 纯 Rust ZIP / tar.gz 解压**，将 Oh My Posh、Fastfetch、`bat`、`fzf` 与 `zoxide` 安装至私有 `vendor/bin`；`env.*` 会将其追加到 `PATH` 末尾（系统 `PATH` 已有同名工具时永远优先复用系统版本，且绝不注入命令别名或 `zoxide init`）。`eza` 因上游未提供全平台预编译包，仍通过 Homebrew / 系统包管理器安装。
 
 ```bash
 # 查看工具来源、版本及主题能力摘要

@@ -516,7 +516,7 @@ pub struct DepsArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DepsCommand {
-    /// Download and install external tools (Oh My Posh, Fastfetch) and recommended fonts in parallel.
+    /// Download and install external tools (Oh My Posh, Fastfetch, bat, fzf, zoxide) and recommended fonts in parallel.
     Install(DepsInstallArgs),
 }
 
@@ -631,7 +631,7 @@ pub struct UpdateArgs {
     /// Reinstall the current version or allow downgrading to an older `--version`.
     #[arg(long)]
     pub force: bool,
-    /// Skip syncing vendored CLI tools (Oh My Posh, Fastfetch) after updating.
+    /// Skip syncing vendored CLI tools (Oh My Posh, Fastfetch, bat, fzf, zoxide) after updating.
     #[arg(long)]
     pub skip_deps: bool,
     /// Also check and update all 4 curated theme font families after updating.
@@ -6000,8 +6000,11 @@ impl App {
                 remove_dir_all(&self.paths.generated_dir())?;
                 remove_dir_all(&self.paths.vendor_zsh())?;
                 for tool in deps::TOOLS.iter().filter(|tool| tool.installer_asset) {
-                    self.platform
-                        .remove_file(&deps::installed_binary_path(&self.platform, tool.id))?;
+                    let bin_path = deps::installed_binary_path(&self.platform, tool.id);
+                    self.platform.remove_file(&bin_path)?;
+                    let mut receipt = bin_path.into_os_string();
+                    receipt.push(".asset-sha256");
+                    let _ = self.platform.remove_file(Path::new(&receipt));
                 }
             }
             remove_dir_all(&self.paths.preview_dir())?;

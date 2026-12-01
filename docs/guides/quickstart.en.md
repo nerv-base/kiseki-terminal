@@ -39,7 +39,7 @@ brew install nerv-base/tap/kiseki
 kiseki deps install --only-fonts
 ```
 
-The tap normally updates on stable releases and can lag behind the scripts. Homebrew installs Oh My Posh, Fastfetch, `zsh-syntax-highlighting` and `zsh-autosuggestions`. The second command installs JetBrains Mono Nerd Font, Departure Mono, Maple Mono and Fusion Pixel from the CLI version’s dependency manifest.
+The tap normally updates on stable releases and can lag behind the scripts. Homebrew installs Oh My Posh, Fastfetch, `eza`, `bat`, `fzf`, `zoxide`, `zsh-syntax-highlighting` and `zsh-autosuggestions`. The second command installs JetBrains Mono Nerd Font, Departure Mono, Maple Mono and Fusion Pixel from the CLI version’s dependency manifest.
 
 ### Option 3: Cargo Binstall or Source Build
 
@@ -53,7 +53,7 @@ cd kiseki-terminal
 cargo build --release -p kiseki-cli
 ```
 
-> After installing via Cargo Binstall or source, run `kiseki deps install` to fetch Oh My Posh, Fastfetch, and core fonts in parallel.
+> After installing via Cargo Binstall or source, run `kiseki deps install` to fetch Oh My Posh, Fastfetch, `bat`, `fzf`, `zoxide`, and core fonts in parallel.
 
 ---
 
@@ -89,7 +89,7 @@ kiseki init --aliases
 
 ## 3. Parallel Dependencies & 16+ Open-Source Font Catalog
 
-The standalone installers use a two-stage pipeline: Stage 1 verifies and installs `kiseki`, and Stage 2 invokes `kiseki deps install` with **8 concurrent workers, 8 MiB multi-Range chunking, automatic resume, and pure-Rust ZIP extraction**. Verified Oh My Posh and Fastfetch binaries live in Kiseki's private `vendor/bin` (system binaries on `PATH` always take precedence).
+The standalone installers use a two-stage pipeline: Stage 1 verifies and installs `kiseki`, and Stage 2 invokes `kiseki deps install` with **8 concurrent workers, 8 MiB multi-Range chunking, automatic resume, and pure-Rust ZIP / tar.gz extraction**. Verified Oh My Posh, Fastfetch, `bat`, `fzf`, and `zoxide` binaries live in Kiseki's private `vendor/bin`, which `env.*` appends to the tail of `PATH` (system binaries on `PATH` always take precedence, and Kiseki never injects aliases or `zoxide init`). `eza` remains package-manager-only because upstream does not publish prebuilt binaries for every supported platform.
 
 ```bash
 # Inspect external tool sources, versions & capabilities

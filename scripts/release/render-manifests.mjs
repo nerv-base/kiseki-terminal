@@ -109,6 +109,10 @@ class Kiseki < Formula
 
   depends_on "oh-my-posh"
   depends_on "fastfetch"
+  depends_on "eza"
+  depends_on "bat"
+  depends_on "fzf"
+  depends_on "zoxide"
   depends_on "zsh-syntax-highlighting"
   depends_on "zsh-autosuggestions"
 

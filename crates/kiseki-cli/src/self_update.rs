@@ -1339,8 +1339,9 @@ fn run_post_update_sync(
     let mut sync = PostUpdateSync::default();
     let capture_output = options.json || options.quiet;
 
-    // 1. Sync vendored tools (OMP / Fastfetch) when standalone install uses vendor/bin
-    //    or caller explicitly asked for `--with-fonts`. Never surprise-downloads fonts.
+    // 1. Sync vendored tools (OMP / Fastfetch / bat / fzf / zoxide) when standalone
+    //    install uses vendor/bin or caller explicitly asked for `--with-fonts`. Never
+    //    surprise-downloads fonts.
     let vendor_bin = deps::installer_bin(platform);
     let has_vendored_tools = has_receipt
         || fs::read_dir(&vendor_bin)
