@@ -7,6 +7,7 @@
 use kiseki_platform::Platform;
 use kiseki_types::{EnvContext, Result};
 
+use crate::tier2::native_agents::NativeThemeAdapter;
 use crate::{Adapter, DetectionReport, PlanOptions};
 
 /// The set of adapters this build knows about.
@@ -48,6 +49,13 @@ impl AdapterRegistry {
                 Box::new(crate::GeminiCliAdapter),
                 Box::new(crate::CrushAdapter),
                 Box::new(crate::AgyAdapter),
+                Box::new(crate::tier2::PaletteAgentAdapter::QODER),
+                Box::new(crate::tier2::PaletteAgentAdapter::QWEN),
+                Box::new(crate::tier2::PaletteAgentAdapter::COPILOT),
+                Box::new(NativeThemeAdapter::KIMI),
+                Box::new(NativeThemeAdapter::MINIMAX_CODE),
+                Box::new(NativeThemeAdapter::STEPCODE),
+                Box::new(crate::tier2::PaletteAgentAdapter::ZCODE),
                 Box::new(crate::BatAdapter),
                 Box::new(crate::DeltaAdapter),
                 Box::new(crate::LazygitAdapter),

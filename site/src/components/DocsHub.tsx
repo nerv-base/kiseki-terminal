@@ -468,11 +468,11 @@ export const DocsHub: FC<DocsHubProps> = ({
               {activeCh.id === 'agents' && (
                 <div className="space-y-6">
                   <div className="space-y-3">
-                    <SectionHeading>{isZh ? '1. 支持的 7 款 Coding Agent（原生编译 + 透底合成）' : '1. 7 Supported Coding Agents (Native Compilation & Transparency)'}</SectionHeading>
+                    <SectionHeading>{isZh ? '1. 支持的 Coding Agent' : '1. Supported Coding Agents'}</SectionHeading>
                     <p className="text-sm m-0" style={{ color: 'var(--k-text-secondary)' }}>
                       {isZh
-                        ? 'Kiseki v2 实现了终端与 Coding Agent 双槽位分离（RFC-0007）：底层将统一的 markdown / diff / agent 语义槽编译为每款 Agent 的原生格式，落盘前先探测本机环境并由你空格多选确认。'
-                        : 'Kiseki v2 ships dual-slot theming (RFC-0007): unified markdown, diff, and agent tokens compile to each agent’s native format, with local detection and Space multi-select before writing.'}
+                        ? '在 kiseki agent targets 中选择要使用的 CLI。Kiseki 会为支持自定义主题的工具生成原生主题文件。开启 kiseki agent switch on 后，交互会话也会使用 Agent 专属终端配色。'
+                        : 'Choose your CLIs in kiseki agent targets. Kiseki generates native theme files for tools that support them. Enable kiseki agent switch on to use the agent terminal palette during interactive sessions.'}
                     </p>
                     <div className="overflow-x-auto border" style={{ borderColor: borderMuted, borderRadius: 'var(--k-radius)' }}>
                       <table className="w-full text-left border-collapse text-xs">
@@ -535,7 +535,7 @@ export const DocsHub: FC<DocsHubProps> = ({
                     <SectionHeading>{isZh ? '4. 一键导入外部单 Agent 主题' : '4. Import Existing Single-Agent Themes'}</SectionHeading>
                     <p className="text-sm m-0" style={{ color: 'var(--k-text-secondary)' }}>
                       {isZh
-                        ? '支持直接把现有的 Claude Code JSON、OpenCode JSON 或 TextMate .tmTheme（Codex / bat / VS Code）转换成跨 7 大 Agent 与 7 大终端的标准 Kiseki 主题包，并自动做 WCAG 对比度修复：'
+                        ? '支持把已有的 Claude Code JSON、OpenCode JSON 或 TextMate .tmTheme（Codex / bat / VS Code）转换成终端与 Agent 可共用的 Kiseki 主题包，并自动修复 WCAG 对比度：'
                         : 'Convert existing Claude Code JSON, OpenCode JSON, or TextMate .tmTheme files into full cross-agent Kiseki packs with automatic OKLCH derivation and WCAG contrast repair:'}
                     </p>
                     <CodeBlock

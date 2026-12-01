@@ -13,6 +13,10 @@ use kiseki_schema::ResolvedTheme;
 use kiseki_types::PromptPolicy;
 
 use crate::escape::{powershell_ascii_string, powershell_single_quote, shell_single_quote};
+mod agent_args;
+#[cfg(test)]
+mod agent_tests;
+use agent_args::InteractiveArgs;
 
 /// Shells the engine can emit an integration for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1314,15 +1318,265 @@ pub fn fish_init_script(config_dir: &Path, aliases: bool) -> String {
 }
 
 #[derive(Clone, Copy)]
+enum LaunchFlags {
+    Skip(&'static [&'static str]),
+    Interactive(InteractiveArgs),
+}
+
+#[derive(Clone, Copy)]
 struct AgentWrapperSpec {
     agent_id: &'static str,
     cmd: &'static str,
     skip_subcommands: &'static [&'static str],
-    skip_flags: &'static [&'static str],
+    flags: LaunchFlags,
     pi_inject_theme: bool,
 }
 
+const QODER_WRAPPER: AgentWrapperSpec = AgentWrapperSpec {
+    agent_id: "qoder",
+    cmd: "qoder",
+    skip_subcommands: &[],
+    flags: LaunchFlags::Interactive(InteractiveArgs {
+        switches: &["-c", "--continue", "--fork-session"],
+        required: &[
+            "-m",
+            "--model",
+            "--context-window",
+            "--reasoning-effort",
+            "--thinking",
+            "--thinking-budget",
+            "-i",
+            "--prompt-interactive",
+            "-w",
+            "--cwd",
+            "--config-dir",
+            "--session-id",
+            "-n",
+            "--name",
+        ],
+        optional: &["-r", "--resume"],
+        ..InteractiveArgs::EMPTY
+    }),
+    pi_inject_theme: false,
+};
+
 const AGENT_WRAPPER_SPECS: &[AgentWrapperSpec] = &[
+    QODER_WRAPPER,
+    AgentWrapperSpec {
+        cmd: "qodercli",
+        ..QODER_WRAPPER
+    },
+    AgentWrapperSpec {
+        agent_id: "qwen-code",
+        cmd: "qwen",
+        skip_subcommands: &[],
+        flags: LaunchFlags::Interactive(InteractiveArgs {
+            switches: &["-c", "--continue"],
+            required: &["-m", "--model", "-i", "--prompt-interactive"],
+            optional: &["-r", "--resume"],
+            ..InteractiveArgs::EMPTY
+        }),
+        pi_inject_theme: false,
+    },
+    AgentWrapperSpec {
+        agent_id: "copilot",
+        cmd: "copilot",
+        skip_subcommands: &[],
+        flags: LaunchFlags::Interactive(InteractiveArgs {
+            switches: &["--continue"],
+            required: &["--model", "-i", "--interactive"],
+            optional: &["--resume"],
+            ..InteractiveArgs::EMPTY
+        }),
+        pi_inject_theme: false,
+    },
+    AgentWrapperSpec {
+        agent_id: "kimi",
+        cmd: "kimi",
+        skip_subcommands: &[],
+        flags: LaunchFlags::Interactive(InteractiveArgs {
+            switches: &[
+                "-c",
+                "-C",
+                "--continue",
+                "-y",
+                "--yolo",
+                "--yes",
+                "--auto-approve",
+                "--auto",
+                "--plan",
+            ],
+            required: &[
+                "-m",
+                "--model",
+                "--skills-dir",
+                "--agent",
+                "--agent-file",
+                "--add-dir",
+                "--environment",
+                "--environment-cwd",
+            ],
+            optional: &["-S", "--session", "-r", "--resume"],
+            required_accepts_dash: true,
+            ..InteractiveArgs::EMPTY
+        }),
+        pi_inject_theme: false,
+    },
+    AgentWrapperSpec {
+        agent_id: "minimax-code",
+        cmd: "mcode",
+        skip_subcommands: &[],
+        flags: LaunchFlags::Interactive(InteractiveArgs {
+            switches: &["--computer-use", "-c", "--continue", "--ptc", "--no-ptc"],
+            required: &[
+                "-m",
+                "--model",
+                "--advisor",
+                "--resume",
+                "--tui-mode",
+                "--mode",
+                "--system-prompt",
+                "--system-prompt-file",
+                "--append-system-prompt",
+                "--append-system-prompt-file",
+            ],
+            optional: &["--session"],
+            subcommands: &[
+                "init",
+                "ppt",
+                "exec",
+                "acp",
+                "app-server",
+                "login",
+                "logout",
+                "update",
+                "app",
+                "provider",
+                "plugin",
+                "mcp",
+                "help",
+                "git",
+                "changes",
+                "projects",
+            ],
+            positional_prompts: true,
+            required_accepts_dash: true,
+            end_options: true,
+            ..InteractiveArgs::EMPTY
+        }),
+        pi_inject_theme: false,
+    },
+    AgentWrapperSpec {
+        agent_id: "stepcode",
+        cmd: "step",
+        skip_subcommands: &[
+            "install",
+            "remove",
+            "uninstall",
+            "update",
+            "list",
+            "config",
+            "auth",
+            "login",
+            "logout",
+            "mcp",
+        ],
+        flags: LaunchFlags::Interactive(InteractiveArgs {
+            switches: &[
+                "-c",
+                "--continue",
+                "--no-session",
+                "-nt",
+                "--no-tools",
+                "-nbt",
+                "--no-builtin-tools",
+                "-ne",
+                "--no-extensions",
+                "-ns",
+                "--no-skills",
+                "-np",
+                "--no-prompt-templates",
+                "--no-themes",
+                "-nc",
+                "--no-context-files",
+                "--verbose",
+                "-a",
+                "--approve",
+                "-na",
+                "--no-approve",
+                "--update-check",
+                "--no-update-check",
+                "--plan",
+            ],
+            required: &[
+                "--provider",
+                "--model",
+                "--api-key",
+                "--system-prompt",
+                "--append-system-prompt",
+                "--approval-mode",
+                "--non-interactive-approval",
+                "--non-interactive-denial",
+                "--tool-override",
+                "--session",
+                "--session-id",
+                "--fork",
+                "--session-dir",
+                "-C",
+                "--cwd",
+                "-n",
+                "--name",
+                "--models",
+                "-t",
+                "--tools",
+                "-xt",
+                "--exclude-tools",
+                "--thinking",
+                "-e",
+                "--extension",
+                "--skill",
+                "--prompt-template",
+                "--theme",
+                "--use-theme",
+                "--context-projection",
+                "--tui-mode",
+            ],
+            optional: &["-r", "--resume"],
+            positional_prompts: true,
+            text_mode: true,
+            end_options: true,
+            ..InteractiveArgs::EMPTY
+        }),
+        pi_inject_theme: false,
+    },
+    AgentWrapperSpec {
+        agent_id: "zcode",
+        cmd: "zcode",
+        skip_subcommands: &[],
+        flags: LaunchFlags::Interactive(InteractiveArgs {
+            switches: &[
+                "tui",
+                "-c",
+                "--continue",
+                "--force-mcs",
+                "--no-color",
+                "--verbose",
+            ],
+            required: &[
+                "--cwd",
+                "--resume",
+                "--locale",
+                "--mode",
+                "--toolsearch-mode",
+                "--workflow-mode",
+                "--browser-use",
+                "--browser-executable",
+            ],
+            multiple: &["--disallowed-tools", "--disallowedTools"],
+            ..InteractiveArgs::EMPTY
+        }),
+        pi_inject_theme: false,
+    },
     AgentWrapperSpec {
         agent_id: "pi",
         cmd: "pi",
@@ -1336,7 +1590,7 @@ const AGENT_WRAPPER_SPECS: &[AgentWrapperSpec] = &[
             "auth",
             "mcp",
         ],
-        skip_flags: &[
+        flags: LaunchFlags::Skip(&[
             "-p",
             "--print",
             "-h",
@@ -1346,14 +1600,14 @@ const AGENT_WRAPPER_SPECS: &[AgentWrapperSpec] = &[
             "--list-models",
             "--export",
             "--mode",
-        ],
+        ]),
         pi_inject_theme: true,
     },
     AgentWrapperSpec {
         agent_id: "claude-code",
         cmd: "claude",
         skip_subcommands: &["mcp", "config", "doctor", "update", "install"],
-        skip_flags: &["-p", "--print", "-h", "--help", "-v", "--version"],
+        flags: LaunchFlags::Skip(&["-p", "--print", "-h", "--help", "-v", "--version"]),
         pi_inject_theme: false,
     },
     AgentWrapperSpec {
@@ -1371,7 +1625,7 @@ const AGENT_WRAPPER_SPECS: &[AgentWrapperSpec] = &[
             "upgrade",
             "uninstall",
         ],
-        skip_flags: &["-h", "--help", "-v", "--version"],
+        flags: LaunchFlags::Skip(&["-h", "--help", "-v", "--version"]),
         pi_inject_theme: false,
     },
     AgentWrapperSpec {
@@ -1387,21 +1641,21 @@ const AGENT_WRAPPER_SPECS: &[AgentWrapperSpec] = &[
             "apply",
             "features",
         ],
-        skip_flags: &["-h", "--help", "-V", "--version"],
+        flags: LaunchFlags::Skip(&["-h", "--help", "-V", "--version"]),
         pi_inject_theme: false,
     },
     AgentWrapperSpec {
         agent_id: "gemini-cli",
         cmd: "gemini",
         skip_subcommands: &["mcp", "extensions"],
-        skip_flags: &["-p", "--prompt", "-h", "--help", "-v", "--version"],
+        flags: LaunchFlags::Skip(&["-p", "--prompt", "-h", "--help", "-v", "--version"]),
         pi_inject_theme: false,
     },
     AgentWrapperSpec {
         agent_id: "crush",
         cmd: "crush",
         skip_subcommands: &["run", "schema", "logs"],
-        skip_flags: &["-h", "--help", "-v", "--version"],
+        flags: LaunchFlags::Skip(&["-h", "--help", "-v", "--version"]),
         pi_inject_theme: false,
     },
 ];
@@ -1413,6 +1667,11 @@ fn active_agent_specs(targets: &[String]) -> Vec<AgentWrapperSpec> {
         .filter(|spec| targets.iter().any(|t| t == spec.agent_id))
         .collect()
 }
+
+const PWSH_STEPCODE_DIR: &str = "$kisekiStepDir = if ($env:STEP_INSTALL_DIR) { $env:STEP_INSTALL_DIR } else { Join-Path $HOME '.stepcode/bin' }\n";
+const PWSH_IS_STEPCODE: &str = "$kisekiCmd -and $kisekiCmd.CommandType -eq 'Application' -and ($kisekiCmd.Path -eq (Join-Path $kisekiStepDir $kisekiCmd.Name) -or [IO.File]::Exists((Join-Path (Split-Path -Parent $kisekiCmd.Path) 'theme/step-blue.json')))";
+const POSIX_IS_STEPCODE: &str = "[[ -x $_kiseki_step_path && $_kiseki_step_path == */* && ( $_kiseki_step_path -ef \"${STEP_INSTALL_DIR:-$HOME/.stepcode/bin}/step\" || -f \"${_kiseki_step_path%/*}/theme/step-blue.json\" ) ]]";
+const FISH_IS_STEPCODE: &str = "test \"$_kiseki_step_path\" -ef \"$HOME/.stepcode/bin/step\"; or begin; test -n \"$STEP_INSTALL_DIR\"; and test \"$_kiseki_step_path\" -ef \"$STEP_INSTALL_DIR/step\"; end; or begin; test -n \"$_kiseki_step_path\"; and test -f (string replace -r '/[^/]+$' '/theme/step-blue.json' -- \"$_kiseki_step_path\"); end";
 
 fn append_pwsh_agent_wrappers(out: &mut String, targets: &[String]) {
     let active = active_agent_specs(targets);
@@ -1433,7 +1692,11 @@ fn append_pwsh_agent_wrappers(out: &mut String, targets: &[String]) {
         return;
     }
 
-    let active_cmds: Vec<String> = active.iter().map(|s| format!("'{}'", s.cmd)).collect();
+    let active_cmds: Vec<String> = active
+        .iter()
+        .filter(|s| s.cmd != "step")
+        .map(|s| format!("'{}'", s.cmd))
+        .collect();
     out.push_str(
         "\n# Opt-in Coding Agent in-place terminal auto-switch (`kiseki agent switch on`).\n",
     );
@@ -1500,7 +1763,12 @@ fn append_pwsh_agent_wrappers(out: &mut String, targets: &[String]) {
             .iter()
             .map(|s| format!("'{s}'"))
             .collect();
-        let flags: Vec<String> = spec.skip_flags.iter().map(|s| format!("'{s}'")).collect();
+        if spec.cmd == "step" {
+            out.push_str(PWSH_STEPCODE_DIR);
+            out.push_str("$kisekiCmd = Get-Command step -ErrorAction SilentlyContinue\n");
+            out.push_str(&format!("if ({PWSH_IS_STEPCODE}) {{\n"));
+            out.push_str("$global:_KisekiAgentWrappers += 'step'\n");
+        }
         out.push_str(&format!("function global:{} {{\n", spec.cmd));
         out.push_str("    # kiseki-agent-wrapper\n");
         out.push_str(&format!(
@@ -1514,6 +1782,17 @@ fn append_pwsh_agent_wrappers(out: &mut String, targets: &[String]) {
         ));
         out.push_str("        return\n");
         out.push_str("    }\n");
+        out.push_str(
+            "    if ($MyInvocation.ExpectingInput) { $input | & $kisekiCmd @args; return }\n",
+        );
+        out.push_str("    if ($MyInvocation.PipelinePosition -lt $MyInvocation.PipelineLength) { & $kisekiCmd @args; return }\n");
+        if spec.cmd == "step" {
+            out.push_str("    ");
+            out.push_str(PWSH_STEPCODE_DIR);
+            out.push_str(&format!(
+                "    if (-not ({PWSH_IS_STEPCODE})) {{ & $kisekiCmd @args; return }}\n"
+            ));
+        }
         out.push_str("    $kisekiInteractive = $true\n");
         out.push_str("    try { if ([Console]::IsInputRedirected -or [Console]::IsOutputRedirected) { $kisekiInteractive = $false } } catch {}\n");
         if !subcmds.is_empty() {
@@ -1524,24 +1803,22 @@ fn append_pwsh_agent_wrappers(out: &mut String, targets: &[String]) {
             ));
             out.push_str("    }\n");
         }
-        if spec.pi_inject_theme {
-            out.push_str("    $kisekiHasThemeFlag = $false\n");
+        match spec.flags {
+            LaunchFlags::Skip(flags) => {
+                if spec.pi_inject_theme {
+                    out.push_str("    $kisekiHasThemeFlag = $false\n");
+                }
+                out.push_str("    if ($kisekiInteractive) {\n        foreach ($kisekiArg in $args) {\n            $kisekiA = [string]$kisekiArg\n");
+                out.push_str("            if ($kisekiA -eq '--') { break }\n");
+                out.push_str(&format!("            if (@('{}') -contains $kisekiA) {{ $kisekiInteractive = $false; break }}\n", flags.join("', '")));
+                if spec.pi_inject_theme {
+                    out.push_str("            if ($kisekiA -eq '--use-theme' -or $kisekiA -like '--use-theme=*' -or $kisekiA -eq '--no-themes' -or $kisekiA -eq '--agent-dir') {\n");
+                    out.push_str("                $kisekiHasThemeFlag = $true\n            }\n");
+                }
+                out.push_str("        }\n    }\n");
+            }
+            LaunchFlags::Interactive(args) => args.append(out, ShellKind::Pwsh),
         }
-        out.push_str("    if ($kisekiInteractive) {\n");
-        out.push_str("        foreach ($kisekiArg in $args) {\n");
-        out.push_str("            $kisekiA = [string]$kisekiArg\n");
-        out.push_str("            if ($kisekiA -eq '--') { break }\n");
-        out.push_str(&format!(
-            "            if (@({}) -contains $kisekiA) {{ $kisekiInteractive = $false; break }}\n",
-            flags.join(", ")
-        ));
-        if spec.pi_inject_theme {
-            out.push_str("            if ($kisekiA -eq '--use-theme' -or $kisekiA -like '--use-theme=*' -or $kisekiA -eq '--no-themes' -or $kisekiA -eq '--agent-dir') {\n");
-            out.push_str("                $kisekiHasThemeFlag = $true\n");
-            out.push_str("            }\n");
-        }
-        out.push_str("        }\n");
-        out.push_str("    }\n");
         out.push_str("    if (-not $kisekiInteractive) {\n");
         out.push_str("        & $kisekiCmd @args\n");
         out.push_str("        return\n");
@@ -1571,6 +1848,9 @@ fn append_pwsh_agent_wrappers(out: &mut String, targets: &[String]) {
         out.push_str("        $global:LASTEXITCODE = $kisekiExit\n");
         out.push_str("    }\n");
         out.push_str("}\n");
+        if spec.cmd == "step" {
+            out.push_str("}\n");
+        }
     }
 }
 
@@ -1596,7 +1876,11 @@ fn append_posix_agent_wrappers(out: &mut String, targets: &[String], is_zsh: boo
         return;
     }
 
-    let active_cmds: Vec<&str> = active.iter().map(|s| s.cmd).collect();
+    let active_cmds: Vec<&str> = active
+        .iter()
+        .filter(|s| s.cmd != "step")
+        .map(|s| s.cmd)
+        .collect();
     out.push_str(
         "\n# Opt-in Coding Agent in-place terminal auto-switch (`kiseki agent switch on`).\n",
     );
@@ -1649,32 +1933,56 @@ fi
     }
 
     for spec in active {
+        let step_path = if is_zsh {
+            "$(whence -p step)"
+        } else {
+            "$(type -P step)"
+        };
+        if spec.cmd == "step" {
+            out.push_str("_kiseki_step_path=$(command -v step) || _kiseki_step_path=''\n");
+            out.push_str(&format!("if {POSIX_IS_STEPCODE}; then\n"));
+            out.push_str("_KISEKI_AGENT_WRAPPERS=\"${_KISEKI_AGENT_WRAPPERS:+$_KISEKI_AGENT_WRAPPERS }step\"\n");
+            out.push_str("function ");
+        }
         out.push_str(&format!("{}() {{\n", spec.cmd));
         out.push_str("  local _kiseki_interactive=1 _kiseki_arg _kiseki_rc=0\n");
         if spec.pi_inject_theme {
             out.push_str("  local _kiseki_has_theme=0\n");
         }
         out.push_str("  if [[ ! -t 0 || ! -t 1 ]]; then _kiseki_interactive=0; fi\n");
+        if spec.cmd == "step" {
+            out.push_str(&format!("  local _kiseki_step_path=\"{step_path}\"\n  if ! {POSIX_IS_STEPCODE}; then _kiseki_interactive=0; fi\n"));
+        }
         if !spec.skip_subcommands.is_empty() {
             out.push_str(&format!(
                 "  if (( _kiseki_interactive )) && (( $# > 0 )); then\n    case \"$1\" in\n      {}) _kiseki_interactive=0 ;;\n    esac\n  fi\n",
                 spec.skip_subcommands.join("|")
             ));
         }
-        out.push_str("  if (( _kiseki_interactive )); then\n");
-        out.push_str("    for _kiseki_arg in \"$@\"; do\n");
-        out.push_str("      case \"$_kiseki_arg\" in\n");
-        out.push_str("        --) break ;;\n");
-        out.push_str(&format!(
-            "        {}) _kiseki_interactive=0; break ;;\n",
-            spec.skip_flags.join("|")
-        ));
-        if spec.pi_inject_theme {
-            out.push_str("        --use-theme|--use-theme=*|--no-themes|--agent-dir) _kiseki_has_theme=1 ;;\n");
+        match spec.flags {
+            LaunchFlags::Skip(flags) => {
+                out.push_str("  if (( _kiseki_interactive )); then\n    for _kiseki_arg in \"$@\"; do\n      case \"$_kiseki_arg\" in\n");
+                out.push_str("        --) break ;;\n");
+                out.push_str(&format!(
+                    "        {}) _kiseki_interactive=0; break ;;\n",
+                    flags.join("|")
+                ));
+                if spec.pi_inject_theme {
+                    out.push_str("        --use-theme|--use-theme=*|--no-themes|--agent-dir) _kiseki_has_theme=1 ;;\n");
+                }
+                out.push_str("      esac\n    done\n  fi\n");
+            }
+            LaunchFlags::Interactive(args) => {
+                args.append(
+                    out,
+                    if is_zsh {
+                        ShellKind::Zsh
+                    } else {
+                        ShellKind::Bash
+                    },
+                );
+            }
         }
-        out.push_str("      esac\n");
-        out.push_str("    done\n");
-        out.push_str("  fi\n");
         out.push_str(&format!(
             "  if (( ! _kiseki_interactive )); then\n    command {} \"$@\"\n    return $?\n  fi\n",
             spec.cmd
@@ -1697,6 +2005,9 @@ fi
         out.push_str("  kiseki agent leave --pid \"$$\" >/dev/null 2>&1 || true\n");
         out.push_str("  return $_kiseki_rc\n");
         out.push_str("}\n");
+        if spec.cmd == "step" {
+            out.push_str("fi\nunset _kiseki_step_path\n");
+        }
     }
 }
 
@@ -1713,7 +2024,11 @@ fn append_fish_agent_wrappers(out: &mut String, targets: &[String]) {
         return;
     }
 
-    let active_cmds: Vec<&str> = active.iter().map(|s| s.cmd).collect();
+    let active_cmds: Vec<&str> = active
+        .iter()
+        .filter(|s| s.cmd != "step")
+        .map(|s| s.cmd)
+        .collect();
     out.push_str(
         "\n# Opt-in Coding Agent in-place terminal auto-switch (`kiseki agent switch on`).\n",
     );
@@ -1760,6 +2075,13 @@ _kiseki_agent_prune_hook
 "#);
 
     for spec in active {
+        if spec.cmd == "step" {
+            out.push_str("set -l _kiseki_step_path (command -s step)\n");
+            out.push_str(&format!(
+                "if not functions -q step; and begin; {FISH_IS_STEPCODE}; end\n"
+            ));
+            out.push_str("set -ga _KISEKI_AGENT_WRAPPERS step\n");
+        }
         out.push_str(&format!("function {} --wraps={}\n", spec.cmd, spec.cmd));
         out.push_str("  set -l _kiseki_interactive 1\n");
         if spec.pi_inject_theme {
@@ -1768,26 +2090,33 @@ _kiseki_agent_prune_hook
         out.push_str(
             "  if not isatty stdin; or not isatty stdout\n    set _kiseki_interactive 0\n  end\n",
         );
+        if spec.cmd == "step" {
+            out.push_str("  set -l _kiseki_step_path (command -s step)\n");
+            out.push_str(&format!(
+                "  if not begin; {FISH_IS_STEPCODE}; end\n    set _kiseki_interactive 0\n  end\n"
+            ));
+        }
         if !spec.skip_subcommands.is_empty() {
             out.push_str(&format!(
                 "  if test $_kiseki_interactive -eq 1; and test (count $argv) -gt 0\n    switch $argv[1]\n      case {}\n        set _kiseki_interactive 0\n    end\n  end\n",
                 spec.skip_subcommands.join(" ")
             ));
         }
-        out.push_str("  if test $_kiseki_interactive -eq 1\n");
-        out.push_str("    for _kiseki_arg in $argv\n");
-        out.push_str("      switch $_kiseki_arg\n");
-        out.push_str("        case --\n          break\n");
-        out.push_str(&format!(
-            "        case {}\n          set _kiseki_interactive 0\n          break\n",
-            spec.skip_flags.join(" ")
-        ));
-        if spec.pi_inject_theme {
-            out.push_str("        case --use-theme '--use-theme=*' --no-themes --agent-dir\n          set _kiseki_has_theme 1\n");
+        match spec.flags {
+            LaunchFlags::Skip(flags) => {
+                out.push_str("  if test $_kiseki_interactive -eq 1\n    for _kiseki_arg in $argv\n      switch $_kiseki_arg\n");
+                out.push_str("        case --\n          break\n");
+                out.push_str(&format!(
+                    "        case {}\n          set _kiseki_interactive 0\n          break\n",
+                    flags.join(" ")
+                ));
+                if spec.pi_inject_theme {
+                    out.push_str("        case --use-theme '--use-theme=*' --no-themes --agent-dir\n          set _kiseki_has_theme 1\n");
+                }
+                out.push_str("      end\n    end\n  end\n");
+            }
+            LaunchFlags::Interactive(args) => args.append(out, ShellKind::Fish),
         }
-        out.push_str("      end\n");
-        out.push_str("    end\n");
-        out.push_str("  end\n");
         out.push_str(&format!(
             "  if test $_kiseki_interactive -eq 0\n    command {} $argv\n    return $status\n  end\n",
             spec.cmd
@@ -1811,6 +2140,9 @@ _kiseki_agent_prune_hook
         out.push_str("  kiseki agent leave --pid $fish_pid >/dev/null 2>&1; or true\n");
         out.push_str("  return $_kiseki_rc\n");
         out.push_str("end\n");
+        if spec.cmd == "step" {
+            out.push_str("end\n");
+        }
     }
 }
 

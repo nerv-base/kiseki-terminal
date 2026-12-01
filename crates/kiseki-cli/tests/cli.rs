@@ -2153,11 +2153,14 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
             "agents/ghostty.conf",
             "agents/iterm2-profile.json",
             "agents/iterm2-visual.json",
+            "agents/kimi.json",
             "agents/kitty.conf",
+            "agents/minimax-code.json",
             "agents/opencode.json",
             "agents/pi-hud.json",
             "agents/pi-kiseki-hud.ts",
             "agents/pi.json",
+            "agents/stepcode.json",
             "agents/wezterm.lua",
             "agents/wt-profile.json",
             "agents/wt-visual.json",
@@ -3790,6 +3793,134 @@ fn check_filtered_terminal_apply(prune: bool) {
     assert_eq!(profile()["Tags"][1], "nerv-eva");
     assert_eq!(profile()["Dynamic Profile Parent Name"], "My Work Profile");
     assert_eq!(fs::read_to_string(&wezterm_live).unwrap(), latest_wezterm);
+}
+
+#[test]
+fn palette_agent_targets_generate_opt_in_hooks_and_preserve_model_settings() {
+    let sandbox = Sandbox::new();
+    let settings = sandbox.path(".qoder/settings.json");
+    fs::create_dir(settings.parent().unwrap()).unwrap();
+    let original = br#"{"model":"user-model","modelWindow":{"contextWindow":400000}}"#;
+    fs::write(&settings, original).unwrap();
+    sandbox.run_ok(&["use", "nerv-eva", "--target", "terminal", "--quiet"]);
+    let targets = sandbox.json(&[
+        "agent",
+        "targets",
+        "--set",
+        "qoder,qwen-code,copilot",
+        "--json",
+    ]);
+    assert_eq!(
+        targets["agentTargets"],
+        serde_json::json!(["qoder", "qwen-code", "copilot"])
+    );
+    let generated = sandbox.kiseki_home().join("generated");
+    let hooks = |name| fs::read_to_string(generated.join(name)).unwrap();
+    assert!(!hooks("env.ps1").contains("function global:qoder {"));
+    sandbox.run_ok(&["agent", "switch", "on", "--quiet"]);
+    for command in ["qoder", "qodercli", "qwen", "copilot"] {
+        assert!(hooks("env.ps1").contains(&format!("function global:{command} {{")));
+        assert!(hooks("env.bash").contains(&format!("{command}() {{")));
+        assert!(hooks("env.zsh").contains(&format!("{command}() {{")));
+        assert!(hooks("env.fish").contains(&format!("function {command} --wraps={command}")));
+    }
+    sandbox.run_ok(&["agent", "targets", "--set", "none", "--quiet"]);
+    assert!(!hooks("env.ps1").contains("function global:qodercli {"));
+    assert_eq!(fs::read(settings).unwrap(), original);
+}
+
+#[cfg(windows)]
+#[test]
+fn powershell_qoder_shim_receives_pipeline_arguments_and_preserves_exit_code() {
+    let sandbox = Sandbox::new();
+    sandbox.run_ok(&["agent", "targets", "--set", "qoder", "--quiet"]);
+    sandbox.run_ok(&["agent", "switch", "on", "--quiet"]);
+    fs::write(
+        sandbox.path("qodercli.ps1"),
+        r#"[ordered]@{ argv = [string[]]$args; stdin = @($input) } | ConvertTo-Json -Compress; exit 17"#,
+    )
+    .unwrap();
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command",
+            r#"$env:PATH = $env:PROBE_BIN; . $env:PROBE_HOOK; 'from the pipeline' | qodercli --context-window 400000 --model 'model with spaces'; exit $LASTEXITCODE"#])
+        .env("PROBE_BIN", sandbox.home())
+        .env("PROBE_HOOK", sandbox.kiseki_home().join("generated/env.ps1"))
+        .env("KISEKI_NO_FETCH", "1")
+        .output().unwrap();
+    assert_eq!(output.status.code(), Some(17), "{output:?}");
+    let observed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        observed,
+        serde_json::json!({
+            "argv": ["--context-window", "400000", "--model", "model with spaces"],
+            "stdin": ["from the pipeline"],
+        })
+    );
+}
+
+#[test]
+fn new_agent_targets_install_only_selected_themes_and_remove_their_hooks() {
+    let sandbox = Sandbox::new();
+    let targets = ["kimi", "minimax-code", "stepcode", "zcode"];
+    let agent_dirs = [
+        ("KIMI_CODE_HOME", "kimi", "themes/kiseki.json"),
+        ("MINIMAX_DATA_DIR", "minimax", "tui/themes/kiseki.json"),
+        ("STEP_CODING_AGENT_DIR", "stepcode", "themes/kiseki.json"),
+    ];
+    for (_, dir, _) in agent_dirs {
+        fs::create_dir_all(sandbox.path(dir)).unwrap();
+    }
+    let run = |args: &[&str]| {
+        let mut cmd = sandbox.command();
+        for (var, dir, _) in agent_dirs {
+            cmd.env(var, sandbox.path(dir));
+        }
+        let output = cmd.args(args).output().unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        output
+    };
+    run(&["use", "nerv-eva", "--target", "terminal"]);
+    for (_, dir, theme) in agent_dirs {
+        assert!(!sandbox.path(dir).join(theme).exists());
+    }
+    let output = run(&["agent", "targets", "--set", &targets.join(","), "--json"]);
+    let selected: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(selected["agentTargets"], serde_json::json!(targets));
+    let generated = sandbox.kiseki_home().join("generated");
+    for ((_, dir, theme), id) in agent_dirs.iter().zip(targets) {
+        assert_eq!(
+            fs::read(sandbox.path(dir).join(theme)).unwrap(),
+            fs::read(generated.join(format!("agents/{id}.json"))).unwrap()
+        );
+    }
+    let assert_hooks = |enabled| {
+        for (file, prefix, suffix) in [
+            ("env.ps1", "function global:", " {"),
+            ("env.zsh", "", "() {"),
+            ("env.bash", "", "() {"),
+            ("env.fish", "function ", " --wraps="),
+        ] {
+            let hooks = fs::read_to_string(generated.join(file)).unwrap();
+            for cmd in ["kimi", "mcode", "step", "zcode"] {
+                assert_eq!(
+                    hooks.contains(&format!("{prefix}{cmd}{suffix}")),
+                    enabled,
+                    "{file}: {cmd}"
+                );
+            }
+        }
+    };
+    run(&["agent", "switch", "on"]);
+    assert_hooks(true);
+    run(&["agent", "targets", "--set", "none"]);
+    for (_, dir, theme) in agent_dirs {
+        assert!(!sandbox.path(dir).join(theme).exists());
+    }
+    assert_hooks(false);
 }
 
 #[test]

@@ -8,7 +8,7 @@ Kiseki v2 implements a **dual-slot + native multi-agent compilation** system ([R
 
 ---
 
-## 1. Supported Coding Agents (7 Native Targets)
+## 1. Supported Coding Agents
 
 | Coding Agent | Adapter ID | Artifact (`generated/`) | Host Target / Integration | Activation Inside Agent |
 | :--- | :--- | :--- | :--- | :--- |
@@ -19,6 +19,21 @@ Kiseki v2 implements a **dual-slot + native multi-agent compilation** system ([R
 | **Gemini CLI** | `gemini-cli` | `agents/gemini-cli.json` | Lossless JSONC CST patch to `~/.gemini/settings.json` (`ui.customThemes.Kiseki`) | Automatically sets `ui.theme = "Kiseki"` while preserving comments & other keys |
 | **Charm Crush** | `crush` | `agents/crush.json` | `~/.config/crush/themes/kiseki.json` | Pick `kiseki` in Crush theme settings |
 | **Antigravity CLI (`agy`)** | `agy` | Terminal palette / `Kiseki Agent` profile | Tier 3 ANSI passthrough (detects `~/.gemini/antigravity-cli/settings.json`, never overwrites) | Set `"colorScheme": "terminal"` to inherit Kiseki's palette & shaders |
+| **Qoder CLI** | `qoder` | Terminal palette | Detects `qoder` or `qodercli` | Select `ANSI` in `/theme` |
+| **Qwen Code** | `qwen-code` | Terminal palette | Detects `qwen` | Select `ANSI` in `/theme` |
+| **GitHub Copilot CLI** | `copilot` | Terminal palette | Detects `copilot` | Use `/theme default`. Some elements use Copilot's own colors. |
+| **Kimi Code** | `kimi` | `agents/kimi.json` | `~/.kimi-code/themes/kiseki.json` (honors `$KIMI_CODE_HOME`) | Launch `kimi` and select `kiseki` under Custom in `/theme` |
+| **MiniMax Code** | `minimax-code` | `agents/minimax-code.json` | `~/.minimax/tui/themes/kiseki.json` (honors `$MINIMAX_DATA_DIR`) | Launch `mcode` and select `kiseki` in `/theme` |
+| **StepCode** | `stepcode` | `agents/stepcode.json` | `~/.stepcode/agent/themes/kiseki.json` (honors `$STEP_CODING_AGENT_DIR`) | Run `step --use-theme kiseki` or select the theme in `/settings` |
+| **ZCode CLI** | `zcode` | Terminal palette | Detects `zcode` | Launch `zcode` or `zcode tui` to switch the host palette. ZCode controls its own UI colors. |
+
+Select the tools you use in `kiseki agent targets`, choose an agent theme with `kiseki use <theme-id> --target agent`, and run `kiseki agent switch on`. Launching a selected CLI from an interactive shell with the Kiseki hook switches the host palette until it exits. Headless commands such as `kimi -p`, `mcode exec`, `step -p` and `zcode -p` run directly. Each CLI manages its model, context window and key bindings.
+
+On macOS and Linux, all four CLIs work with the Zsh, Bash and Fish hooks. Paths starting with `~` resolve under the current user's home. StepCode normally installs `~/.stepcode/bin/step`. If Smallstep is also installed, the shell uses `PATH` order and switches the palette only for StepCode. ZCode requires a CLI installation that includes `zcode tui`.
+
+**Qoder context window.** After signing in, enter `/context-window` to change the window size or `/context` to inspect usage. In `/model`, rows with multiple window sizes let you select the context column with Space and change tiers with the arrow keys. A custom model may expose a single size. For models supporting 400K, `qoder --context-window 400000` sets it for one session. [Qoder model and context window reference](https://docs.qoder.com/cli/model)
+
+With Qoder 1.1.102 and DeepSeek-V4.1-Flash through Magpie, both direct and Kiseki launches showed one window size of 1,048,576 tokens. In `/context-window --session-only`, the arrow keys changed Thinking Effort. The Context Window row showed a single value. Starting Qoder directly with `--context-window 400000` still showed 1,048,576 in `/context`.
 
 > Every host write runs through the `kiseki-tx` transaction journal. Deselecting an agent, rolling back, or uninstalling cleanly removes its `kiseki.*` theme files or JSON patch.
 

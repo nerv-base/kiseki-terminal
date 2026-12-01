@@ -595,6 +595,18 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         artifact::names::AGENTS_CRUSH_JSON,
         tier2::render_crush(agent_theme),
     )?;
+    artifacts.insert(
+        artifact::names::AGENTS_KIMI_JSON,
+        tier2::render_kimi(agent_theme),
+    )?;
+    artifacts.insert(
+        artifact::names::AGENTS_MINIMAX_CODE_JSON,
+        tier2::render_minimax_code(agent_theme),
+    )?;
+    artifacts.insert(
+        artifact::names::AGENTS_STEPCODE_JSON,
+        tier2::render_stepcode(agent_theme),
+    )?;
 
     // --- Coding Agent visual & side-by-side profile artefacts (RFC-0007 §5.3) ---
     let agent_families = if same_agent_theme {

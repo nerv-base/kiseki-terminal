@@ -153,7 +153,7 @@ Full schemas: [schemas/manifest.v1.schema.json](../schemas/manifest.v1.schema.js
 
 ## 5. Coding Agent & Universal Themes (RFC-0007)
 
-Kiseki separates high-level classification (`terminal` / `agent` / `universal`) from per-agent compilation: author one semantic token file and Kiseki compiles native formats for OpenCode, Claude Code, Codex CLI, Pi, Gemini CLI, Charm Crush, and `agy`.
+Kiseki uses one semantic token file for terminal palettes and native themes for OpenCode, Claude Code, Codex CLI, Pi, Gemini CLI, Charm Crush, Kimi Code, MiniMax Code and StepCode.
 
 ### `manifest.json` Additions
 
@@ -171,7 +171,7 @@ Kiseki separates high-level classification (`terminal` / `agent` / `universal`) 
 ```
 
 - `category`: `"terminal"` (default) | `"agent"` | `"universal"` (dual-purpose themes update both terminal & agent slots on `kiseki use`).
-- `tunedFor`: whitelisted agent IDs (`opencode`, `claude-code`, `codex`, `pi`, `gemini-cli`, `crush`, `agy`). Used for disclosure and Gallery filtering—**never blocks other agents from using your theme**.
+- `tunedFor` lists the [supported adapter IDs](./guides/coding-agents.en.md) you tuned the theme for. The Gallery uses it to filter search results.
 - `previews`: universal packs can ship separate `terminal` and `agent` screenshots; the Gallery modal automatically adds a Terminal / Agent preview toggle.
 
 ### `agent.surfaceMode` Transparency Policy

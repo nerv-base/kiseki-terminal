@@ -166,6 +166,9 @@ pub mod names {
     pub const AGENTS_PI_HUD_TS: &str = "agents/pi-kiseki-hud.ts";
     pub const AGENTS_GEMINI_CLI_JSON: &str = "agents/gemini-cli.json";
     pub const AGENTS_CRUSH_JSON: &str = "agents/crush.json";
+    pub const AGENTS_KIMI_JSON: &str = "agents/kimi.json";
+    pub const AGENTS_MINIMAX_CODE_JSON: &str = "agents/minimax-code.json";
+    pub const AGENTS_STEPCODE_JSON: &str = "agents/stepcode.json";
     // Pre-compiled Coding Agent visual & shader artefacts (in-place switch & side-by-side profile)
     pub const AGENTS_SHADER_GLSL: &str = "agents/active.glsl";
     pub const AGENTS_SHADER_HLSL: &str = "agents/active.hlsl";

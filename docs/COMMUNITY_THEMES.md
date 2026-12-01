@@ -153,7 +153,7 @@ my-theme/
 
 ## 5. Coding Agent 与双栖主题（RFC-0007）
 
-Kiseki 采用**上层二元分类 + 底层多 Agent 原生编译**：你只需编写一套标准语义包，引擎即可同时编译为 OpenCode、Claude Code、Codex CLI、Pi、Gemini CLI、Charm Crush 与 `agy` 的原生主题。
+Kiseki 用同一套语义色生成终端色板，以及 OpenCode、Claude Code、Codex CLI、Pi、Gemini CLI、Charm Crush、Kimi Code、MiniMax Code 和 StepCode 的原生主题。
 
 ### `manifest.json` 增量字段
 
@@ -171,7 +171,7 @@ Kiseki 采用**上层二元分类 + 底层多 Agent 原生编译**：你只需�
 ```
 
 - `category`：`"terminal"`（默认）| `"agent"` | `"universal"`（双栖主题，`kiseki use` 同时更新终端与 Agent 槽位）。
-- `tunedFor`：白名单枚举 `["opencode", "claude-code", "codex", "pi", "gemini-cli", "crush", "agy"]`，仅用于能力披露与市场筛选，**不会阻止其他 Agent 使用你的主题**。
+- `tunedFor` 填写你实际调优过的 [Adapter ID](./guides/coding-agents.md)，供用户在社区市场筛选主题。
 - `previews`：双栖主题可同时提供 `terminal` 与 `agent` 两张截图，官网 Gallery 详情卡会自动出现「终端 / Agent」双预览切换。
 
 ### `agent.surfaceMode` 透底合成策略

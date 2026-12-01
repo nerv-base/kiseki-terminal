@@ -6,6 +6,8 @@
 //! when the user explicitly opts in via `--only <id>` or `enabledAdapters` in
 //! `config.toml`, guaranteeing zero unsolicited edits to complex editor/tool configs.
 
+pub(crate) mod native_agents;
+
 use std::path::PathBuf;
 
 use kiseki_compiler::artifact_names;
@@ -1795,6 +1797,96 @@ impl Adapter for AgyAdapter {
     }
 }
 
+pub(crate) struct PaletteAgentAdapter {
+    id: &'static str,
+    name: &'static str,
+    commands: &'static [&'static str],
+    hint: &'static str,
+}
+
+impl PaletteAgentAdapter {
+    pub const QODER: Self = Self {
+        id: "qoder",
+        name: "Qoder CLI",
+        commands: &["qoder", "qodercli"],
+        hint: "Select ANSI in /theme to use the terminal palette",
+    };
+    pub const QWEN: Self = Self {
+        id: "qwen-code",
+        name: "Qwen Code",
+        commands: &["qwen"],
+        hint: Self::QODER.hint,
+    };
+    pub const COPILOT: Self = Self {
+        id: "copilot",
+        name: "GitHub Copilot CLI",
+        commands: &["copilot"],
+        hint: "Use /theme default; fixed-color elements follow Copilot's own theme",
+    };
+    pub const ZCODE: Self = Self {
+        id: "zcode",
+        name: "ZCode",
+        commands: &["zcode"],
+        hint:
+            "ZCode inherits the terminal palette for ANSI colors; its own UI controls fixed colors",
+    };
+}
+
+impl Adapter for PaletteAgentAdapter {
+    fn id(&self) -> &'static str {
+        self.id
+    }
+    fn display_name(&self) -> &'static str {
+        self.name
+    }
+    fn kind(&self) -> AdapterKind {
+        AdapterKind::AgentTui
+    }
+    fn tier(&self) -> IntegrationTier {
+        IntegrationTier::Tier3AnsiPassthrough
+    }
+    fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
+        Ok(DetectionReport {
+            installed: self
+                .commands
+                .iter()
+                .any(|cmd| platform.which(cmd).is_some()),
+            ..DetectionReport::not_installed(self.hint)
+        })
+    }
+    fn capabilities(&self, _d: &DetectionReport, _e: &EnvContext) -> CapabilityFlags {
+        CapabilityFlags::PALETTE_16
+    }
+    fn plan(
+        &self,
+        _: &PlanContext<'_>,
+        _: &DetectionReport,
+        _: CapabilityFlags,
+    ) -> Result<AdapterPlan> {
+        Ok(AdapterPlan::new(self.id))
+    }
+    fn validate(&self, _: &AdapterPlan, _: &dyn Platform) -> Result<ValidationReport> {
+        Ok(ValidationReport::ok())
+    }
+    fn reload(
+        &self,
+        _: &DetectionReport,
+        _: CapabilityFlags,
+        _: &dyn Platform,
+    ) -> Result<ReloadOutcome> {
+        Ok(ReloadOutcome::Skipped {
+            detail: self.hint.into(),
+        })
+    }
+    fn plan_unhook(
+        &self,
+        _: &DetectionReport,
+        _: &kiseki_platform::KisekiPaths,
+    ) -> Result<AdapterPlan> {
+        Ok(AdapterPlan::new(self.id))
+    }
+}
+
 // ---------------------------------------------------------------------------
 // bat
 // ---------------------------------------------------------------------------
@@ -2281,6 +2373,250 @@ mod agent_tests {
                 "{os}: {hint}"
             );
         }
+    }
+
+    #[test]
+    fn palette_agent_detection_accepts_each_launcher_without_owning_host_files() {
+        let env = EnvContext::default();
+        for adapter in [
+            PaletteAgentAdapter::QODER,
+            PaletteAgentAdapter::QWEN,
+            PaletteAgentAdapter::COPILOT,
+            PaletteAgentAdapter::ZCODE,
+        ] {
+            for command in adapter.commands {
+                let dir = tempfile::tempdir().unwrap();
+                let platform = MockPlatform::new(dir.path());
+                assert!(!adapter.detect(&env, &platform).unwrap().installed);
+                platform.set_env(&format!("KISEKI_WHICH_{command}"), command);
+                let report = adapter.detect(&env, &platform).unwrap();
+                assert!(report.installed);
+                assert!(report.all_config_paths().is_empty());
+                assert!(adapter
+                    .plan_unhook(&report, platform.paths())
+                    .unwrap()
+                    .operations
+                    .is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn native_agent_directories_and_commands_follow_host_conventions() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = MockPlatform::new(dir.path());
+        platform.set_env("HOME", dir.path().to_str().unwrap());
+        let env = EnvContext::local();
+        let registry = crate::AdapterRegistry::standard();
+        for os in [OsKind::MacOs, OsKind::Linux, OsKind::Windows] {
+            for (id, relative, command) in [
+                ("kimi", ".kimi-code/themes/kiseki.json", "kimi"),
+                ("minimax-code", ".minimax/tui/themes/kiseki.json", "mcode"),
+                ("stepcode", ".stepcode/agent/themes/kiseki.json", "step"),
+            ] {
+                let host = MockPlatform::new(dir.path());
+                host.set_os(os);
+                let home_key = if os == OsKind::Windows {
+                    "USERPROFILE"
+                } else {
+                    "HOME"
+                };
+                host.set_env(home_key, dir.path().to_str().unwrap());
+                let adapter = registry.by_id(id).unwrap();
+                let report = adapter.detect(&env, &host).unwrap();
+                assert_eq!(adapter.kind(), AdapterKind::AgentTui);
+                assert_eq!(adapter.tier(), IntegrationTier::Tier2OptInArtifact);
+                assert_eq!(report.config_path.unwrap(), dir.path().join(relative));
+                assert!(!report.installed);
+                let launcher = if command == "step" {
+                    dir.path().join(".stepcode/bin/step")
+                } else {
+                    dir.path().join("bin").join(command)
+                };
+                host.set_env(
+                    &format!("KISEKI_WHICH_{command}"),
+                    launcher.to_str().unwrap(),
+                );
+                assert!(adapter.detect(&env, &host).unwrap().installed);
+            }
+        }
+        let adapter = registry.by_id("minimax-code").unwrap();
+        for (var, root) in [
+            ("MAVIS_DATA_DIR", "legacy"),
+            ("MINIMAX_DATA_DIR", "primary"),
+        ] {
+            let root = dir.path().join(root);
+            platform.set_env(var, root.to_str().unwrap());
+            assert_eq!(
+                adapter
+                    .detect(&env, &platform)
+                    .unwrap()
+                    .config_path
+                    .unwrap(),
+                root.join("tui/themes/kiseki.json"),
+            );
+        }
+        platform.set_env("STEP_CODING_AGENT_DIR", "~/custom-agent");
+        assert_eq!(
+            registry
+                .by_id("stepcode")
+                .unwrap()
+                .detect(&env, &platform)
+                .unwrap()
+                .config_path
+                .unwrap(),
+            dir.path().join("custom-agent/themes/kiseki.json")
+        );
+    }
+
+    #[test]
+    fn stepcode_distinguishes_the_step_launcher_from_smallstep_without_running_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = MockPlatform::new(dir.path());
+        platform.set_env("HOME", dir.path().to_str().unwrap());
+        let adapter = native_agents::NativeThemeAdapter::STEPCODE;
+        let detected = || {
+            adapter
+                .detect(&EnvContext::local(), &platform)
+                .unwrap()
+                .installed
+        };
+        let other_step = dir.path().join("smallstep/bin/step");
+        platform.set_env("KISEKI_WHICH_step", other_step.to_str().unwrap());
+        assert!(!detected());
+        let step = dir.path().join(".stepcode/bin/step");
+        platform.set_env("KISEKI_WHICH_step", step.to_str().unwrap());
+        assert!(detected());
+        platform.set_env("KISEKI_WHICH_step", other_step.to_str().unwrap());
+        let standalone = dir.path().join("custom-install");
+        std::fs::create_dir_all(&standalone).unwrap();
+        std::fs::write(standalone.join("step.exe"), []).unwrap();
+        platform.set_os(OsKind::Windows);
+        platform.set_env("STEP_INSTALL_DIR", standalone.to_str().unwrap());
+        assert!(detected());
+        assert!(platform.commands().is_empty());
+    }
+
+    #[test]
+    fn new_agent_targets_install_only_their_native_themes_on_opt_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let platform = MockPlatform::new(dir.path());
+        let theme = resolved_theme();
+        let output = compile(&CompileInput::new(
+            &theme,
+            CompileOptions::new(platform.paths().config_dir(), dir.path()),
+        ))
+        .unwrap();
+        let registry = crate::AdapterRegistry::standard();
+        let env = EnvContext::local();
+        let defaults = PlanOptions::default();
+        let default_ctx = PlanContext {
+            theme: &theme,
+            artifacts: &output.artifacts,
+            options: &defaults,
+            env: &env,
+            paths: platform.paths(),
+        };
+        for (id, override_dir, file, artifact, watches) in [
+            (
+                "kimi",
+                "KIMI_CODE_HOME",
+                "themes/kiseki.json",
+                artifact_names::AGENTS_KIMI_JSON,
+                false,
+            ),
+            (
+                "minimax-code",
+                "MINIMAX_DATA_DIR",
+                "tui/themes/kiseki.json",
+                artifact_names::AGENTS_MINIMAX_CODE_JSON,
+                true,
+            ),
+            (
+                "stepcode",
+                "STEP_CODING_AGENT_DIR",
+                "themes/kiseki.json",
+                artifact_names::AGENTS_STEPCODE_JSON,
+                true,
+            ),
+        ] {
+            let root = dir.path().join(id);
+            std::fs::create_dir_all(&root).unwrap();
+            platform.set_env(override_dir, root.to_str().unwrap());
+            let adapter = registry.by_id(id).unwrap();
+            let detection = adapter.detect(&env, &platform).unwrap();
+            let target = root.join(file);
+            assert!(detection.installed);
+            assert_eq!(detection.config_path.as_ref(), Some(&target));
+            let caps = adapter.capabilities(&detection, &env);
+            assert!(caps.contains(CapabilityFlags::TRUECOLOR));
+            assert_eq!(caps.supports_hot_reload(), watches);
+            assert_eq!(
+                matches!(
+                    adapter.reload(&detection, caps, &platform).unwrap(),
+                    ReloadOutcome::AutoReload { .. }
+                ),
+                watches
+            );
+            assert!(adapter
+                .plan(&default_ctx, &detection, caps)
+                .unwrap()
+                .operations
+                .is_empty());
+            let options = PlanOptions {
+                agent_targets: vec![id.to_string()],
+                ..PlanOptions::default()
+            };
+            let ctx = PlanContext {
+                options: &options,
+                ..default_ctx
+            };
+            let plan = adapter.plan(&ctx, &detection, caps).unwrap();
+            assert!(plan.has_generated(artifact));
+            assert!(!adapter.validate(&plan, &platform).unwrap().has_fatal());
+            assert!(matches!(plan.host_writes().collect::<Vec<_>>().as_slice(),
+                [FileOperation::WriteHostFile { target: path, content }]
+                    if path == &target && Some(content.as_str()) == output.artifacts.get(artifact)
+            ));
+            let unhook = adapter.plan_unhook(&detection, platform.paths()).unwrap();
+            assert!(
+                matches!(unhook.operations.as_slice(), [FileOperation::RemoveHostFile { target: path }] if path == &target)
+            );
+            let ssh = EnvContext {
+                is_ssh: true,
+                ..env.clone()
+            };
+            let ssh_ctx = PlanContext { env: &ssh, ..ctx };
+            let ssh_plan = adapter.plan(&ssh_ctx, &detection, caps).unwrap();
+            assert!(ssh_plan.render_only && ssh_plan.has_generated(artifact));
+            assert_eq!(ssh_plan.host_writes().count(), 0);
+            let readonly = DetectionReport {
+                path_kind: PathKind::ReadOnlyFile,
+                ..detection
+            };
+            let readonly_plan = adapter.plan(&ctx, &readonly, caps).unwrap();
+            assert!(readonly_plan.render_only && readonly_plan.has_generated(artifact));
+            assert_eq!(readonly_plan.host_writes().count(), 0);
+        }
+        let zcode = registry.by_id("zcode").unwrap();
+        let detection = zcode.detect(&env, &platform).unwrap();
+        let caps = zcode.capabilities(&detection, &env);
+        assert_eq!(zcode.tier(), IntegrationTier::Tier3AnsiPassthrough);
+        assert_eq!(caps, CapabilityFlags::PALETTE_16);
+        let opts = PlanOptions {
+            explicit_only: true,
+            only: vec!["zcode".to_string()],
+            ..PlanOptions::default()
+        };
+        let ctx = PlanContext {
+            options: &opts,
+            ..default_ctx
+        };
+        assert!(zcode
+            .plan(&ctx, &detection, caps)
+            .unwrap()
+            .operations
+            .is_empty());
     }
 
     #[test]

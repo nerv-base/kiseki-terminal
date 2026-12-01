@@ -708,21 +708,44 @@ pub fn render_claude_code(theme: &ResolvedTheme) -> String {
 /// Pi lets the host terminal wallpaper and live shaders shine through, while
 /// keeping `selectedBg` and `searchMatchBg` tinted for legible menus/search.
 pub fn render_pi(theme: &ResolvedTheme) -> String {
+    let overrides = theme
+        .overrides
+        .as_ref()
+        .and_then(|overrides| overrides.pi.as_ref());
+    let mut doc = pi_theme_document(theme, overrides);
+    doc["$schema"] = "https://pi.dev/schemas/theme.schema.json".into();
+    doc["appearance"] = theme.appearance.as_str().into();
+    doc["colors"]["scrollbarTrack"] = "surface1".into();
+    pretty_theme_json(&doc)
+}
+
+/// 生成用于 `~/.stepcode/agent/themes/kiseki.json` 的 StepCode 主题。
+pub fn render_stepcode(theme: &ResolvedTheme) -> String {
+    let mut doc = pi_theme_document(theme, None);
+    doc["colors"]["mdTableHeader"] = "mdHeading".into();
+    doc["colors"]["codeInlineBg"] = if theme.effective_agent_surface.is_transparent() {
+        "".into()
+    } else {
+        theme.markdown.code_block_bg.to_hex().into()
+    };
+    pretty_theme_json(&doc)
+}
+
+fn pretty_theme_json(doc: &serde_json::Value) -> String {
+    format!("{doc:#}\n")
+}
+
+fn pi_theme_document(
+    theme: &ResolvedTheme,
+    ov: Option<&kiseki_schema::PiOverrides>,
+) -> serde_json::Value {
     let p = &theme.palette;
     let s = &theme.syntax;
     let d = &theme.diff;
     let m = &theme.markdown;
     let u = &theme.ui;
     let ag = &theme.agent;
-    let ov = theme
-        .overrides
-        .as_ref()
-        .and_then(|overrides| overrides.pi.as_ref());
     let transparent = theme.effective_agent_surface.is_transparent();
-    let appearance = match theme.appearance {
-        Appearance::Dark => "dark",
-        Appearance::Light => "light",
-    };
 
     let custom_msg_bg = ov
         .and_then(|o| o.custom_message_bg)
@@ -810,7 +833,6 @@ pub fn render_pi(theme: &ResolvedTheme) -> String {
         ("dim", "dim"),
         ("text", "text"),
         ("thinkingText", "thinking"),
-        ("scrollbarTrack", "surface1"),
         ("scrollbarThumb", "overlay1"),
         ("selectedBg", "selectionBg"),
         ("searchMatchBg", "matchBg"),
@@ -862,10 +884,8 @@ pub fn render_pi(theme: &ResolvedTheme) -> String {
         );
     }
 
-    let doc = serde_json::json!({
-        "$schema": "https://pi.dev/schemas/theme.schema.json",
+    serde_json::json!({
         "name": "kiseki",
-        "appearance": appearance,
         "vars": vars,
         "colors": colors,
         "export": {
@@ -873,8 +893,90 @@ pub fn render_pi(theme: &ResolvedTheme) -> String {
             "cardBg": "surface0",
             "infoBg": "userMessageBg",
         },
-    });
-    serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".to_string()) + "\n"
+    })
+}
+
+/// 生成用于 `~/.kimi-code/themes/kiseki.json` 的 Kimi Code 主题。
+pub fn render_kimi(theme: &ResolvedTheme) -> String {
+    let palette = &theme.palette;
+    let agent = &theme.agent;
+    let diff = &theme.diff;
+    pretty_theme_json(&serde_json::json!({
+        "name": "kiseki",
+        "displayName": format!("Kiseki ({})", theme.name),
+        "base": theme.appearance,
+        "colors": {
+            "primary": agent.assistant_accent,
+            "accent": palette.accents.secondary,
+            "text": palette.text.primary,
+            "textStrong": theme.markdown.strong,
+            "textDim": palette.text.secondary,
+            "textMuted": palette.text.muted,
+            "border": theme.ui.border,
+            "borderFocus": agent.prompt_border,
+            "success": palette.semantic.success,
+            "warning": palette.semantic.warning,
+            "error": palette.semantic.error,
+            "diffAdded": diff.add_fg,
+            "diffRemoved": diff.delete_fg,
+            "diffAddedStrong": palette.ansi.bright_green,
+            "diffRemovedStrong": palette.ansi.bright_red,
+            "diffGutter": palette.text.muted,
+            "diffMeta": diff.hunk_header_fg,
+            "roleUser": agent.user_message_fg,
+            "shellMode": agent.shell_border,
+        },
+    }))
+}
+
+/// 生成用于 `~/.minimax/tui/themes/kiseki.json` 的 MiniMax Code 主题。
+pub fn render_minimax_code(theme: &ResolvedTheme) -> String {
+    let palette = &theme.palette;
+    let agent = &theme.agent;
+    let markdown = &theme.markdown;
+    let syntax = &theme.syntax;
+    pretty_theme_json(&serde_json::json!({
+        "name": "kiseki",
+        "label": "Kiseki",
+        "appearance": theme.appearance,
+        "colors": {
+            "brand": agent.assistant_accent,
+            "wordmarkHighlight": palette.accents.secondary,
+            "wordmarkShadow": palette.accents.tertiary,
+            "signal": palette.semantic.info,
+            "orbit": palette.accents.secondary,
+            "accent": agent.assistant_accent,
+            "markdownHeading": markdown.heading,
+            "markdownCode": markdown.code,
+            "markdownLink": markdown.link,
+            "userMessageBg": agent.user_message_bg,
+            "diffAddedBg": theme.diff.add_bg,
+            "diffRemovedBg": theme.diff.delete_bg,
+            "text": palette.text.primary,
+            "muted": palette.text.secondary,
+            "dim": palette.text.muted,
+            "border": theme.ui.border,
+            "line": markdown.hr,
+            "success": palette.semantic.success,
+            "warning": palette.semantic.warning,
+            "error": palette.semantic.error,
+        },
+        "syntax": {
+            "blue": syntax.function,
+            "flamingo": syntax.constant,
+            "green": syntax.string,
+            "mauve": syntax.keyword,
+            "overlay2": syntax.comment,
+            "peach": syntax.number,
+            "pink": syntax.escape,
+            "red": syntax.macro_,
+            "sapphire": markdown.link,
+            "subtext0": syntax.variable,
+            "teal": syntax.tag,
+            "text": palette.text.primary,
+            "yellow": syntax.type_,
+        },
+    }))
 }
 
 /// Sanitizes an ANSI pixel-art logo line so only printable Unicode text and
@@ -2326,6 +2428,29 @@ mod tests {
         assert_eq!(pi_trans["colors"]["selectedBg"], "selectionBg");
         assert_eq!(pi_trans["colors"]["searchMatchBg"], "matchBg");
 
+        let step_solid: serde_json::Value = serde_json::from_str(&render_stepcode(&solid)).unwrap();
+        let step_trans: serde_json::Value =
+            serde_json::from_str(&render_stepcode(&transparent)).unwrap();
+        assert!(step_solid.get("appearance").is_none());
+        assert!(step_solid["colors"].get("scrollbarTrack").is_none());
+        assert_eq!(step_solid["colors"]["mdTableHeader"], "mdHeading");
+        assert_eq!(
+            step_solid["colors"]["codeInlineBg"],
+            solid.markdown.code_block_bg.to_hex()
+        );
+        for key in [
+            "userMessageBg",
+            "customMessageBg",
+            "codeInlineBg",
+            "toolPendingBg",
+            "toolSuccessBg",
+            "toolErrorBg",
+        ] {
+            assert_eq!(step_trans["colors"][key], "", "{key}");
+        }
+        assert_eq!(step_trans["colors"]["selectedBg"], "selectionBg");
+        assert_eq!(step_trans["colors"]["searchMatchBg"], "matchBg");
+
         // Gemini CLI solid vs transparent
         let gem_solid: serde_json::Value =
             serde_json::from_str(&render_gemini_cli(&solid)).unwrap();
@@ -2394,6 +2519,36 @@ mod tests {
         )
         .unwrap();
         assert_eq!(cc["name"], "Kiseki (Kyoto Sakura)");
+
+        let artifact = |name| -> serde_json::Value {
+            serde_json::from_str(out.artifacts.get(name).unwrap()).unwrap()
+        };
+        let kimi = artifact(crate::artifact_names::AGENTS_KIMI_JSON);
+        assert_eq!(kimi["name"], "kiseki");
+        assert_eq!(kimi["base"], agent.appearance.as_str());
+        assert_eq!(kimi["colors"].as_object().unwrap().len(), 19);
+        assert_eq!(
+            kimi["colors"]["primary"],
+            agent.agent.assistant_accent.to_hex()
+        );
+        let minimax = artifact(crate::artifact_names::AGENTS_MINIMAX_CODE_JSON);
+        assert_eq!(minimax["name"], "kiseki");
+        assert_eq!(minimax["appearance"], agent.appearance.as_str());
+        assert_eq!(
+            minimax["colors"]["markdownLink"],
+            agent.markdown.link.to_hex()
+        );
+        assert_eq!(
+            minimax["colors"]["userMessageBg"],
+            agent.agent.user_message_bg.to_hex()
+        );
+        assert_eq!(minimax["syntax"]["mauve"], agent.syntax.keyword.to_hex());
+        let step = artifact(crate::artifact_names::AGENTS_STEPCODE_JSON);
+        assert_eq!(step["name"], "kiseki");
+        assert_eq!(
+            step["vars"]["accent"],
+            agent.agent.assistant_accent.to_hex()
+        );
     }
 
     #[test]
