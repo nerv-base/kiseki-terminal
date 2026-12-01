@@ -383,6 +383,90 @@ pub fn remove_file(path: &Path) -> Result<()> {
     }
 }
 
+/// Parses a Windows `Zone.Identifier` alternate data stream payload.
+///
+/// PowerShell under `RemoteSigned` blocks unsigned scripts whose `ZoneId` is
+/// `3` (Internet) or `4` (Restricted Sites), while allowing `0`–`2` (Local /
+/// Intranet / Trusted Sites).
+pub fn parse_zone_identifier_blocked(contents: &str) -> bool {
+    let trimmed = contents.strip_prefix('\u{feff}').unwrap_or(contents);
+    for line in trimmed.lines() {
+        let line = line.trim();
+        if let Some((key, value)) = line.split_once('=') {
+            if key.trim().eq_ignore_ascii_case("zoneid") {
+                if let Ok(zone_id) = value.trim().parse::<u32>() {
+                    return zone_id >= 3;
+                }
+            }
+        }
+    }
+    false
+}
+
+#[cfg(windows)]
+fn zone_identifier_stream_path(path: &Path) -> PathBuf {
+    let mut os = path.as_os_str().to_os_string();
+    os.push(":Zone.Identifier");
+    PathBuf::from(os)
+}
+
+/// Returns `true` when `path` (or its resolved symlink target) carries a
+/// Windows Mark of the Web (`Zone.Identifier` with `ZoneId >= 3`).
+pub fn has_motw(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let effective = match inspect_path(path) {
+            PathKind::Missing => return false,
+            PathKind::WritableSymlink(target) | PathKind::ReadOnlySymlink(target) => target,
+            PathKind::Regular | PathKind::ReadOnlyFile => path.to_path_buf(),
+        };
+        let stream = zone_identifier_stream_path(&effective);
+        match fs::read_to_string(&stream) {
+            Ok(contents) => parse_zone_identifier_blocked(&contents),
+            Err(_) => false,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Removes any Windows `Zone.Identifier` alternate data stream (Mark of the
+/// Web) from a writable file, equivalent to PowerShell's `Unblock-File`.
+///
+/// Never mutates missing or read-only files/symlinks. Returns `Ok(true)` when
+/// a `Zone.Identifier` stream was present and removed.
+pub fn clear_motw(path: &Path) -> Result<bool> {
+    let effective = match inspect_path(path) {
+        PathKind::Missing | PathKind::ReadOnlyFile | PathKind::ReadOnlySymlink(_) => {
+            return Ok(false);
+        }
+        PathKind::Regular => path.to_path_buf(),
+        PathKind::WritableSymlink(target) => target,
+    };
+    #[cfg(windows)]
+    {
+        let stream = zone_identifier_stream_path(&effective);
+        match fs::remove_file(&stream) {
+            Ok(()) => Ok(true),
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    || matches!(error.raw_os_error(), Some(2 | 3 | 50 | 87 | 123)) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(KisekiError::io(path, error)),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = effective;
+        Ok(false)
+    }
+}
+
 /// Lists regular files directly under `dir`, sorted for deterministic output.
 pub fn list_dir(dir: &Path) -> Result<Vec<PathBuf>> {
     let entries = match fs::read_dir(dir) {
@@ -591,5 +675,58 @@ mod tests {
         assert!(!is_protected_prefix(Path::new(
             r"C:\Users\alice\.config\kiseki"
         )));
+    }
+
+    #[test]
+    fn zone_identifier_parser_flags_internet_and_restricted_zones() {
+        assert!(!parse_zone_identifier_blocked(""));
+        assert!(!parse_zone_identifier_blocked(
+            "[ZoneTransfer]\r\nZoneId=0\r\n"
+        ));
+        assert!(!parse_zone_identifier_blocked(
+            "[ZoneTransfer]\r\nZoneId=1\r\n"
+        ));
+        assert!(!parse_zone_identifier_blocked(
+            "[ZoneTransfer]\r\nZoneId=2\r\n"
+        ));
+        assert!(parse_zone_identifier_blocked(
+            "[ZoneTransfer]\r\nZoneId=3\r\n"
+        ));
+        assert!(parse_zone_identifier_blocked(
+            "\u{feff}[ZoneTransfer]\nzoneid = 4\n"
+        ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_motw_detection_and_unblock_work_on_ntfs() {
+        let dir = tempdir();
+        let script = dir.path().join("profile.ps1");
+        fs::write(&script, "# hello\n").unwrap();
+        assert!(!has_motw(&script));
+        assert!(!clear_motw(&script).unwrap());
+
+        let stream = zone_identifier_stream_path(&script);
+        fs::write(&stream, "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+        assert!(has_motw(&script));
+        assert!(clear_motw(&script).unwrap());
+        assert!(!has_motw(&script));
+        assert_eq!(fs::read_to_string(&script).unwrap(), "# hello\n");
+
+        // Trusted zone (ZoneId=2) is not treated as blocked.
+        fs::write(&stream, "[ZoneTransfer]\r\nZoneId=2\r\n").unwrap();
+        assert!(!has_motw(&script));
+
+        // Read-only files must never be mutated by clear_motw.
+        fs::write(&stream, "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+        let mut perms = fs::metadata(&script).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&script, perms.clone()).unwrap();
+        assert!(has_motw(&script));
+        assert!(!clear_motw(&script).unwrap());
+        assert!(has_motw(&script));
+        #[allow(clippy::permissions_set_readonly_false)]
+        perms.set_readonly(false);
+        fs::set_permissions(&script, perms).unwrap();
     }
 }

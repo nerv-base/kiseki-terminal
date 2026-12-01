@@ -65,7 +65,7 @@ Kiseki installs a single clean marker block for **Zsh**, **Bash**, **Fish**, and
 
 - The shell checks the theme generation in `state.gen` with built-ins. While Agent sessions are active, Zsh checks their PIDs with a built-in and Fish on macOS runs one `ps` per prompt for all sessions. A stale session triggers `kiseki agent leave --prune`.
 - **Automatic cross-window sync**: running `kiseki use <id>` in Window A increments `state.gen`; every other open shell updates Oh My Posh colors, command syntax highlighting (`zsh-syntax-highlighting` / `fish_color_*` / `PSReadLine`), and `FZF_DEFAULT_OPTS` / `EZA_COLORS` on its next prompt.
-- **Windows PowerShell dual-profile support**: discovers both Windows PowerShell 5.1 and PowerShell 7 profiles, including OneDrive Known Folder Move redirected `Documents` directories.
+- **Windows PowerShell dual-profile support**: discovers both Windows PowerShell 5.1 and PowerShell 7 profiles, including OneDrive Known Folder Move redirected `Documents` directories, and clears Mark of the Web (`Zone.Identifier`) after writing profiles and `generated\env.ps1`. If Windows PowerShell 5.1 is still `Restricted`, set `CurrentUser` with `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`; if locked by Group Policy, launch per-process with `powershell.exe -ExecutionPolicy Bypass` (or `pwsh.exe -ExecutionPolicy Bypass` — **do NOT add `-NoProfile`**).
 - **Zero behavior hijacking**: never overrides `ls`, `cat`, `grep`, `cd`, `zoxide`, or Vim/Emacs keybindings.
 
 ```bash

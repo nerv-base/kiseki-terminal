@@ -52,6 +52,23 @@ kiseki migrate --apply
 ### 会修改我的 `ls` / `cat` / `cd` 别名、Vim 键位或强制卸载 Starship 吗？
 **绝对不会。** v2 只接管视觉外观层（配色、字体、壁纸、Shader、Prompt 视觉、Fastfetch 与命令语法高亮色板），彻底移除了所有命令别名覆写、键位改写与 `zoxide` 劫持。如果检测到你已有 Starship 或 Oh My Posh 配置，`kiseki init` 会显式让你选择保留或仅输出配色片段（`palette-only`）。
 
+### Windows 上安装或 `kiseki init` 后，新开 PowerShell 窗口没有加载配置？
+先运行 `kiseki doctor` 区分两种常见原因：
+1. **还没运行 `kiseki init`**：一键安装脚本只安装 `kiseki.exe` 与依赖，尚未往 `$PROFILE` 写入 `# >>> kiseki >>>` 标记块。若 `doctor` 提示 Profile 缺少标记块，直接运行 `kiseki init` 即可。
+2. **PowerShell 执行策略（Execution Policy）拦截了 `.ps1`**：Windows PowerShell 5.1 默认策略为 `Restricted`（PowerShell 7 常见为 `RemoteSigned`），会阻止新窗口加载 `Microsoft.PowerShell_profile.ps1` 与 `generated\env.ps1`。可分别在 `powershell.exe` 和 `pwsh.exe` 中运行 `Get-ExecutionPolicy -List` 查看：
+   - **无组策略锁定时（推荐，仅改当前用户，无需管理员，不碰 `LocalMachine`）**：
+     ```powershell
+     Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
+     ```
+   - **若组策略（`MachinePolicy` / `UserPolicy`）锁定为 `Restricted` / `AllSigned`**，`CurrentUser` 无法覆盖组策略；可改用仅影响当前进程的启动方式（**不要加 `-NoProfile`**，否则不会加载个人 Profile）：
+     ```powershell
+     powershell.exe -ExecutionPolicy Bypass
+     # 或 PowerShell 7：
+     pwsh.exe -ExecutionPolicy Bypass
+     ```
+   - **若已是 `RemoteSigned` 但文件带网络标记（`Zone.Identifier` / MOTW）**：Kiseki 写入 Profile 与 `generated\env.ps1` 后会自动清除网络标记；若是后续从网络拷贝覆盖的文件，可运行 `Unblock-File $PROFILE` 或 `kiseki doctor --fix`。
+   - Kiseki 不会擅自修改系统级策略，也不会改动 Windows Terminal 的 `commandline`。
+
 ### 切完主题后字体没生效或图标显示为方块怎么办？
 1. 运行 `kiseki fonts status` 检查当前主题声明的字体是否已在本机就绪。
 2. 如缺失字体，执行 `kiseki fonts install theme`（或 `kiseki fonts install all`）并行安装开源 Nerd Font / CJK 字体。

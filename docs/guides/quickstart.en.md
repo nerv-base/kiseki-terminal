@@ -30,6 +30,8 @@ kiseki init
 $env:KISEKI_LANG='en'; $env:KISEKI_MIRROR='global'; irm https://kisekiterm.dev/install.ps1 | iex
 ```
 
+> **Windows PowerShell Execution Policy note**: Windows PowerShell 5.1 defaults to `Restricted`. While `irm ... | iex` completes installation in memory, new windows will not load `$PROFILE` or `generated\env.ps1`. The installer, `kiseki init`, and `kiseki doctor` inspect both `powershell.exe` and `pwsh.exe` and only run `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser` (no admin required) with your explicit consent. If Group Policy locks execution policy, use a per-process launch instead: `powershell.exe -ExecutionPolicy Bypass` (or `pwsh.exe -ExecutionPolicy Bypass` — **do NOT add `-NoProfile`**). See [08 · Troubleshooting](./troubleshooting.en.md).
+
 The Unix installer runs in a child shell. Its printed `init` command uses the installed executable’s full path and works immediately, including with `--install-dir`. It saves the PATH configuration in your Zsh, Bash or Fish startup files. Each new terminal adds the directory only when it is missing from PATH. If the installer reports a read-only file or another shell, add the directory to that shell’s PATH manually.
 
 ### Option 2: Homebrew (macOS / Linux)
