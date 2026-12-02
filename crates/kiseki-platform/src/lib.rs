@@ -13,6 +13,7 @@ pub mod ghostty;
 pub mod lock;
 pub mod paths;
 pub mod platform;
+pub mod powershell;
 #[cfg(any(windows, test))]
 mod windows_terminal;
 
@@ -25,7 +26,9 @@ pub use fonts::{
     referenced_catalog_ids, resolve_font_id, FontCatalog, FontCatalogEntry, FontDownload,
     FontFaceInfo, FontFamilies, FontInventory, FontScanner, FontStatus,
 };
-pub use fs::{inspect_path, is_protected_prefix, PathKind, SyncMode, WriteOutcome};
+pub use fs::{
+    clear_motw, has_motw, inspect_path, is_protected_prefix, PathKind, SyncMode, WriteOutcome,
+};
 pub use ghostty::{
     include_line, reload as reload_ghostty, validate_config as validate_ghostty_config,
     ReloadOutcome,
@@ -34,4 +37,8 @@ pub use lock::{Lock, DEFAULT_TIMEOUT};
 pub use paths::{home_dir, windows_documents_dirs, windows_known_documents_dir, KisekiPaths};
 pub use platform::{
     CommandOutput, MockPlatform, Platform, RecordedCommand, SyncStats, SystemPlatform, LOCK_TIMEOUT,
+};
+pub use powershell::{
+    ExecutionPolicy, ExecutionPolicyList, ExecutionPolicyScope, PowerShellEdition,
+    PowerShellPolicyProbe,
 };

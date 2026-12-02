@@ -65,7 +65,7 @@ Kiseki 为 **Zsh**、**Bash**、**Fish** 与 **PowerShell 5.1 / 7** 提供统一
 
 - Shell 用内建命令读取 `state.gen` 并比较主题版本。存在 Agent 会话时，Zsh 用内建命令检查 PID，macOS 上的 Fish 每次刷新提示符时调用一次 `ps` 检查所有会话。检测到失效会话才调用 `kiseki agent leave --prune`。
 - **多窗口自动同步**：当你在窗口 A 执行 `kiseki use <id>` 后，`state.gen` 自增，其余所有已打开的窗口在下次敲回车时自动刷新 Oh My Posh 配色、命令行语法高亮（`zsh-syntax-highlighting` / `fish_color_*` / `PSReadLine`）以及 `FZF_DEFAULT_OPTS` / `EZA_COLORS`。
-- **Windows PowerShell 双 Profile 兼容**：自动识别 Windows PowerShell 5.1 与 PowerShell 7 的 Profile 路径，并正确处理 OneDrive 重定向后的 `Documents` / `文档` 目录。
+- **Windows PowerShell 双 Profile 兼容**：自动识别 Windows PowerShell 5.1 与 PowerShell 7 的 Profile 路径，并正确处理 OneDrive 重定向后的 `Documents` / `文档` 目录。写入 Profile 与 `generated\env.ps1` 后会自动清除网络标记（`Zone.Identifier`）。若 Windows PowerShell 5.1 执行策略仍为 `Restricted`，可按提示为当前用户设置 `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`；若受组策略锁定，可改用进程级命令 `powershell.exe -ExecutionPolicy Bypass`（或 `pwsh.exe -ExecutionPolicy Bypass`，**不要加 `-NoProfile`**）。
 - **绝不篡改命令别名与键位**：不会覆盖 `ls`、`cat`、`grep`、`cd`、`zoxide` 或任何 Vim/Emacs 键位绑定。
 
 ### 手动查看或调试 Shell 钩子

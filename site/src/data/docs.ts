@@ -131,7 +131,7 @@ export const DOC_CHAPTERS_META: DocChapterMeta[] = [
     summaryEn: 'Diagnostics (doctor --fix), atomic rollback, safe recovery, reversible v1 migration & frequently asked questions.',
     repoPathZh: 'docs/guides/troubleshooting.md',
     repoPathEn: 'docs/guides/troubleshooting.en.md',
-    keywords: 'doctor fix rollback recover safe migrate v1 uninstall purge troubleshooting faq fonts shader ssh mirror proxy',
+    keywords: 'doctor fix rollback recover safe migrate v1 uninstall purge troubleshooting faq fonts shader ssh mirror proxy executionpolicy restricted unblock powershell',
   },
 ];
 
@@ -589,6 +589,14 @@ export interface FaqItem {
 }
 
 export const FAQ_ITEMS: FaqItem[] = [
+  {
+    qZh: 'Windows 上安装或 kiseki init 后，新开 PowerShell 窗口没有加载配置？',
+    qEn: 'On Windows, why does a new PowerShell window not load Kiseki after install or kiseki init?',
+    aZh: '先运行 kiseki doctor：若尚未运行 kiseki init，Profile 中还没有 Kiseki 标记块，先运行 kiseki init 即可；若标记块已写入但 Windows PowerShell 5.1 执行策略仍为 Restricted，可仅针对当前用户设为 RemoteSigned（无需管理员，不碰 LocalMachine）。若组策略（MachinePolicy / UserPolicy）锁定了策略，请改用仅影响当前进程的 Bypass 启动命令（不要加 -NoProfile，否则不会加载个人 Profile）。Kiseki 写入 Profile 与 env.ps1 后也会自动清除 Zone.Identifier 网络标记。',
+    aEn: 'Run kiseki doctor first: if kiseki init has not been run yet, the marker block is not in your profile yet. If the marker block is present but Windows PowerShell 5.1 is still Restricted, set RemoteSigned for CurrentUser only (no admin required, never touches LocalMachine). If Group Policy (MachinePolicy/UserPolicy) locks execution policy, use a per-process Bypass launch without -NoProfile so your personal profile still loads. Kiseki also clears Zone.Identifier (MOTW) automatically after writing profile and env.ps1.',
+    codeZh: `# 仅修改当前用户策略（无需管理员，无组策略锁定时推荐）\nSet-ExecutionPolicy RemoteSigned -Scope CurrentUser\n\n# 组策略锁定时改用进程级解法（不要加 -NoProfile）\npowershell.exe -ExecutionPolicy Bypass\npwsh.exe -ExecutionPolicy Bypass`,
+    codeEn: `# Update CurrentUser only (no admin required; when not locked by Group Policy)\nSet-ExecutionPolicy RemoteSigned -Scope CurrentUser\n\n# Group Policy locked: use a per-process launch (do NOT add -NoProfile)\npowershell.exe -ExecutionPolicy Bypass\npwsh.exe -ExecutionPolicy Bypass`,
+  },
   {
     qZh: '会修改我的 ls / cat / cd 别名、Vim 键位或重装 Starship 吗？',
     qEn: 'Does Kiseki override ls/cat/cd aliases, Vim keybindings, or uninstall Starship?',

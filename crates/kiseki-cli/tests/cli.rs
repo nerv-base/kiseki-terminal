@@ -4015,3 +4015,255 @@ fn agent_auto_switch_and_pi_hud_end_to_end() {
     let env_ps1_off = fs::read_to_string(sandbox.kiseki_home().join("generated/env.ps1")).unwrap();
     assert!(!env_ps1_off.contains("function global:pi {"));
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_init_unblocks_motw_and_remote_signed_powershell_loads_profile() {
+    use std::ffi::OsString;
+
+    fn add_motw(path: &Path) {
+        let mut ads = OsString::from(path.as_os_str());
+        ads.push(":Zone.Identifier");
+        fs::write(PathBuf::from(ads), "[ZoneTransfer]\r\nZoneId=3\r\n").unwrap();
+    }
+
+    let sandbox = Sandbox::new();
+    let profile = sandbox.path("profile.ps1");
+    let env_ps1 = sandbox.kiseki_home().join("generated").join("env.ps1");
+    fs::create_dir_all(env_ps1.parent().unwrap()).unwrap();
+    fs::write(&profile, "# existing user profile\r\n").unwrap();
+    fs::write(&env_ps1, "# stale downloaded env.ps1\r\n").unwrap();
+    add_motw(&profile);
+    add_motw(&env_ps1);
+    assert!(kiseki_platform::has_motw(&profile));
+    assert!(kiseki_platform::has_motw(&env_ps1));
+
+    sandbox.run_ok(&["init", "--non-interactive", "--quiet"]);
+
+    assert!(!kiseki_platform::has_motw(&profile));
+    assert!(!kiseki_platform::has_motw(&env_ps1));
+    assert!(fs::read_to_string(&profile)
+        .unwrap()
+        .contains("# >>> kiseki >>>"));
+
+    // Verify real Windows PowerShell 5.1 under RemoteSigned loads BOTH the
+    // unblocked profile marker block and generated/env.ps1 without error.
+    let ps_cmd = format!(
+        "$ErrorActionPreference='Stop'; . '{}'; if ($script:KisekiEnvFile -and (Test-Path -LiteralPath $script:KisekiEnvFile)) {{ Write-Output 'KISEKI_LOADED_OK' }}",
+        profile.display().to_string().replace('\'', "''")
+    );
+    let out = Command::new("powershell.exe")
+        .args([
+            "-NoLogo",
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "RemoteSigned",
+            "-Command",
+            &ps_cmd,
+        ])
+        .env("KISEKI_NO_FETCH", "1")
+        .output()
+        .expect("powershell.exe runs");
+    assert!(
+        out.status.success(),
+        "RemoteSigned PS 5.1 failed to load unblocked profile/env.ps1:\nstdout={}\nstderr={}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("KISEKI_LOADED_OK"),
+        "stdout={}",
+        String::from_utf8_lossy(&out.stdout),
+    );
+
+    // Re-adding MOTW externally is fixed by `kiseki doctor --fix` without
+    // touching Execution Policy.
+    add_motw(&profile);
+    add_motw(&env_ps1);
+    assert!(kiseki_platform::has_motw(&profile));
+    assert!(kiseki_platform::has_motw(&env_ps1));
+    sandbox.run_ok(&["doctor", "--fix", "--quiet"]);
+    assert!(!kiseki_platform::has_motw(&profile));
+    assert!(!kiseki_platform::has_motw(&env_ps1));
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_cli_reports_pre_init_restricted_gpo_and_clean_ps7_distinctly() {
+    let sandbox = Sandbox::new();
+    let bin = sandbox.dir.path().join("fake-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let log = sandbox.dir.path().join("ps-calls.log");
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let comspec =
+        std::env::var("ComSpec").unwrap_or_else(|_| format!(r"{sys_root}\System32\cmd.exe"));
+    let fake_path = format!("{};{sys_root}\\System32", bin.display());
+
+    let write_shim = |name: &str, lines: &[&str]| {
+        let mut script = format!("@echo off\r\necho %*>>\"{}\"\r\n", log.display());
+        for line in lines {
+            script.push_str(&format!("echo {line}\r\n"));
+        }
+        fs::write(bin.join(name), script).unwrap();
+    };
+
+    let run_json = |args: &[&str], ps_module_path: Option<&str>| -> Value {
+        let mut cmd = sandbox.command();
+        cmd.env("PATH", &fake_path)
+            .env("SystemRoot", &sys_root)
+            .env("ComSpec", &comspec)
+            .env("USERPROFILE", sandbox.home());
+        if let Some(mp) = ps_module_path {
+            cmd.env("PSModulePath", mp);
+        }
+        let out = cmd.args(args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "kiseki {args:?} failed:\nstdout={}\nstderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr),
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    // 1. Pre-init with LocalMachine=Restricted: must diagnose missing marker
+    //    block (`adapter.pwsh.profile` = warning), NOT misreport Execution
+    //    Policy as a warning.
+    write_shim(
+        "powershell.cmd",
+        &[
+            "MachinePolicy=Undefined",
+            "UserPolicy=Undefined",
+            "Process=Undefined",
+            "CurrentUser=Undefined",
+            "LocalMachine=Restricted",
+            "Effective=Restricted",
+        ],
+    );
+    let pre_doctor = run_json(&["doctor", "--json"], None);
+    let pre_checks = pre_doctor["checks"].as_array().unwrap();
+    let pre_profile = pre_checks
+        .iter()
+        .find(|c| c["name"] == "adapter.pwsh.profile")
+        .unwrap();
+    assert_eq!(pre_profile["status"], "warning", "{pre_profile}");
+    assert!(pre_profile["message"]
+        .as_str()
+        .unwrap()
+        .contains("kiseki init"));
+    let pre_policy = pre_checks
+        .iter()
+        .find(|c| c["name"] == "adapter.pwsh.execution-policy.powershell")
+        .unwrap();
+    assert_eq!(pre_policy["status"], "info", "{pre_policy}");
+
+    // 2. Post-init with LocalMachine=Restricted (no GPO): `init` and `doctor`
+    //    both warn with `Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`,
+    //    never invoke Set-ExecutionPolicy without consent, and never write WT
+    //    `commandline`.
+    let init_restricted = run_json(&["init", "--non-interactive", "--json"], None);
+    let ps_list = init_restricted["powershellPolicy"].as_array().unwrap();
+    assert_eq!(ps_list.len(), 1);
+    assert_eq!(ps_list[0]["edition"], "powershell");
+    assert_eq!(ps_list[0]["effectivePolicy"], "Restricted");
+    assert_eq!(ps_list[0]["gpoLocked"], false);
+    assert_eq!(ps_list[0]["canFixCurrentUser"], true);
+    assert_eq!(
+        ps_list[0]["recommendedCommand"],
+        "Set-ExecutionPolicy RemoteSigned -Scope CurrentUser"
+    );
+    assert_eq!(
+        ps_list[0]["processBypassCommand"],
+        "powershell.exe -ExecutionPolicy Bypass"
+    );
+
+    let wt_after = fs::read_to_string(sandbox.path("wt-settings.json")).unwrap();
+    assert!(!wt_after.contains("\"commandline\""), "{wt_after}");
+
+    let post_doctor = run_json(&["doctor", "--json"], None);
+    let post_checks = post_doctor["checks"].as_array().unwrap();
+    assert_eq!(
+        post_checks
+            .iter()
+            .find(|c| c["name"] == "adapter.pwsh.profile")
+            .unwrap()["status"],
+        "ok"
+    );
+    let post_policy = post_checks
+        .iter()
+        .find(|c| c["name"] == "adapter.pwsh.execution-policy.powershell")
+        .unwrap();
+    assert_eq!(post_policy["status"], "warning", "{post_policy}");
+    assert!(post_policy["hint"]
+        .as_str()
+        .unwrap()
+        .contains("Set-ExecutionPolicy RemoteSigned -Scope CurrentUser"));
+
+    // 3. Group Policy locked (`MachinePolicy=Restricted`): never suggests
+    //    `Set-ExecutionPolicy`, gives only process-level Bypass without `-NoProfile`.
+    write_shim(
+        "powershell.cmd",
+        &[
+            "MachinePolicy=Restricted",
+            "UserPolicy=Undefined",
+            "Process=Undefined",
+            "CurrentUser=RemoteSigned",
+            "LocalMachine=RemoteSigned",
+            "Effective=Restricted",
+        ],
+    );
+    let init_gpo = run_json(&["init", "--non-interactive", "--json"], None);
+    let gpo_entry = &init_gpo["powershellPolicy"][0];
+    assert_eq!(gpo_entry["gpoLocked"], true);
+    assert_eq!(gpo_entry["canFixCurrentUser"], false);
+    assert!(gpo_entry["recommendedCommand"].is_null(), "{gpo_entry}");
+    assert_eq!(
+        gpo_entry["processBypassCommand"],
+        "powershell.exe -ExecutionPolicy Bypass"
+    );
+
+    let gpo_doctor = run_json(&["doctor", "--json"], None);
+    let gpo_policy = gpo_doctor["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "adapter.pwsh.execution-policy.powershell")
+        .unwrap();
+    assert_eq!(gpo_policy["status"], "warning", "{gpo_policy}");
+    let gpo_hint = gpo_policy["hint"].as_str().unwrap();
+    assert!(gpo_hint.contains("powershell.exe -ExecutionPolicy Bypass"));
+    assert!(!gpo_hint.contains("Set-ExecutionPolicy"));
+
+    // 4. PowerShell 7 RemoteSigned with no MOTW: reports Ok with no hint.
+    write_shim(
+        "pwsh.cmd",
+        &[
+            "MachinePolicy=Undefined",
+            "UserPolicy=Undefined",
+            "Process=Undefined",
+            "CurrentUser=RemoteSigned",
+            "LocalMachine=Undefined",
+            "Effective=RemoteSigned",
+        ],
+    );
+    let ps7_doctor = run_json(
+        &["doctor", "--json"],
+        Some(r"C:\Users\alice\Documents\PowerShell\Modules;C:\Program Files\PowerShell\7\Modules"),
+    );
+    let ps7_policy = ps7_doctor["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["name"] == "adapter.pwsh.execution-policy.pwsh")
+        .unwrap();
+    assert_eq!(ps7_policy["status"], "ok", "{ps7_policy}");
+    assert!(ps7_policy["hint"].is_null(), "{ps7_policy}");
+
+    // Confirm Set-ExecutionPolicy was NEVER called in any non-consented run.
+    let recorded = fs::read_to_string(&log).unwrap();
+    assert!(
+        !recorded.contains("Set-ExecutionPolicy"),
+        "Set-ExecutionPolicy must never run without explicit consent:\n{recorded}"
+    );
+}

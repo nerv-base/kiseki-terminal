@@ -6,7 +6,7 @@
 //! engine be exercised end-to-end in tests without touching the developer's
 //! dotfiles.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -91,6 +91,22 @@ pub trait Platform: Send + Sync {
     fn create_dir_all(&self, path: &Path) -> Result<()>;
     fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>>;
     fn exists(&self, path: &Path) -> bool;
+
+    /// Returns `true` when `path` carries a Windows Mark of the Web
+    /// (`Zone.Identifier` with `ZoneId >= 3`) that blocks unsigned scripts
+    /// under PowerShell's `RemoteSigned` execution policy.
+    fn has_motw(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
+
+    /// Removes any Windows `Zone.Identifier` alternate data stream from a
+    /// writable file (equivalent to `Unblock-File`). Returns `Ok(true)` when
+    /// a stream was present and removed.
+    fn clear_motw(&self, path: &Path) -> Result<bool> {
+        let _ = path;
+        Ok(false)
+    }
 
     /// Acquires the engine-wide lock. Defaults to the on-disk implementation.
     fn acquire_lock(&self, path: &Path, timeout: Duration) -> Result<Lock> {
@@ -221,6 +237,14 @@ impl Platform for SystemPlatform {
         path.exists()
     }
 
+    fn has_motw(&self, path: &Path) -> bool {
+        fsutil::has_motw(path)
+    }
+
+    fn clear_motw(&self, path: &Path) -> Result<bool> {
+        fsutil::clear_motw(path)
+    }
+
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput> {
         let output = std::process::Command::new(program)
             .args(args)
@@ -345,7 +369,7 @@ impl Platform for SystemPlatform {
                 let mut exit_code: u32 = 0;
                 let ok = GetExitCodeProcess(handle, &mut exit_code);
                 let _ = CloseHandle(handle);
-                return ok != 0 && exit_code == STILL_ACTIVE;
+                ok != 0 && exit_code == STILL_ACTIVE
             }
         }
         #[cfg(not(any(unix, windows)))]
@@ -640,6 +664,8 @@ pub struct MockPlatform {
     now: Mutex<String>,
     alive_pids: Mutex<Vec<u32>>,
     os: Mutex<Option<OsKind>>,
+    motw_paths: Mutex<BTreeSet<PathBuf>>,
+    cleared_motw: Mutex<Vec<PathBuf>>,
     full_writes: AtomicUsize,
     file_only_writes: AtomicUsize,
     no_sync_writes: AtomicUsize,
@@ -677,6 +703,8 @@ impl MockPlatform {
             now: Mutex::new("2026-11-26T09:15:00Z".to_string()),
             alive_pids: Mutex::new(Vec::new()),
             os: Mutex::new(None),
+            motw_paths: Mutex::new(BTreeSet::new()),
+            cleared_motw: Mutex::new(Vec::new()),
             full_writes: AtomicUsize::new(0),
             file_only_writes: AtomicUsize::new(0),
             no_sync_writes: AtomicUsize::new(0),
@@ -693,6 +721,8 @@ impl MockPlatform {
             now: Mutex::new("2026-11-26T09:15:00Z".to_string()),
             alive_pids: Mutex::new(Vec::new()),
             os: Mutex::new(None),
+            motw_paths: Mutex::new(BTreeSet::new()),
+            cleared_motw: Mutex::new(Vec::new()),
             full_writes: AtomicUsize::new(0),
             file_only_writes: AtomicUsize::new(0),
             no_sync_writes: AtomicUsize::new(0),
@@ -735,6 +765,23 @@ impl MockPlatform {
             pids.push(pid);
         }
         self
+    }
+
+    /// Simulates Windows Mark of the Web (`Zone.Identifier`) on `path` so
+    /// cross-platform tests can exercise MOTW detection and unblocking.
+    pub fn set_motw(&self, path: impl AsRef<Path>, blocked: bool) -> &Self {
+        let mut set = self.motw_paths.lock().unwrap();
+        if blocked {
+            set.insert(path.as_ref().to_path_buf());
+        } else {
+            set.remove(path.as_ref());
+        }
+        self
+    }
+
+    /// Paths whose Mark of the Web was cleared via [`Platform::clear_motw`].
+    pub fn cleared_motw(&self) -> Vec<PathBuf> {
+        self.cleared_motw.lock().unwrap().clone()
     }
 
     pub fn commands(&self) -> Vec<RecordedCommand> {
@@ -841,6 +888,27 @@ impl Platform for MockPlatform {
 
     fn exists(&self, path: &Path) -> bool {
         path.exists()
+    }
+
+    fn has_motw(&self, path: &Path) -> bool {
+        self.motw_paths.lock().unwrap().contains(path) || fsutil::has_motw(path)
+    }
+
+    fn clear_motw(&self, path: &Path) -> Result<bool> {
+        if !matches!(
+            self.inspect(path),
+            PathKind::Regular | PathKind::WritableSymlink(_)
+        ) {
+            return Ok(false);
+        }
+        let removed_mock = self.motw_paths.lock().unwrap().remove(path);
+        let removed_disk = fsutil::clear_motw(path)?;
+        if removed_mock || removed_disk {
+            self.cleared_motw.lock().unwrap().push(path.to_path_buf());
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
 
     fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput> {

@@ -738,6 +738,15 @@ impl<'a> TransactionManager<'a> {
         let path = self.platform.paths().generated(relative.as_str());
         if let Ok(Some(existing)) = self.platform.read_bytes(&path) {
             if existing == content.as_bytes() {
+                if is_ps1_path(&path)
+                    && self.platform.has_motw(&path)
+                    && matches!(self.platform.clear_motw(&path), Ok(true))
+                {
+                    return (
+                        TargetStatus::Applied,
+                        vec!["unblocked Zone.Identifier".to_string()],
+                    );
+                }
                 return (TargetStatus::Skipped, vec!["unchanged".to_string()]);
             }
         }
@@ -745,7 +754,12 @@ impl<'a> TransactionManager<'a> {
             .platform
             .write_preserving_symlinks_with_sync(&path, content.as_bytes(), sync)
         {
-            Ok(WriteOutcome::Written { .. }) => (TargetStatus::Applied, Vec::new()),
+            Ok(WriteOutcome::Written { path: written, .. }) => {
+                if is_ps1_path(&path) || is_ps1_path(&written) {
+                    let _ = self.platform.clear_motw(&written);
+                }
+                (TargetStatus::Applied, Vec::new())
+            }
             // `generated/` is owned by Kiseki, not a user host config, so a
             // read-only destination is a real failure: silently degrading to
             // render-only would leave a stale live shader on disk.
@@ -1051,14 +1065,26 @@ impl<'a> TransactionManager<'a> {
                 target.display(),
                 resolved.display()
             ))),
-            PathKind::Missing | PathKind::Regular => Ok(HostApply::Applied(format!(
-                "unchanged {}",
-                target.display()
-            ))),
-            PathKind::WritableSymlink(resolved) => Ok(HostApply::Applied(format!(
-                "unchanged {}",
-                resolved.display()
-            ))),
+            PathKind::Missing | PathKind::Regular => {
+                if is_ps1_path(target) && self.platform.has_motw(target) {
+                    let _ = self.platform.clear_motw(target);
+                }
+                Ok(HostApply::Applied(format!(
+                    "unchanged {}",
+                    target.display()
+                )))
+            }
+            PathKind::WritableSymlink(resolved) => {
+                if (is_ps1_path(target) || is_ps1_path(&resolved))
+                    && self.platform.has_motw(&resolved)
+                {
+                    let _ = self.platform.clear_motw(&resolved);
+                }
+                Ok(HostApply::Applied(format!(
+                    "unchanged {}",
+                    resolved.display()
+                )))
+            }
         }
     }
 
@@ -1077,6 +1103,9 @@ impl<'a> TransactionManager<'a> {
             .write_preserving_symlinks_with_sync(target, contents, sync)?
         {
             WriteOutcome::Written { path, .. } => {
+                if is_ps1_path(target) || is_ps1_path(&path) {
+                    let _ = self.platform.clear_motw(&path);
+                }
                 Ok(HostApply::Applied(format!("wrote {}", path.display())))
             }
             WriteOutcome::SkippedReadOnly { reason, .. } => Ok(HostApply::RenderOnly(reason)),
@@ -1435,6 +1464,13 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 /// True when a path is one of the read-only kinds that force render-only.
 pub fn is_read_only(kind: &PathKind) -> bool {
     matches!(kind, PathKind::ReadOnlyFile | PathKind::ReadOnlySymlink(_))
+}
+
+/// True when `path` is a PowerShell script (`.ps1`) that Windows PowerShell
+/// may block under `RemoteSigned` if a `Zone.Identifier` ADS is present.
+fn is_ps1_path(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ps1"))
 }
 
 #[cfg(test)]
@@ -3410,5 +3446,70 @@ mod tests {
                 .profile,
             RenderingProfile::Static
         );
+    }
+
+    #[test]
+    fn apply_clears_motw_on_written_and_unchanged_powershell_scripts() {
+        let fixture = fixture();
+        fixture.platform.set_os(kiseki_types::OsKind::Windows);
+        fixture.platform.set_env("KISEKI_WHICH_pwsh", "pwsh.exe");
+        let profile = fixture._dir.path().join("profile.ps1");
+        let env_ps1 = fixture
+            .platform
+            .paths()
+            .generated(kiseki_compiler::artifact_names::ENV_PS1);
+        fixture
+            .platform
+            .write_preserving_symlinks(&profile, b"# existing user profile\n")
+            .unwrap();
+        fixture.platform.set_motw(&profile, true);
+        fixture.platform.set_motw(&env_ps1, true);
+
+        let manager = TransactionManager::new(&fixture.platform, AdapterRegistry::milestone1());
+        let theme = theme();
+        let compiled = compiled(fixture.platform.paths().config_dir());
+        let before = State::new(theme.id.clone(), "now");
+        let mut after = before.clone();
+        after.bump("now");
+
+        let report = manager
+            .apply(ApplyRequest {
+                theme: &theme,
+                artifacts: &compiled.artifacts,
+                state_before: before.clone(),
+                state_after: after.clone(),
+                env: &EnvContext::local(),
+                options: TransactionOptions {
+                    allow_create_host_files: true,
+                    ..TransactionOptions::default()
+                },
+            })
+            .unwrap();
+        assert!(!report.has_failures(), "{:?}", report.targets);
+        assert!(!fixture.platform.has_motw(&profile));
+        assert!(!fixture.platform.has_motw(&env_ps1));
+
+        // Even when content is unchanged on a subsequent apply, MOTW re-added
+        // externally is still cleared from both profile.ps1 and env.ps1.
+        fixture.platform.set_motw(&profile, true);
+        fixture.platform.set_motw(&env_ps1, true);
+        let mut after2 = report.state.clone();
+        after2.bump("now");
+        let report2 = manager
+            .apply(ApplyRequest {
+                theme: &theme,
+                artifacts: &compiled.artifacts,
+                state_before: report.state,
+                state_after: after2,
+                env: &EnvContext::local(),
+                options: TransactionOptions {
+                    allow_create_host_files: true,
+                    ..TransactionOptions::default()
+                },
+            })
+            .unwrap();
+        assert!(!report2.has_failures(), "{:?}", report2.targets);
+        assert!(!fixture.platform.has_motw(&profile));
+        assert!(!fixture.platform.has_motw(&env_ps1));
     }
 }
