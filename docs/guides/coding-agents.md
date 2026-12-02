@@ -8,7 +8,7 @@ Kiseki v2 落地了完整的 **双槽位 + 多 Agent 原生编译** 架构（[RF
 
 ---
 
-## 1. 支持的 7 款 Coding Agent
+## 1. 支持的 Coding Agent
 
 | Coding Agent | Adapter ID | 产物路径（`generated/`） | 宿主落盘路径 / 集成机制 | 启用方式 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -19,6 +19,21 @@ Kiseki v2 落地了完整的 **双槽位 + 多 Agent 原生编译** 架构（[RF
 | **Gemini CLI** | `gemini-cli` | `agents/gemini-cli.json` | 无损 JSONC CST 补丁 `~/.gemini/settings.json`（写入 `ui.customThemes.Kiseki`） | 自动设置 `ui.theme = "Kiseki"`，完整保留原注释与其他配置 |
 | **Charm Crush** | `crush` | `agents/crush.json` | `~/.config/crush/themes/kiseki.json` | 在 Crush 主题设置中选择 `kiseki` |
 | **Antigravity CLI (`agy`)** | `agy` | 终端色板 / `Kiseki Agent` Profile | Tier 3 终端色板透传（探测 `~/.gemini/antigravity-cli/settings.json`，绝不擅改） | 设为 `"colorScheme": "terminal"` 即可继承 Kiseki 色板与 Shader |
+| **Qoder CLI** | `qoder` | 终端色板 | 探测 `qoder` 或 `qodercli` | 在 `/theme` 中选择 `ANSI` |
+| **Qwen Code** | `qwen-code` | 终端色板 | 探测 `qwen` | 在 `/theme` 中选择 `ANSI` |
+| **GitHub Copilot CLI** | `copilot` | 终端色板 | 探测 `copilot` | 使用 `/theme default`，部分界面颜色由 Copilot 主题指定 |
+| **Kimi Code** | `kimi` | `agents/kimi.json` | `~/.kimi-code/themes/kiseki.json`，支持 `$KIMI_CODE_HOME` | 运行 `kimi`，在 `/theme` 的 Custom 分组中选择 `kiseki` |
+| **MiniMax Code** | `minimax-code` | `agents/minimax-code.json` | `~/.minimax/tui/themes/kiseki.json`，支持 `$MINIMAX_DATA_DIR` | 运行 `mcode`，在 `/theme` 中选择 `kiseki` |
+| **StepCode** | `stepcode` | `agents/stepcode.json` | `~/.stepcode/agent/themes/kiseki.json`，支持 `$STEP_CODING_AGENT_DIR` | 运行 `step --use-theme kiseki`，或在 `/settings` 中选择主题 |
+| **ZCode CLI** | `zcode` | 终端色板 | 探测 `zcode` 命令 | 运行 `zcode` 或 `zcode tui` 切换宿主配色。应用内颜色由 ZCode 主题控制 |
+
+在 `kiseki agent targets` 中勾选要使用的工具，再用 `kiseki use <theme-id> --target agent` 指定 Agent 主题。运行 `kiseki agent switch on` 后，在已加载 Kiseki 的交互终端启动这些 CLI 会切换配色，退出时恢复。脚本使用的 `kimi -p`、`mcode exec`、`step -p` 和 `zcode -p` 直接执行。各 CLI 自行管理模型、上下文和按键设置。
+
+macOS 和 Linux 均可在 Zsh、Bash 或 Fish 中使用这四个 CLI。表中的 `~` 表示当前用户的主目录。StepCode 的标准命令路径是 `~/.stepcode/bin/step`；如果同机安装了 Smallstep，Shell 会按 `PATH` 的顺序启动相应程序，只有 StepCode 触发主题切换。ZCode 需要提供 `zcode tui` 的 CLI 安装。
+
+**Qoder 上下文窗口**　登录后输入 `/context-window` 调整窗口大小，`/context` 查看用量。在 `/model` 中，支持多个窗口档位的模型可用空格选中上下文列，再按 `←` / `→` 切换。自定义模型可能只提供一个档位。支持 400K 的模型也可用 `qoder --context-window 400000` 为本次会话指定窗口。[Qoder 模型与上下文窗口说明](https://docs.qoder.com/zh/cli/model)
+
+实测 Qoder 1.1.102 通过 Magpie 使用 DeepSeek-V4.1-Flash 时，直接启动和经过 Kiseki 启动都只显示 1,048,576 tokens。在 `/context-window --session-only` 中，左右键能改变 Thinking Effort，但 Context Window 只有一个值。直接启动加上 `--context-window 400000` 后，`/context` 仍显示 1,048,576。
 
 > 所有 Drop-in 写入均经过 `kiseki-tx` 事务日志管理；当你取消勾选某个 Agent 或执行 `kiseki rollback` / `kiseki uninstall` 时，Kiseki 会干净清理对应的 `kiseki.*` 文件或补丁块。
 
@@ -135,7 +150,7 @@ kiseki agent profile off
 
 ## 6. 把外部单 Agent 主题导入成 Kiseki 主题包
 
-手头已有喜欢的 Claude Code、OpenCode 或 TextMate `.tmTheme` 主题？用 `kiseki theme import` 一键升维成跨 7 大 Agent + 7 大终端的标准 Kiseki 主题包（自动补全缺失语义槽并修复不达标 WCAG 对比度）：
+手头已有喜欢的 Claude Code、OpenCode 或 TextMate `.tmTheme` 主题？用 `kiseki theme import` 把它转换成终端与 Agent 可共用的 Kiseki 主题包（自动补全缺失语义槽并修复不达标 WCAG 对比度）：
 
 ```bash
 # 导入 Claude Code JSON

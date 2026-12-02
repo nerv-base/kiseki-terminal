@@ -155,6 +155,13 @@ pub const KNOWN_CODING_AGENTS: &[&str] = &[
     "gemini-cli",
     "crush",
     "agy",
+    "qoder",
+    "qwen-code",
+    "copilot",
+    "kimi",
+    "minimax-code",
+    "stepcode",
+    "zcode",
 ];
 
 impl Durability {

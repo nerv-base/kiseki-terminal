@@ -97,7 +97,7 @@
       "description": "Optional list of coding agents the theme author directly tested and tuned on.",
       "items": {
         "type": "string",
-        "enum": ["opencode", "claude-code", "codex", "pi", "gemini-cli", "crush", "agy"]
+        "enum": ["opencode", "claude-code", "codex", "pi", "gemini-cli", "crush", "agy", "qoder", "qwen-code", "copilot", "kimi", "minimax-code", "stepcode", "zcode"]
       }
     },
     "pairedTheme": {

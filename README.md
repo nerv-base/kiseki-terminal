@@ -26,7 +26,7 @@
 - **绝不劫持终端行为**：只接管视觉层（配色 / 字体 / 壁纸 / Shader / Prompt / Fastfetch / 命令行语法高亮色板），绝不篡改 `ls`/`cat`/`cd` 别名、键位绑定或用户 Shell 行为；提供 `--render-only` 纯产物模式适配 Nix / Home Manager / Dotfiles。
 - **零 fork 热同步**：Zsh / Bash / Fish / PowerShell 用内建命令比较 `state.gen`。有活跃 Agent 会话时，macOS Fish 还会在每次提示符刷新时调用一次 `ps`。切换主题后终端（Ghostty `SIGUSR2` / Kitty `SIGUSR1` / WT·WezTerm·iTerm2·Alacritty 自动监听）、Oh My Posh Prompt、Fastfetch 与命令语法高亮即时联动。
 - **强安全社区主题包**：纯声明式 JSON + `naga` Shader 静态编译与 TDR 复杂度预算 + WCAG 2.1 对比度门禁 + 白名单扩展名 / 拒绝符号链接与任何可执行脚本；内置 `kiseki theme init` 一键生成过检脚手架，并支持 `kiseki theme import` 一键导入外部 Claude Code / OpenCode / `.tmTheme` 主题。
-- **Coding Agent 双槽位主题体系**：面向终端与 Coding Agent TUI（Claude Code、OpenCode、Codex CLI、Pi、Gemini CLI、Charm Crush、Antigravity CLI `agy`）提供独立双槽位状态、空格多选目标、透底合成（`surfaceMode` 保留终端壁纸与动态 Shader）与可选同屏 `Kiseki Agent` 终端 Profile。
+- **Coding Agent 双槽位主题体系**：终端与 Coding Agent TUI 可独立切换主题，支持空格多选目标、透底合成（`surfaceMode` 保留终端壁纸与动态 Shader）与可选同屏 `Kiseki Agent` 终端 Profile。
 - **原生中英双语体验（`zh` / `en`）**：安装脚本、CLI、TUI 与 `--help` 自动探测系统语言，随时可通过 `--lang zh|en|auto`、`KISEKI_LANG` 或 `config.toml` 切换；社区市场支持双语简介与跨语言搜索。
 
 ---
@@ -38,7 +38,7 @@
 | **Tier 1（自动挂载）** | 终端模拟器 | **Ghostty** · **Windows Terminal** · **Kitty** · **WezTerm** · **iTerm2** · **Alacritty** · **Apple Terminal**（按需） | 外部 `include` / JSONC 保留注释补丁 / `pcall(dofile)` / Parent Profile 继承（Apple Terminal 仅在当前会话或 `--only` 时同步） |
 | **Tier 1（自动挂载）** | Shell | **Zsh** · **Bash** · **Fish** · **PowerShell 5.1 / 7** | 单块标记锚点 + 零 fork `state.gen` 热同步钩子 |
 | **Tier 1（自动生成）** | Prompt & 信息卡 | **Oh My Posh** · **Starship**（配色片段） · **Fastfetch** | 零命令段声明式配置（6 套内置预设），检测到用户自建 Prompt 时显式保护 |
-| **Coding Agents（双槽位多选）** | Coding Agent TUI | **Claude Code** · **OpenCode** · **Codex CLI**（`.tmTheme`） · **Pi Coding Agent** · **Gemini CLI**（无损 JSONC 补丁） · **Charm Crush** · **Antigravity CLI (`agy`)**（终端色板透传） | 自动探测 + Ratatui 空格多选持久化 `agentTargets`，原生 Drop-in 主题与透底合成，可选同屏 `Kiseki Agent` 终端 Profile |
+| **Coding Agents（双槽位多选）** | Coding Agent TUI | Claude Code、OpenCode、Codex CLI、Pi、Gemini CLI、Charm Crush、Kimi Code、MiniMax Code 和 StepCode 支持原生主题。Antigravity CLI (`agy`)、Qoder CLI、Qwen Code、GitHub Copilot CLI 和 ZCode 支持终端色板切换 | 自动探测 + Ratatui 空格多选持久化 `agentTargets`，可选同屏 `Kiseki Agent` 终端 Profile |
 | **Tier 2（编译产物 + `--only` Opt-In）** | 编辑器 / 复用器 / 工具 | **Neovim** · **Vim** · **Helix** · **tmux** · **Zellij** · **bat**（原生 `.tmTheme`） · **git-delta** · **lazygit** · **btop**（外加 **fzf** / **eza** 环境变量） | 每次切主题自动输出到 `generated/`；传 `--only <id>` 或配置 `enabledAdapters` 时才写入宿主 `themes/`/`colors/` 或 `tmux.conf` |
 
 ---
@@ -152,7 +152,7 @@ ln -sf "$PWD/target/release/kiseki" ~/.local/bin/kiseki
 
 - **01 · 快速开始与安装**：[docs/guides/quickstart.md](./docs/guides/quickstart.md)（安装渠道、国内外镜像、并行依赖/字体与 `kiseki init`）
 - **02 · 终端与 Shell 适配指南**：[docs/guides/terminals.md](./docs/guides/terminals.md)（7 大终端能力矩阵、热重载机制、PowerShell/Zsh/Fish/Bash）
-- **03 · Coding Agent 主题指南**：[docs/guides/coding-agents.md](./docs/guides/coding-agents.md)（7 大 Agent 原生适配、双槽位、透底合成、`Kiseki Agent` Profile 与 `theme import`）
+- **03 · Coding Agent 主题指南**：[docs/guides/coding-agents.md](./docs/guides/coding-agents.md)（Agent 适配、双槽位、透底合成、`Kiseki Agent` Profile 与 `theme import`）
 - **04 · 混搭、Shader 与字体定制**：[docs/guides/customization.md](./docs/guides/customization.md)（L1–L5 语义层、`compose`、5 档渲染、壁纸安全区与字体锁定）
 - **05 · 生态工具与 Nix / Dotfiles 集成**：[docs/guides/ecosystem.md](./docs/guides/ecosystem.md)（Neovim/Vim/Helix/tmux/Zellij/bat/delta/lazygit/btop 接入与 `--render-only`）
 - **06 · CLI、配置与环境变量参考**：[docs/guides/reference.md](./docs/guides/reference.md)（完整命令速查、`config.toml` 全字段、路径布局与环境变量）
