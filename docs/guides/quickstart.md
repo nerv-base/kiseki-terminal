@@ -30,6 +30,8 @@ kiseki init
 $env:KISEKI_LANG='zh'; $env:KISEKI_MIRROR='cn'; irm https://kisekiterm.dev/install.ps1 | iex
 ```
 
+> **Windows PowerShell 执行策略提示**：Windows PowerShell 5.1 默认执行策略为 `Restricted`，虽然 `irm ... | iex` 可完成安装，但新开窗口不会加载 `$PROFILE` 与 `generated\env.ps1`。安装器与 `kiseki init` / `kiseki doctor` 会分别检测 `powershell.exe` 与 `pwsh.exe` 并在你确认后仅修改当前用户策略（`Set-ExecutionPolicy RemoteSigned -Scope CurrentUser`，无需管理员）。若受组策略锁定，可改用进程级启动 `powershell.exe -ExecutionPolicy Bypass`（或 `pwsh.exe -ExecutionPolicy Bypass`，**不要加 `-NoProfile`**）；详见 [08 · 故障排查](./troubleshooting.md)。
+
 Unix 安装器运行在子 Shell 中。当前终端可直接复制安装器输出的完整路径运行 `init`，自定义 `--install-dir` 时也适用。脚本会在 Zsh、Bash 或 Fish 启动文件中保存 PATH 配置，供新终端加载，每个终端只会在缺少该目录时将它加入 PATH。如遇只读文件或其他 Shell，请按输出提示手动添加安装目录。
 
 ### 方式二：Homebrew（macOS / Linux）

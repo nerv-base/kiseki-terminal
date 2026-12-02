@@ -1772,6 +1772,7 @@ impl Ui {
         on_path: bool,
         current_exe: Option<&std::path::Path>,
         deps: &[ToolProbe],
+        shell_load_blocked: bool,
     ) {
         let lang = self.lang;
         let swatch = theme.map(swatch_from_resolved);
@@ -1866,7 +1867,7 @@ impl Ui {
             self.accent("kiseki rollback"),
             self.dim(lang.pick("一键回滚到上一次快照", "Roll back to the previous snapshot"))
         );
-        if on_path && !config.render_only && !partial {
+        if on_path && !config.render_only && !partial && !shell_load_blocked {
             println!(
                 "  {}",
                 self.dim(lang.pick(

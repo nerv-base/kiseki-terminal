@@ -81,10 +81,21 @@ $enStrings = @{
     invalid_channel    = "Invalid -Channel / KISEKI_CHANNEL value '{0}' (expected stable | beta)."
     using_channel      = "Update channel: {0} (change anytime with 'kiseki update channel')"
     using_channel_pre_ga = "Update channel: stable (no GA release yet; installing prerelease {0} until GA)"
+    ps_policy_warn     = "Warning: {0} execution policy is {1} (scope: {2}). Even after running 'kiseki init', new PowerShell windows will NOT load your profile or generated\env.ps1."
+    ps_policy_cmd      = "  Recommended (CurrentUser only, no admin required): Set-ExecutionPolicy RemoteSigned -Scope CurrentUser"
+    ps_policy_gpo_warn = "Warning: {0} execution policy is locked to {1} by Group Policy ({2}). CurrentUser cannot override Group Policy; new PowerShell windows will NOT load your profile or generated\env.ps1."
+    ps_policy_bypass   = "  Process-level workaround (do NOT add -NoProfile, or your profile will not load): {0}"
+    ps_policy_motw_warn = "Warning: {0} execution policy is RemoteSigned, and these files carry Mark of the Web (Zone.Identifier): {1}"
+    ps_policy_motw_hint = "  Run 'kiseki init' to unblock them automatically, or run: Unblock-File `"{0}`""
+    ps_policy_other_note = "Note: {0} execution policy is {1} (scope: {2}). If you also use {3}, run: {4}"
+    ps_policy_ask      = "Run 'Set-ExecutionPolicy RemoteSigned -Scope CurrentUser' for {0} now? (CurrentUser only, no admin required) [y/N]"
+    ps_policy_updated  = "{0} Updated CurrentUser execution policy to RemoteSigned for {1}."
+    ps_policy_update_fail = "Could not update {0} execution policy. Run 'Set-ExecutionPolicy RemoteSigned -Scope CurrentUser' manually or use '{1}' (without -NoProfile)."
+    ps_policy_skipped  = "Skipped changing execution policy. Run 'Set-ExecutionPolicy RemoteSigned -Scope CurrentUser' later, or use '{0}' (without -NoProfile)."
 }
 
 # UTF-8 Base64 JSON table for Simplified Chinese messages (pure ASCII source).
-$zhStringsB64 = "eyJwcm9tcHRfaGRyIjoiU2VsZWN0IGxhbmd1YWdlIC8g6K+36YCJ5oup5a6J6KOF6K+t6KiAOiIsInByb21wdF9vcHQxIjoiICAxKSDnroDkvZPkuK3mlocgKHpoKSIsInByb21wdF9vcHQyIjoiICAyKSBFbmdsaXNoIChlbikiLCJwcm9tcHRfYXNrIjoi6K+36L6T5YWlIDEg5oiWIDIgWzFdIiwiaW52YWxpZF9sYW5nIjoi5peg5pWI55qE6K+t6KiA5Y+C5pWwIFwiezB9XCLvvIjmlK/mjIEgemggfCBlbiB8IGF1dG/vvInjgIIiLCJyZW1lZHkiOiLor7fov5DooYwgXCJraXNla2kgZGVwcyBpbnN0YWxsXCIg5oiW6YeN6LeR5a6J6KOF6ISa5pys77yI6KeBIGh0dHBzOi8va2lzZWtpdGVybS5kZXbvvInjgIIiLCJkb3dubG9hZGluZyI6IiAg4oaTIOS4i+i9vSB7MH0uLi4iLCJkb3dubG9hZGluZ19zdHJlYW0iOiIgIOS4i+i9veS4rSB7MH0gKHsxOk4xfSBNQi9zKSAgICIsInNoYV9vayI6InswfSBTSEEtMjU2IOagoemqjOmAmui/hyIsImluc3RhbGxlZF90byI6InswfSDlt7Llronoo4Xoh7MgezF9ICh7Mn0pIiwicmV1c2luZ19jb3JlIjoiezB9IOW3suS/neeVmeWuieijhemqjOivgei/h+eahCBLaXNla2kgezF977yI5peg5rOV6L+e5o6l5Y+R5biD5pyN5Yqh5Zmo77yJ44CCIiwiZGVwc193YXJuIjoi6YOo5YiG5L6d6LWW5pyq6IO95a6J6KOF44CCezB9IiwidXNpbmdfbWlycm9yIjoi5L2/55So6ZWc5YOPOiB7MH3vvIjlm57pgIA6IEdpdEh1Yu+8iSIsImluc3RhbGxpbmciOiLmraPlnKjlronoo4UgS2lzZWtpIFRlcm1pbmFsIHswfSAoezF9KS4uLiIsImRvd25sb2FkX2ZhaWxlZCI6IuaXoOazleS4i+i9vSBLaXNla2kgezB944CCIiwiYWRkZWRfcGF0aCI6InswfSDlt7LlsIYgezF9IOWKoOWFpeeUqOaItyBQQVRIIiwiZGVwc19lcnJvciI6IuS+nei1luWuieijheWHuumUmeOAgnswfSB7MX0iLCJvZmZsaW5lX2RlcHMiOiLml6Dms5Xov57mjqXlj5HluIPmnI3liqHlmajku6Xmo4Dmn6Xkvp3otZbjgIJ7MH0iLCJuZXh0X3N0ZXAiOiLkuIvkuIDmraXvvJrov5DooYwgXCJraXNla2kgaW5pdFwiIOWQr+WKqOS6pOS6kuW8j+WIneWni+WMluWQkeWvvOOAgiIsImRlcHNfcmVhZF9lcnIiOiLml6Dms5Xor7vlj5bog73lipvmuIXljZXvvIzlj6/ov5DooYwga2lzZWtpIGRlcHMg6YeN6K+V44CCIiwic2tpcF9mb250cyI6IuacrOasoeacquWuieijheWtl+S9k++8iOW3suaMiSAtU2tpcEZvbnRzIOi3s+i/h++8ieOAgiIsImludmFsaWRfY2hhbm5lbCI6IuaXoOaViOeahCAtQ2hhbm5lbCAvIEtJU0VLSV9DSEFOTkVMIOWPguaVsCBcInswfVwi77yI5pSv5oyBIHN0YWJsZSB8IGJldGHvvInjgIIiLCJ1c2luZ19jaGFubmVsIjoi5pu05paw5rig6YGTOiB7MH3vvIjpmo/ml7blj6/nlKggYGtpc2VraSB1cGRhdGUgY2hhbm5lbGAg5YiH5o2i77yJIiwidXNpbmdfY2hhbm5lbF9wcmVfZ2EiOiLmm7TmlrDmuKDpgZM6IHN0YWJsZe+8iOWwmuaXoOato+W8j+eJiO+8jOaaguWuieijhea1i+ivleeJiCB7MH3vvJvmraPlvI/niYjlj5HluIPlkI7oh6rliqjliIfmjaLvvIkifQ=="
+$zhStringsB64 = "eyJwcm9tcHRfaGRyIjoiU2VsZWN0IGxhbmd1YWdlIC8g6K+36YCJ5oup5a6J6KOF6K+t6KiAOiIsInByb21wdF9vcHQxIjoiICAxKSDnroDkvZPkuK3mlocgKHpoKSIsInByb21wdF9vcHQyIjoiICAyKSBFbmdsaXNoIChlbikiLCJwcm9tcHRfYXNrIjoi6K+36L6T5YWlIDEg5oiWIDIgWzFdIiwiaW52YWxpZF9sYW5nIjoi5peg5pWI55qE6K+t6KiA5Y+C5pWwIFwiezB9XCLvvIjmlK/mjIEgemggfCBlbiB8IGF1dG/vvInjgIIiLCJyZW1lZHkiOiLor7fov5DooYwgXCJraXNla2kgZGVwcyBpbnN0YWxsXCIg5oiW6YeN6LeR5a6J6KOF6ISa5pys77yI6KeBIGh0dHBzOi8va2lzZWtpdGVybS5kZXbvvInjgIIiLCJkb3dubG9hZGluZyI6IiAg4oaTIOS4i+i9vSB7MH0uLi4iLCJkb3dubG9hZGluZ19zdHJlYW0iOiIgIOS4i+i9veS4rSB7MH0gKHsxOk4xfSBNQi9zKSAgICIsInNoYV9vayI6InswfSBTSEEtMjU2IOagoemqjOmAmui/hyIsImluc3RhbGxlZF90byI6InswfSDlt7Llronoo4Xoh7MgezF9ICh7Mn0pIiwicmV1c2luZ19jb3JlIjoiezB9IOW3suS/neeVmeWuieijhemqjOivgei/h+eahCBLaXNla2kgezF977yI5peg5rOV6L+e5o6l5Y+R5biD5pyN5Yqh5Zmo77yJ44CCIiwiZGVwc193YXJuIjoi6YOo5YiG5L6d6LWW5pyq6IO95a6J6KOF44CCezB9IiwidXNpbmdfbWlycm9yIjoi5L2/55So6ZWc5YOPOiB7MH3vvIjlm57pgIA6IEdpdEh1Yu+8iSIsImluc3RhbGxpbmciOiLmraPlnKjlronoo4UgS2lzZWtpIFRlcm1pbmFsIHswfSAoezF9KS4uLiIsImRvd25sb2FkX2ZhaWxlZCI6IuaXoOazleS4i+i9vSBLaXNla2kgezB944CCIiwiYWRkZWRfcGF0aCI6InswfSDlt7LlsIYgezF9IOWKoOWFpeeUqOaItyBQQVRIIiwiZGVwc19lcnJvciI6IuS+nei1luWuieijheWHuumUmeOAgnswfSB7MX0iLCJvZmZsaW5lX2RlcHMiOiLml6Dms5Xov57mjqXlj5HluIPmnI3liqHlmajku6Xmo4Dmn6Xkvp3otZbjgIJ7MH0iLCJuZXh0X3N0ZXAiOiLkuIvkuIDmraXvvJrov5DooYwgXCJraXNla2kgaW5pdFwiIOWQr+WKqOS6pOS6kuW8j+WIneWni+WMluWQkeWvvOOAgiIsImRlcHNfcmVhZF9lcnIiOiLml6Dms5Xor7vlj5bog73lipvmuIXljZXvvIzlj6/ov5DooYwga2lzZWtpIGRlcHMg6YeN6K+V44CCIiwic2tpcF9mb250cyI6IuacrOasoeacquWuieijheWtl+S9k++8iOW3suaMiSAtU2tpcEZvbnRzIOi3s+i/h++8ieOAgiIsImludmFsaWRfY2hhbm5lbCI6IuaXoOaViOeahCAtQ2hhbm5lbCAvIEtJU0VLSV9DSEFOTkVMIOWPguaVsCBcInswfVwi77yI5pSv5oyBIHN0YWJsZSB8IGJldGHvvInjgIIiLCJ1c2luZ19jaGFubmVsIjoi5pu05paw5rig6YGTOiB7MH3vvIjpmo/ml7blj6/nlKggYGtpc2VraSB1cGRhdGUgY2hhbm5lbGAg5YiH5o2i77yJIiwidXNpbmdfY2hhbm5lbF9wcmVfZ2EiOiLmm7TmlrDmuKDpgZM6IHN0YWJsZe+8iOWwmuaXoOato+W8j+eJiO+8jOaaguWuieijhea1i+ivleeJiCB7MH3vvJvmraPlvI/niYjlj5HluIPlkI7oh6rliqjliIfmjaLvvIkiLCJwc19wb2xpY3lfd2FybiI6IuitpuWRiu+8mnswfSDlvZPliY3miafooYznrZbnlaXkuLogezF977yI5p2l5rqQ77yaezJ977yJ44CC5Y2z5L2/6L+Q6KGMIFwia2lzZWtpIGluaXRcIiDlhpnlhaXmoIforrDlnZfvvIzmlrDlvIAgUG93ZXJTaGVsbCDnqpflj6PkuZ/kuI3kvJrliqDovb0gUHJvZmlsZSDkuI4gZ2VuZXJhdGVkXFxlbnYucHMx44CCIiwicHNfcG9saWN5X2NtZCI6IiAg5bu66K6u77yI5LuF5b2T5YmN55So5oi355Sf5pWI77yM5peg6ZyA566h55CG5ZGY77yM5LiN5pS557O757uf562W55Wl77yJ77yaU2V0LUV4ZWN1dGlvblBvbGljeSBSZW1vdGVTaWduZWQgLVNjb3BlIEN1cnJlbnRVc2VyIiwicHNfcG9saWN5X2dwb193YXJuIjoi6K2m5ZGK77yaezB9IOaJp+ihjOetlueVpeiiq+e7hOetlueVpe+8iHsyfe+8iemUgeWumuS4uiB7MX3vvIxDdXJyZW50VXNlciDnrZbnlaXml6Dms5Xopobnm5bnu4TnrZbnlaXvvJvmlrDlvIDnqpflj6PkuI3kvJrliqDovb0gUHJvZmlsZSDkuI4gZ2VuZXJhdGVkXFxlbnYucHMx44CCIiwicHNfcG9saWN5X2J5cGFzcyI6IiAg6L+b56iL57qn6Kej5rOV77yI5LiN6KaB5YqgIC1Ob1Byb2ZpbGXvvIzlkKbliJnkuKrkurogUHJvZmlsZSDkuI3kvJrliqDovb3vvInvvJp7MH0iLCJwc19wb2xpY3lfbW90d193YXJuIjoi6K2m5ZGK77yaezB9IOaJp+ihjOetlueVpeS4uiBSZW1vdGVTaWduZWTvvIzkvYbku6XkuIvmlofku7bluKbmnInnvZHnu5zmoIforrDvvIhab25lLklkZW50aWZpZXIgLyBNT1RX77yJ77yM5paw5byA56qX5Y+j5Lya6KKr5oum5oiq77yaezF9IiwicHNfcG9saWN5X21vdHdfaGludCI6IiAg6L+Q6KGMIFwia2lzZWtpIGluaXRcIiDkvJroh6rliqjmuIXpmaTnvZHnu5zmoIforrDvvIzmiJbmiYvliqjmiafooYzvvJpVbmJsb2NrLUZpbGUgXCJ7MH1cIiIsInBzX3BvbGljeV9vdGhlcl9ub3RlIjoi5o+Q56S677yaezB9IOW9k+WJjeaJp+ihjOetlueVpeS4uiB7MX3vvIjmnaXmupDvvJp7Mn3vvInjgILlpoLkuZ/kvJrkvb/nlKggezN977yM5Y+v6L+Q6KGM77yaezR9IiwicHNfcG9saWN5X2FzayI6IueOsOWcqOaYr+WQpuS4uuW9k+WJjeeUqOaIt+aJp+ihjCBcIlNldC1FeGVjdXRpb25Qb2xpY3kgUmVtb3RlU2lnbmVkIC1TY29wZSBDdXJyZW50VXNlclwi77yIezB977yM5LuF5b2T5YmN55So5oi377yM5LiN5pS557O757uf562W55Wl77yM5peg6ZyA566h55CG5ZGY77yJ77yfW3kvTl0iLCJwc19wb2xpY3lfdXBkYXRlZCI6InswfSDlt7LkuLrlvZPliY3nlKjmiLflsIYgezF9IOaJp+ihjOetlueVpeiuvuS4uiBSZW1vdGVTaWduZWTjgIIiLCJwc19wb2xpY3lfdXBkYXRlX2ZhaWwiOiLml6Dms5Xmm7TmlrAgezB9IOaJp+ihjOetlueVpeOAguivt+aJi+WKqOi/kOihjCBcIlNldC1FeGVjdXRpb25Qb2xpY3kgUmVtb3RlU2lnbmVkIC1TY29wZSBDdXJyZW50VXNlclwi77yM5oiW5L2/55SoIFwiezF9XCLvvIjkuI3opoHliqAgLU5vUHJvZmlsZe+8ieOAgiIsInBzX3BvbGljeV9za2lwcGVkIjoi5bey6Lez6L+H5L+u5pS55omn6KGM562W55Wl44CC56iN5ZCO5Y+v5omL5Yqo6L+Q6KGMIFwiU2V0LUV4ZWN1dGlvblBvbGljeSBSZW1vdGVTaWduZWQgLVNjb3BlIEN1cnJlbnRVc2VyXCLvvIzmiJbkvb/nlKggXCJ7MH1cIu+8iOS4jeimgeWKoCAtTm9Qcm9maWxl77yJ44CCIn0="
 $zhStrings = $null
 try {
     $zhJson = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($zhStringsB64))
@@ -492,6 +503,226 @@ function Invoke-Stage2Deps {
     }
 }
 
+function Test-FileHasMotw([string]$Path) {
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+    try {
+        $lines = Get-Content -LiteralPath $Path -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue
+        foreach ($line in @($lines)) {
+            if ($line -match '(?i)^\s*ZoneId\s*=\s*(\d+)\s*$') {
+                if ([int]$Matches[1] -ge 3) { return $true }
+            }
+        }
+    } catch {}
+    return $false
+}
+
+function Resolve-PsPolicyState([string[]]$Lines) {
+    $scopes = @{
+        MachinePolicy = 'Undefined'
+        UserPolicy    = 'Undefined'
+        Process       = 'Undefined'
+        CurrentUser   = 'Undefined'
+        LocalMachine  = 'Undefined'
+    }
+    $reported = $null
+    $parsedAny = $false
+    foreach ($rawLine in @($Lines)) {
+        if ($null -eq $rawLine) { continue }
+        $line = $rawLine.Trim()
+        if (-not $line) { continue }
+        $k = $null
+        $v = $null
+        if ($line -match '^([A-Za-z]+)\s*=\s*([A-Za-z]+)$') {
+            $k = $Matches[1]
+            $v = $Matches[2]
+        } elseif ($line -match '^([A-Za-z]+)\s+([A-Za-z]+)$') {
+            $k = $Matches[1]
+            $v = $Matches[2]
+        } else {
+            continue
+        }
+        switch -Regex ($k.ToLowerInvariant()) {
+            '^machinepolicy$' { $scopes.MachinePolicy = $v; $parsedAny = $true }
+            '^userpolicy$'    { $scopes.UserPolicy = $v; $parsedAny = $true }
+            '^process$'       { $scopes.Process = $v; $parsedAny = $true }
+            '^currentuser$'   { $scopes.CurrentUser = $v; $parsedAny = $true }
+            '^localmachine$'  { $scopes.LocalMachine = $v; $parsedAny = $true }
+            '^effective$'     { $reported = $v; $parsedAny = $true }
+        }
+    }
+    if (-not $parsedAny) { return $null }
+
+    $effective = $null
+    $source = 'Default'
+    foreach ($scopeName in @('MachinePolicy', 'UserPolicy', 'CurrentUser', 'LocalMachine')) {
+        $val = $scopes[$scopeName]
+        if ($val -and ($val -ine 'Undefined')) {
+            $effective = $val
+            $source = $scopeName
+            break
+        }
+    }
+    if (-not $effective -or ($effective -ieq 'Default')) {
+        if ($reported -and ($reported -ine 'Undefined') -and ($reported -ine 'Default')) {
+            $effective = $reported
+        } else {
+            $effective = 'Restricted'
+        }
+    }
+    $blocksLocal = ($effective -ieq 'Restricted') -or ($effective -ieq 'AllSigned')
+    $isGpoLocked = $blocksLocal -and (($source -eq 'MachinePolicy') -or ($source -eq 'UserPolicy'))
+    $canFixCurrentUser = $blocksLocal -and (-not $isGpoLocked)
+    $blocksMotw = ($effective -ieq 'RemoteSigned')
+    return @{
+        Effective         = $effective
+        Scope             = $source
+        BlocksLocal       = $blocksLocal
+        IsGpoLocked       = $isGpoLocked
+        CanFixCurrentUser = $canFixCurrentUser
+        BlocksMotw        = $blocksMotw
+    }
+}
+
+function Get-PsCandidateFiles([string]$EditionId) {
+    $candidates = New-Object System.Collections.Generic.List[string]
+    if ($env:KISEKI_PWSH_PROFILE) {
+        $candidates.Add($env:KISEKI_PWSH_PROFILE)
+    } else {
+        $sub = if ($EditionId -eq 'pwsh') { 'PowerShell' } else { 'WindowsPowerShell' }
+        $docRoots = New-Object System.Collections.Generic.List[string]
+        try {
+            $myDocs = [Environment]::GetFolderPath('MyDocuments')
+            if ($myDocs) { $docRoots.Add($myDocs) }
+        } catch {}
+        if ($env:USERPROFILE) {
+            $fallbackDocs = Join-Path $env:USERPROFILE 'Documents'
+            if (-not $docRoots.Contains($fallbackDocs)) { $docRoots.Add($fallbackDocs) }
+        }
+        foreach ($root in $docRoots) {
+            $p = Join-Path (Join-Path $root $sub) 'Microsoft.PowerShell_profile.ps1'
+            if (-not $candidates.Contains($p)) { $candidates.Add($p) }
+        }
+    }
+    $kisekiHome = if ($env:KISEKI_HOME) { $env:KISEKI_HOME } elseif ($env:USERPROFILE) { Join-Path $env:USERPROFILE '.config\kiseki' } else { $null }
+    if ($kisekiHome) {
+        $envPs1 = Join-Path $kisekiHome 'generated\env.ps1'
+        if (-not $candidates.Contains($envPs1)) { $candidates.Add($envPs1) }
+    }
+    return @($candidates)
+}
+
+function Invoke-PsExecutionPolicyCheck {
+    $probeScript = '$env:PSExecutionPolicyPreference=$null; Get-ExecutionPolicy -List | ForEach-Object { "{0}={1}" -f $_.Scope, $_.ExecutionPolicy }; Write-Output ("Effective=" + (Get-ExecutionPolicy))'
+    $currentEdition = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh' } else { 'powershell' }
+    $editions = @(
+        @{ Id = 'powershell'; Exe = 'powershell.exe'; Display = 'Windows PowerShell 5.1 (powershell.exe)'; Bypass = 'powershell.exe -ExecutionPolicy Bypass'; ExplicitSet = 'powershell.exe -Command "Set-ExecutionPolicy RemoteSigned -Scope CurrentUser"' },
+        @{ Id = 'pwsh'; Exe = 'pwsh.exe'; Display = 'PowerShell 7 (pwsh.exe)'; Bypass = 'pwsh.exe -ExecutionPolicy Bypass'; ExplicitSet = 'pwsh.exe -Command "Set-ExecutionPolicy RemoteSigned -Scope CurrentUser"' }
+    )
+    $findings = @()
+    foreach ($ed in $editions) {
+        $cmd = Get-Command -Name $ed.Exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $cmd) { continue }
+        $lines = $null
+        try {
+            $lines = & $cmd.Source -NoLogo -NoProfile -NonInteractive -Command $probeScript 2>$null
+            if ($LASTEXITCODE -ne 0) { continue }
+        } catch {
+            continue
+        }
+        $state = Resolve-PsPolicyState @($lines)
+        if (-not $state) { continue }
+        $motwFiles = @()
+        if ($state.BlocksMotw) {
+            foreach ($file in (Get-PsCandidateFiles $ed.Id)) {
+                if (Test-FileHasMotw $file) { $motwFiles += $file }
+            }
+        }
+        $findings += @{
+            Id                = $ed.Id
+            Exe               = $ed.Exe
+            Binary            = $cmd.Source
+            Display           = $ed.Display
+            Bypass            = $ed.Bypass
+            ExplicitSet       = $ed.ExplicitSet
+            Effective         = $state.Effective
+            Scope             = $state.Scope
+            BlocksLocal       = $state.BlocksLocal
+            IsGpoLocked       = $state.IsGpoLocked
+            CanFixCurrentUser = $state.CanFixCurrentUser
+            MotwFiles         = $motwFiles
+            IsCurrent         = ($ed.Id -eq $currentEdition)
+            IsBlocked         = ($state.BlocksLocal -or ($motwFiles.Count -gt 0))
+        }
+    }
+    if ($findings.Count -eq 0) { return }
+
+    $currentFinding = $findings | Where-Object { $_.IsCurrent } | Select-Object -First 1
+    $currentBlocked = if ($currentFinding) { [bool]$currentFinding.IsBlocked } else { (@($findings | Where-Object { -not $_.IsBlocked }).Count -eq 0) }
+    $anyIssue = @($findings | Where-Object { $_.IsBlocked }).Count -gt 0
+    if (-not $anyIssue) { return }
+
+    Write-Host ""
+    foreach ($f in $findings) {
+        if (-not $f.IsBlocked) { continue }
+        if ($f.IsGpoLocked) {
+            Write-Host (Msg "ps_policy_gpo_warn" @($f.Display, $f.Effective, $f.Scope)) -ForegroundColor Yellow
+            Write-Host (Msg "ps_policy_bypass" @($f.Bypass)) -ForegroundColor DarkGray
+        } elseif ($f.CanFixCurrentUser) {
+            if (-not $currentBlocked -and (-not $f.IsCurrent)) {
+                Write-Host (Msg "ps_policy_other_note" @($f.Display, $f.Effective, $f.Scope, $f.Exe, $f.ExplicitSet)) -ForegroundColor DarkGray
+            } else {
+                Write-Host (Msg "ps_policy_warn" @($f.Display, $f.Effective, $f.Scope)) -ForegroundColor Yellow
+                Write-Host (Msg "ps_policy_cmd") -ForegroundColor Cyan
+            }
+        } elseif ($f.MotwFiles.Count -gt 0) {
+            Write-Host (Msg "ps_policy_motw_warn" @($f.Display, ($f.MotwFiles -join ', '))) -ForegroundColor Yellow
+            Write-Host (Msg "ps_policy_motw_hint" @($f.MotwFiles[0])) -ForegroundColor DarkGray
+        }
+    }
+
+    $promptTargets = @()
+    if ($currentFinding) {
+        if ($currentFinding.CanFixCurrentUser) {
+            $promptTargets += $currentFinding
+            foreach ($f in $findings) {
+                if ((-not $f.IsCurrent) -and $f.CanFixCurrentUser) { $promptTargets += $f }
+            }
+        }
+    } elseif (@($findings | Where-Object { -not $_.IsBlocked }).Count -eq 0) {
+        $promptTargets = @($findings | Where-Object { $_.CanFixCurrentUser })
+    }
+    if ($promptTargets.Count -eq 0) { return }
+
+    $interactive = (-not $env:CI) -and [Environment]::UserInteractive -and $(try { -not [Console]::IsInputRedirected } catch { $false })
+    if (-not $interactive) {
+        $bypasses = (@($promptTargets | ForEach-Object { $_.Bypass }) -join ' / ')
+        Write-Host (Msg "ps_policy_bypass" @($bypasses)) -ForegroundColor DarkGray
+        return
+    }
+
+    $exeList = (@($promptTargets | ForEach-Object { $_.Exe }) -join ', ')
+    $ans = Read-Host (Msg "ps_policy_ask" @($exeList))
+    $clean = ($ans + "").Trim().ToLowerInvariant()
+    if ($clean -ne 'y' -and $clean -ne 'yes') {
+        Write-Host (Msg "ps_policy_skipped" @($promptTargets[0].Bypass)) -ForegroundColor DarkGray
+        return
+    }
+
+    $setScript = '$env:PSExecutionPolicyPreference=$null; Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force'
+    foreach ($target in $promptTargets) {
+        try {
+            & $target.Binary -NoLogo -NoProfile -NonInteractive -Command $setScript 2>$null | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host (Msg "ps_policy_updated" @($okMark, $target.Display)) -ForegroundColor Green
+            } else {
+                Write-Warning (Msg "ps_policy_update_fail" @($target.Display, $target.Bypass))
+            }
+        } catch {
+            Write-Warning (Msg "ps_policy_update_fail" @($target.Display, $target.Bypass))
+        }
+    }
+}
+
 if ($Version) {
     if (-not $Version.StartsWith('v')) { $Version = "v$Version" }
     if ($Version -notmatch '^v[0-9A-Za-z.+-]+$') { throw "Invalid release tag: $Version" }
@@ -561,6 +792,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "kiseki deps exited with $LASTEXITCODE" }
     } catch { Write-Warning (Msg "deps_read_err") }
     if ($SkipFonts) { Write-Host (Msg "skip_fonts") }
+    try { Invoke-PsExecutionPolicyCheck } catch {}
     $global:LASTEXITCODE = 0
 } finally {
     Remove-Item -LiteralPath $tmpDir -Recurse -Force -ErrorAction SilentlyContinue

@@ -52,6 +52,23 @@ kiseki migrate --apply
 ### Does Kiseki override `ls`/`cat`/`cd` aliases, Vim keybindings, or uninstall Starship?
 **Never.** Kiseki v2 strictly manages the visual layer (colors, fonts, wallpapers, shaders, prompt appearance, Fastfetch, and command syntax highlighting). All alias overrides, keybinding changes, and `zoxide` hooks were removed. Existing Starship or Oh My Posh configs are explicitly protected during `kiseki init` (`palette-only` or `disabled`).
 
+### On Windows, why doesn't a new PowerShell window load Kiseki after install or `kiseki init`?
+Run `kiseki doctor` first to separate two distinct causes:
+1. **`kiseki init` has not been run yet**: the installer only provisions `kiseki.exe` and dependencies; it does not write the `# >>> kiseki >>>` marker block to `$PROFILE`. If `doctor` reports a missing marker block, run `kiseki init`.
+2. **PowerShell Execution Policy blocks `.ps1` scripts**: Windows PowerShell 5.1 defaults to `Restricted` (while PowerShell 7 is commonly `RemoteSigned`), which prevents new windows from running `Microsoft.PowerShell_profile.ps1` and `generated\env.ps1`. Check `Get-ExecutionPolicy -List` in both `powershell.exe` and `pwsh.exe`:
+   - **When not locked by Group Policy (recommended — `CurrentUser` only, no admin required, never touches `LocalMachine`)**:
+     ```powershell
+     Set-ExecutionPolicy RemoteSigned -Scope CurrentUser
+     ```
+   - **When Group Policy (`MachinePolicy` / `UserPolicy`) locks the policy to `Restricted` or `AllSigned`**, `CurrentUser` cannot override it. Use a process-level override instead (**do NOT add `-NoProfile`**, or your personal profile will not load):
+     ```powershell
+     powershell.exe -ExecutionPolicy Bypass
+     # or PowerShell 7:
+     pwsh.exe -ExecutionPolicy Bypass
+     ```
+   - **When policy is `RemoteSigned` and a copied/downloaded script carries Mark of the Web (`Zone.Identifier`)**: Kiseki automatically clears `Zone.Identifier` after writing your profile and `generated\env.ps1`. If a file is re-marked later, run `Unblock-File $PROFILE` or `kiseki doctor --fix`.
+   - Kiseki never changes machine-wide execution policy without consent and never modifies Windows Terminal's `commandline`.
+
 ### Fonts didn't change or Nerd Font icons render as boxes?
 1. Run `kiseki fonts status` to verify the active theme's fonts are installed locally.
 2. Run `kiseki fonts install theme` (or `kiseki fonts install all`) to download missing open-source fonts in parallel.

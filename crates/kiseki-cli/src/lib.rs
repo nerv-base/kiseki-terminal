@@ -7,6 +7,7 @@
 pub mod agent_switch;
 pub mod deps_install;
 pub mod help_i18n;
+pub mod powershell_policy;
 pub mod release_net;
 pub mod self_update;
 pub mod ui;
@@ -3674,6 +3675,25 @@ impl App {
         let (report, resolved) =
             self.apply_with_resolved(&loaded, state, profile, "init", None, true)?;
         let probes = self.probe_deps();
+        let pwsh_profiles: Vec<PathBuf> = self
+            .registry
+            .by_id("pwsh")
+            .and_then(|adapter| adapter.detect(self.env(), &self.platform).ok())
+            .map(|det| {
+                det.all_config_paths()
+                    .into_iter()
+                    .map(|(path, _)| path.to_path_buf())
+                    .collect()
+            })
+            .unwrap_or_default();
+        let env_ps1 = self
+            .paths
+            .generated(kiseki_compiler::artifact_names::ENV_PS1);
+        let ps_assessment = powershell_policy::PowerShellPolicyAssessment::assess(
+            &self.platform,
+            &pwsh_profiles,
+            &env_ps1,
+        );
         if self.json {
             self.emit_json(json!({
                 "choices": {
@@ -3685,6 +3705,7 @@ impl App {
                 },
                 "transaction": transaction_json(&report),
                 "deps": probes,
+                "powershellPolicy": ps_assessment.to_json(),
             }));
         } else {
             let on_path = self.platform.which("kiseki").is_some();
@@ -3698,8 +3719,26 @@ impl App {
                 on_path,
                 current_exe.as_deref(),
                 &probes,
+                ps_assessment.current_shell_is_blocked(),
             );
             self.print_adapter_hints(&report);
+            let allow_prompt = !args.non_interactive
+                && !self.dry_run
+                && !self.ui.quiet()
+                && std::io::stdin().is_terminal()
+                && std::io::stdout().is_terminal();
+            let stdin = std::io::stdin();
+            let mut stdin_lock = stdin.lock();
+            let mut stdout = std::io::stdout();
+            powershell_policy::report_and_maybe_fix_after_init(
+                &self.platform,
+                &ps_assessment,
+                &self.ui,
+                self.config.render_only,
+                allow_prompt,
+                &mut stdin_lock,
+                &mut stdout,
+            );
         }
         check_apply_results(&report, self.ui.lang())
     }
@@ -3780,6 +3819,36 @@ impl App {
                         self_update::WINDOWS_OLD_BINARY_NAME
                     ),
                 });
+            }
+            if self.platform.os() == kiseki_types::OsKind::Windows {
+                let mut ps1_candidates = vec![self
+                    .paths
+                    .generated(kiseki_compiler::artifact_names::ENV_PS1)];
+                if let Some(Ok(det)) = self
+                    .registry
+                    .by_id("pwsh")
+                    .map(|adapter| adapter.detect(self.env(), &self.platform))
+                {
+                    for (path, _) in det.all_config_paths() {
+                        ps1_candidates.push(path.to_path_buf());
+                    }
+                }
+                for ps1 in ps1_candidates {
+                    if self.platform.exists(&ps1)
+                        && self.platform.has_motw(&ps1)
+                        && matches!(self.platform.clear_motw(&ps1), Ok(true))
+                    {
+                        fixed.push(match lang {
+                            Lang::Zh => {
+                                format!("已清除 {} 的网络标记（Zone.Identifier）", ps1.display())
+                            }
+                            Lang::En => format!(
+                                "removed Mark of the Web (Zone.Identifier) from {}",
+                                ps1.display()
+                            ),
+                        });
+                    }
+                }
             }
             for note in fixed {
                 report.push(kiseki_tx::DoctorCheck::new(
