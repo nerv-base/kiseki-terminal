@@ -32,6 +32,8 @@ test('all curated data/fonts/*.yml entries pass strict schema and license valida
     'commit-mono-nf',
     'lxgw-wenkai-mono',
     'sarasa-term-sc',
+    'maple-mono-cn',
+    'openmono-nerd',
   ]) {
     const entry = byId.get(popId);
     assert.ok(entry, `missing popular font ${popId}`);

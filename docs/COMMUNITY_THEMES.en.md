@@ -231,7 +231,7 @@ See reference implementations in [themes/nerv-eva/shaders/live.glsl](../themes/n
 2. **No unlicensed artwork**: Never bundle commercial illustrations, anime screenshots, or third-party wallpapers without explicit permission.
 3. **Never bundle font binaries**: `.ttf` / `.otf` / `.woff2` files are disallowed in theme packs. Reference Font Catalog IDs in `tokens.json` (`typography.families`) — **`kiseki theme install` automatically downloads any missing catalog fonts out of the box**:
    - **Core 4** (preinstalled by default): `jetbrains-mono-nf`, `maple-mono-nf-cn`, `departure-mono-nf`, `fusion-pixel-12-zh`
-   - **Community On-Demand 12**: `fira-code-nf`, `caskaydia-cove-nf`, `hack-nf`, `meslo-lg-nf`, `iosevka-nf`, `victor-mono-nf`, `geist-mono-nf`, `monaspace-neon-nf`, `ubuntu-mono-nf`, `commit-mono-nf`, `lxgw-wenkai-mono`, `sarasa-term-sc`
+   - **Community On-Demand 14**: `fira-code-nf`, `caskaydia-cove-nf`, `hack-nf`, `meslo-lg-nf`, `iosevka-nf`, `victor-mono-nf`, `geist-mono-nf`, `monaspace-neon-nf`, `ubuntu-mono-nf`, `commit-mono-nf`, `lxgw-wenkai-mono`, `sarasa-term-sc`, `maple-mono-cn`, `openmono-nerd`
    - **Adding another open-source font**: If your theme uses an open-source font (`OFL-1.1`, `MIT`, `Apache-2.0`, `UFL-1.0`, or `BSD-3-Clause`) not yet in the catalog, simply add **`data/fonts/<font-id>.yml` in the same PR** to `nerv-base/kiseki-themes`. CI verifies the license, builds a trimmed font pack, and publishes it to `fonts/catalog.json` immediately after merge (no CLI release needed).
 
 ---

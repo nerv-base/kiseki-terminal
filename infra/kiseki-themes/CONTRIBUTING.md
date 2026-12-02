@@ -37,10 +37,10 @@ description:
 
 ## Using Open-Source Fonts in Your Theme / 主题字体收录指南
 
-Kiseki ships a curated catalog of **16 popular open-source fonts** out of the box (auto-installed on `kiseki theme install` — users never need to run a second command):
+Kiseki ships a curated catalog of **18 popular open-source fonts** out of the box (auto-installed on `kiseki theme install` — users never need to run a second command):
 
 - **Core 4**: `jetbrains-mono-nf`, `maple-mono-nf-cn`, `departure-mono-nf`, `fusion-pixel-12-zh`
-- **Community On-Demand 12**: `fira-code-nf`, `caskaydia-cove-nf`, `hack-nf`, `meslo-lg-nf`, `iosevka-nf`, `victor-mono-nf`, `geist-mono-nf`, `monaspace-neon-nf`, `ubuntu-mono-nf`, `commit-mono-nf`, `lxgw-wenkai-mono`, `sarasa-term-sc`
+- **Community On-Demand 14**: `fira-code-nf`, `caskaydia-cove-nf`, `hack-nf`, `meslo-lg-nf`, `iosevka-nf`, `victor-mono-nf`, `geist-mono-nf`, `monaspace-neon-nf`, `ubuntu-mono-nf`, `commit-mono-nf`, `lxgw-wenkai-mono`, `sarasa-term-sc`, `maple-mono-cn`, `openmono-nerd`
 
 ### Adding a New Open-Source Font in the Same PR
 

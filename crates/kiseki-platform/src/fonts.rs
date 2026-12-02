@@ -1043,6 +1043,8 @@ mod tests {
             "commit-mono-nf",
             "lxgw-wenkai-mono",
             "sarasa-term-sc",
+            "maple-mono-cn",
+            "openmono-nerd",
         ] {
             let entry = resolve_font_id(id).unwrap();
             assert!(!entry.core, "{id} should be on-demand non-core");
