@@ -390,7 +390,10 @@ fn version_and_help_are_available() {
     let sandbox = Sandbox::new();
     let output = sandbox.run_ok(&["--version"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("kiseki 2.0.0"), "{stdout}");
+    assert!(
+        stdout.contains(concat!("kiseki ", env!("CARGO_PKG_VERSION"))),
+        "{stdout}"
+    );
 
     let output = sandbox.run_ok(&["--lang", "zh", "--help"]);
     let stdout = String::from_utf8_lossy(&output.stdout);
