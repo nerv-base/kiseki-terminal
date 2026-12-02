@@ -1,5 +1,8 @@
 use super::*;
-use std::{fs, process::Command};
+use std::{
+    fs,
+    process::{Command, Stdio},
+};
 
 const CASES: &[(&str, bool)] = &[
     ("kimi", true),
@@ -195,11 +198,24 @@ fn check_wrappers(shell: ShellKind) {
         shell_command.args(flags).arg(filename);
         shell_command
     };
-    let output = command
+    command
         .current_dir(dir.path())
-        .env("KISEKI_CONFIG_DIR", dir.path())
-        .output()
-        .unwrap();
+        .env("KISEKI_CONFIG_DIR", dir.path());
+    let output = if native_pty && cfg!(target_os = "macos") {
+        // macOS `script(1)` forwards EOF (`^D\b\b`) into the PTY when stdin is
+        // `/dev/null` (as `Command::output()` configures). Keep an open pipe on
+        // stdin until `script` exits so the PTY output stays clean.
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let _stdin = child.stdin.take();
+        child.wait_with_output().unwrap()
+    } else {
+        command.output().unwrap()
+    };
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "{name}: {stderr}");
     let stdout = String::from_utf8(output.stdout).unwrap();
