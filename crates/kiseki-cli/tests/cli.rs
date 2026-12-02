@@ -3885,6 +3885,7 @@ fn agent_auto_switch_and_pi_hud_end_to_end() {
     assert!(!env_ps1_off.contains("function global:pi {"));
 }
 
+#[cfg(windows)]
 #[test]
 fn windows_init_unblocks_motw_and_remote_signed_powershell_loads_profile() {
     use std::ffi::OsString;
