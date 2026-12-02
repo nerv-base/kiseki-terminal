@@ -111,7 +111,7 @@ kiseki fonts install fira-code-nf    # 按目录 ID 单独安装
 ```
 
 - **默认 4 套核心精简字体**：`jetbrains-mono-nf`、`maple-mono-nf-cn`、`departure-mono-nf`、`fusion-pixel-12-zh`（CDN 镜像已做字重子集瘦身并附带 OFL 许可证，幂等凭证自动跳过重复下载）。
-- **12 套社区按需字体**：`fira-code-nf`、`caskaydia-cove-nf`、`hack-nf`、`meslo-lg-nf`、`iosevka-nf`、`victor-mono-nf`、`geist-mono-nf`、`monaspace-neon-nf`、`ubuntu-mono-nf`、`commit-mono-nf`、`lxgw-wenkai-mono`、`sarasa-term-sc`，并支持从远程 `fonts/catalog.json` 动态扩展。
+- **14 套社区按需字体**：`fira-code-nf`、`caskaydia-cove-nf`、`hack-nf`、`meslo-lg-nf`、`iosevka-nf`、`victor-mono-nf`、`geist-mono-nf`、`monaspace-neon-nf`、`ubuntu-mono-nf`、`commit-mono-nf`、`lxgw-wenkai-mono`、`sarasa-term-sc`、`maple-mono-cn`、`openmono-nerd`，并支持从远程 `fonts/catalog.json` 动态扩展。
 - **社区主题自动补齐字体**：运行 `kiseki theme install <id>`（或在 TUI 市场安装）时，Kiseki 会自动并行下载该主题声明的缺失目录字体（传入 `--no-fonts` 或设置 `KISEKI_AUTO_FONTS=0` 可跳过）。
 - **字体安装目录与平台说明**：macOS 为 `~/Library/Fonts`、Linux 为 `~/.local/share/fonts/kiseki`、Windows 为 `%LOCALAPPDATA%\Microsoft\Windows\Fonts`。Zsh 插件在系统缺失时会自动回退到 Kiseki 内置的 `vendor/share/zsh`；Linux musl ARM64 当前无上游 Fastfetch 预编译包，已有的系统版本仍可正常使用。
 

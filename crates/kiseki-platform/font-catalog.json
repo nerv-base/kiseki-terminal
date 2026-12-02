@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "generatedAt": "2026-11-28",
+  "generatedAt": "2026-12-03",
   "fonts": [
     {
       "id": "jetbrains-mono-nf",
@@ -319,6 +319,46 @@
       "download": {
         "url": "https://github.com/be5invis/Sarasa-Gothic/releases/download/v1.0.44/SarasaTermSC-TTF-1.0.44.7z",
         "fileName": "SarasaTermSC-TTF-1.0.44.7z",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "maple-mono-cn",
+      "displayName": "Maple Mono CN",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/subframe7536/maple-font/variable/OFL.txt",
+      "version": "7.9",
+      "core": false,
+      "filenamePattern": "^MapleMono-CN-(Regular|Medium|Bold|Italic)\\.ttf$",
+      "families": {
+        "macos": ["Maple Mono CN"],
+        "windows": ["Maple Mono CN"],
+        "linux": ["Maple Mono CN"]
+      },
+      "postScriptNames": ["MapleMono-CN-Regular"],
+      "download": {
+        "url": "https://github.com/subframe7536/maple-font/releases/download/v7.9/MapleMono-CN.zip",
+        "fileName": "MapleMono-CN.zip",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "id": "openmono-nerd",
+      "displayName": "OpenMono Nerd",
+      "license": "OFL-1.1",
+      "licenseUrl": "https://raw.githubusercontent.com/anomalyco/openmono/dev/OFL.txt",
+      "version": "1.001",
+      "core": false,
+      "filenamePattern": "^OpenMonoNerd-(Regular|Bold|Italic|BoldItalic)\\.ttf$",
+      "families": {
+        "macos": ["OpenMono Nerd"],
+        "windows": ["OpenMono Nerd"],
+        "linux": ["OpenMono Nerd"]
+      },
+      "postScriptNames": ["OpenMonoNerd-Regular"],
+      "download": {
+        "url": "https://github.com/anomalyco/openmono/releases/download/v1.001/OpenMonoNerd-1.001.zip",
+        "fileName": "OpenMonoNerd-1.001.zip",
         "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
       }
     }

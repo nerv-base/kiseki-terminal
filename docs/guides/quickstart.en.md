@@ -111,7 +111,7 @@ kiseki fonts install fira-code-nf    # specific catalog font ID
 ```
 
 - **4 Core Trimmed Families**: `jetbrains-mono-nf`, `maple-mono-nf-cn`, `departure-mono-nf`, `fusion-pixel-12-zh` (CDN packs are trimmed to faces used by Kiseki + OFL licenses, with idempotent receipts to skip already-installed fonts).
-- **12 Community On-Demand Families**: `fira-code-nf`, `caskaydia-cove-nf`, `hack-nf`, `meslo-lg-nf`, `iosevka-nf`, `victor-mono-nf`, `geist-mono-nf`, `monaspace-neon-nf`, `ubuntu-mono-nf`, `commit-mono-nf`, `lxgw-wenkai-mono`, `sarasa-term-sc` (plus dynamic extensions from remote `fonts/catalog.json`).
+- **14 Community On-Demand Families**: `fira-code-nf`, `caskaydia-cove-nf`, `hack-nf`, `meslo-lg-nf`, `iosevka-nf`, `victor-mono-nf`, `geist-mono-nf`, `monaspace-neon-nf`, `ubuntu-mono-nf`, `commit-mono-nf`, `lxgw-wenkai-mono`, `sarasa-term-sc`, `maple-mono-cn`, `openmono-nerd` (plus dynamic extensions from remote `fonts/catalog.json`).
 - **Auto-Font Install for Community Themes**: running `kiseki theme install <id>` (or installing from the TUI Gallery) automatically downloads any missing catalog fonts declared by the theme (opt out with `--no-fonts` or `KISEKI_AUTO_FONTS=0`).
 - **Install Paths & Platform Notes**: fonts install to `~/Library/Fonts` (macOS), `~/.local/share/fonts/kiseki` (Linux), and `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (Windows). Kiseki also ships vendored Zsh plugins under `vendor/share/zsh` as a fallback when system plugins are absent. Upstream Fastfetch does not currently publish a Linux musl ARM64 binary; an existing system binary continues to work.
 

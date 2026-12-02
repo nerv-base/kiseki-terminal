@@ -1,0 +1,15 @@
+id: openmono-nerd
+displayName: "OpenMono Nerd"
+license: OFL-1.1
+licenseUrl: https://raw.githubusercontent.com/anomalyco/openmono/dev/OFL.txt
+upstreamRepo: anomalyco/openmono
+version: "1.001"
+tag: v1.001
+core: false
+assetPattern: "^OpenMonoNerd-1\\.001\\.zip$"
+filenamePattern: "^OpenMonoNerd-(Regular|Bold|Italic|BoldItalic)\\.ttf$"
+families:
+  macos: ["OpenMono Nerd"]
+  windows: ["OpenMono Nerd"]
+  linux: ["OpenMono Nerd"]
+postScriptNames: ["OpenMonoNerd-Regular"]

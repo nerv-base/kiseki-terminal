@@ -1654,7 +1654,7 @@ fn trimmed_font_pack_preferred_over_full_upstream_and_auto_installs_for_communit
     assert!(ok_no_fonts);
     assert!(no_fonts_rep["autoFonts"].is_null());
 
-    // E) `kiseki fonts list --refresh --json` exposes both embedded 16 fonts AND remote `fantasque-sans-nf`.
+    // E) `kiseki fonts list --refresh --json` exposes both embedded 18 fonts AND remote `fantasque-sans-nf`.
     let (ok_list, list_rep) = env.run_json(
         &["fonts", "list", "--refresh", "--json"],
         &[("KISEKI_DL_BASE", &server.base_url)],

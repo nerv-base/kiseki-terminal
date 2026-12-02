@@ -350,8 +350,8 @@ export const DocsHub: FC<DocsHubProps> = ({
                       lang={lang}
                       code={
                         isZh
-                          ? `kiseki deps               # 查看外部工具来源与主题能力\nkiseki deps install       # 8 路并发 + 8 MiB 分片安装 OMP、Fastfetch、bat、fzf、zoxide 与 4 套核心字体\nkiseki fonts status       # 检查本机字体就绪状态\nkiseki fonts list         # 浏览 4 套核心 + 12 套社区开源字体目录\nkiseki fonts install theme`
-                          : `kiseki deps               # Inspect external tool sources & theme capabilities\nkiseki deps install       # 8-way parallel + 8 MiB multi-Range install (OMP, Fastfetch, bat, fzf, zoxide & 4 core fonts)\nkiseki fonts status       # Check local font availability\nkiseki fonts list         # Browse 4 core + 12 community open-source fonts\nkiseki fonts install theme`
+                          ? `kiseki deps               # 查看外部工具来源与主题能力\nkiseki deps install       # 8 路并发 + 8 MiB 分片安装 OMP、Fastfetch、bat、fzf、zoxide 与 4 套核心字体\nkiseki fonts status       # 检查本机字体就绪状态\nkiseki fonts list         # 浏览 4 套核心 + 14 套社区开源字体目录\nkiseki fonts install theme`
+                          : `kiseki deps               # Inspect external tool sources & theme capabilities\nkiseki deps install       # 8-way parallel + 8 MiB multi-Range install (OMP, Fastfetch, bat, fzf, zoxide & 4 core fonts)\nkiseki fonts status       # Check local font availability\nkiseki fonts list         # Browse 4 core + 14 community open-source fonts\nkiseki fonts install theme`
                       }
                     />
                     <p className="text-sm leading-relaxed m-0" style={{ color: 'var(--k-text-secondary)' }}>

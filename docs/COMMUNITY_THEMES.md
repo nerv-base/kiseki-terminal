@@ -232,7 +232,7 @@ Kiseki 用同一套语义色生成终端色板，以及 OpenCode、Claude Code�
 2. **禁止侵权素材**：严禁在主题包中打包未经授权的商用插画、动漫截图或无明确许可的第三方壁纸。
 3. **严禁在主题包中塞入字体文件**：`.ttf` / `.otf` / `.woff2` 不在主题包允许扩展名之列。请在 `tokens.json` 的 `typography.families` 中引用 Font Catalog ID（或字面字体名 + 目录兜底），**用户执行 `kiseki theme install` 时会自动并行补齐缺失的目录字体，开箱即用**：
    - **核心 4 套**（随安装器默认预装）：`jetbrains-mono-nf`、`maple-mono-nf-cn`、`departure-mono-nf`、`fusion-pixel-12-zh`
-   - **社区高频按需 12 套**：`fira-code-nf`、`caskaydia-cove-nf`、`hack-nf`、`meslo-lg-nf`、`iosevka-nf`、`victor-mono-nf`、`geist-mono-nf`、`monaspace-neon-nf`、`ubuntu-mono-nf`、`commit-mono-nf`、`lxgw-wenkai-mono`、`sarasa-term-sc`
+   - **社区高频按需 14 套**：`fira-code-nf`、`caskaydia-cove-nf`、`hack-nf`、`meslo-lg-nf`、`iosevka-nf`、`victor-mono-nf`、`geist-mono-nf`、`monaspace-neon-nf`、`ubuntu-mono-nf`、`commit-mono-nf`、`lxgw-wenkai-mono`、`sarasa-term-sc`、`maple-mono-cn`、`openmono-nerd`
    - **收录其他开源字体**：如果你的主题使用了上述列表之外的开源字体（允许 `OFL-1.1` / `MIT` / `Apache-2.0` / `UFL-1.0` / `BSD-3-Clause`），只需在向 `nerv-base/kiseki-themes` 提交主题 PR 时，**在同一个 PR 中顺便新增 `data/fonts/<font-id>.yml`**；CI 门禁会自动校验许可证、裁剪精简字重包并发布至远程 `fonts/catalog.json`，合并后无需等待 CLI 发版即可自动下载生效。
 
 ---
