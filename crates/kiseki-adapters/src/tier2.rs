@@ -3890,7 +3890,11 @@ mod agent_tests {
         let dir = tempfile::tempdir().unwrap();
         let platform = MockPlatform::new(dir.path());
         platform.set_env("HOME", dir.path().to_str().unwrap());
-        let settings = dir.path().join(".codex/config.toml");
+        // Chained `join` per component: the adapter builds this path the same
+        // way, and `Path` equality is component-wise while `display()` is not,
+        // so a single `.codex/config.toml` argument would produce a
+        // mixed-separator string on Windows and never match the marker note.
+        let settings = dir.path().join(".codex").join("config.toml");
         std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
         // An inline `tui` table cannot be rewritten by the line-based TOML
         // patch: appending a `[tui]` header would produce a document that no
@@ -4140,7 +4144,11 @@ mod agent_tests {
         let platform = MockPlatform::new(dir.path());
         platform.set_env("HOME", dir.path().to_str().unwrap());
         let env = EnvContext::default();
-        let crushrc = dir.path().join(".config/crush/crushrc");
+        // Chained `join` per component so `display()` matches the path the
+        // adapter builds (`xdg_config_home().join("crush").join("crushrc")`);
+        // a single `.config/crush/crushrc` argument would keep the forward
+        // slashes on Windows and the note would never contain this string.
+        let crushrc = dir.path().join(".config").join("crush").join("crushrc");
         let before = CrushAdapter.detect(&env, &platform).unwrap();
         assert!(!before
             .notes
