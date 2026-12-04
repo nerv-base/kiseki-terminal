@@ -592,6 +592,14 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         tier2::render_gemini_cli(agent_theme),
     )?;
     artifacts.insert(
+        artifact::names::AGENTS_QWEN_CODE_JSON,
+        tier2::render_qwen_code(agent_theme),
+    )?;
+    artifacts.insert(
+        artifact::names::AGENTS_QODER_JSON,
+        tier2::render_qoder(agent_theme),
+    )?;
+    artifacts.insert(
         artifact::names::AGENTS_CRUSH_JSON,
         tier2::render_crush(agent_theme),
     )?;

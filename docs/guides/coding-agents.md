@@ -10,32 +10,38 @@ Kiseki v2 落地了完整的 **双槽位 + 多 Agent 原生编译** 架构（[RF
 
 ## 1. 支持的 Coding Agent
 
+Kiseki 目前适配 **13 个 Coding Agent**：11 个走 **Tier 2 原生主题产物**，2 个（`agy`、`copilot`）走 **Tier 3 终端色板透传**。
+
 | Coding Agent | Adapter ID | 产物路径（`generated/`） | 宿主落盘路径 / 集成机制 | 启用方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Claude Code** | `claude-code` | `agents/claude-code.json` | `~/.claude/themes/kiseki.json`（原生热重载） | 在 Claude Code 内执行 `/theme` 选择 `Kiseki` |
-| **OpenCode** | `opencode` | `agents/opencode.json` | `~/.config/opencode/themes/kiseki.json` | 在 OpenCode 设置中选择 `kiseki` |
-| **Codex CLI** | `codex` | `agents/codex.tmTheme` | `~/.codex/themes/kiseki.tmTheme`（尊重 `$CODEX_HOME`） | 在 Codex CLI 执行 `/theme` 选 `kiseki`（或在 `config.toml` 设 `[tui] theme = "kiseki"`） |
-| **Pi Coding Agent** | `pi` | `agents/pi.json` | `~/.pi/agent/themes/kiseki.json`（尊重 `$PI_CODING_AGENT_DIR`，原生热重载） | 在 Pi 内打开 `/settings` → Theme 选择 `kiseki`（或 `pi --use-theme kiseki`） |
-| **Gemini CLI** | `gemini-cli` | `agents/gemini-cli.json` | 无损 JSONC CST 补丁 `~/.gemini/settings.json`（写入 `ui.customThemes.Kiseki`） | 自动设置 `ui.theme = "Kiseki"`，完整保留原注释与其他配置 |
-| **Charm Crush** | `crush` | `agents/crush.json` | `~/.config/crush/themes/kiseki.json` | 在 Crush 主题设置中选择 `kiseki` |
+| **Claude Code** | `claude-code` | `agents/claude-code.json` | `$CLAUDE_CONFIG_DIR/themes/kiseki.json`（默认 `~/.claude/themes/`） | **自动**写 `settings.json` 的 `theme = "custom:kiseki"`；也可 `/theme` 选 `Kiseki` |
+| **OpenCode** | `opencode` | `agents/opencode.json` | `<config>/themes/kiseki.json`（`$OPENCODE_CONFIG_DIR` / `$XDG_CONFIG_HOME/opencode` / `~/.config/opencode`） | **自动**写 `tui.json` 的 `theme = "kiseki"`；也可 `/themes` |
+| **Codex CLI** | `codex` | `agents/codex.tmTheme` | `$CODEX_HOME/themes/kiseki.tmTheme`（默认 `~/.codex/themes/`） | **自动**写 `config.toml` 的 `[tui] theme = "kiseki"`；也可 `/theme` |
+| **Pi Coding Agent** | `pi` | `agents/pi.json` | `<agent-dir>/themes/kiseki.json`（`$PI_CODING_AGENT_DIR` / `~/.pi/agent`） | **自动**写 `settings.json` 的 `theme = "kiseki"`；也可 `pi --use-theme kiseki` |
+| **Gemini CLI** | `gemini-cli` | `agents/gemini-cli.json` | 无损 JSONC CST 补丁 `~/.gemini/settings.json` 的 `ui.customThemes.Kiseki` | **自动**设 `ui.theme = "Kiseki"`，完整保留原注释与其他配置 |
+| **Qwen Code** | `qwen-code` | `agents/qwen-code.json` | 无损补丁 `~/.qwen/settings.json` 的 `ui.customThemes.Kiseki` | **自动**设 `ui.theme = "Kiseki"` |
+| **Qoder CLI** | `qoder` | `agents/qoder.json` | 无损补丁 `$QODER_CONFIG_DIR/settings.json`（默认 `~/.qoder/`）的 `ui.customThemes.Kiseki` | **自动**设 `ui.theme = "Kiseki"` |
+| **Charm Crush** | `crush` | `agents/crush.json` | `$CRUSH_GLOBAL_CONFIG/themes/kiseki.json`（默认 `~/.config/crush/themes/`） | **自动**写 `crush.json` 的 `options.tui.active_theme = "kiseki"` |
+| **Kimi Code** | `kimi` | `agents/kimi.json` | `$KIMI_CODE_HOME/themes/kiseki.json`（默认 `~/.kimi-code/`） | **自动**写 `tui.toml` 的 `theme = "kiseki"`；**无热重载**，需 `/reload-tui` |
+| **MiniMax Code** | `minimax-code` | `agents/minimax-code.json` | `<data-dir>/tui/themes/kiseki.json`（`$MINIMAX_DATA_DIR` / `$MAVIS_DATA_DIR` / `~/.minimax`） | **自动**写 `tui/tui-settings.json` 的 `theme = "kiseki"` |
+| **StepCode** | `stepcode` | `agents/stepcode.json` | `$STEP_CODING_AGENT_DIR/themes/kiseki.json`（默认 `~/.stepcode/agent/`） | **自动**写 `settings.json` 的 `theme = "kiseki"`；也可 `step --use-theme kiseki` |
 | **Antigravity CLI (`agy`)** | `agy` | 终端色板 / `Kiseki Agent` Profile | Tier 3 终端色板透传（探测 `~/.gemini/antigravity-cli/settings.json`，绝不擅改） | 设为 `"colorScheme": "terminal"` 即可继承 Kiseki 色板与 Shader |
-| **Qoder CLI** | `qoder` | 终端色板 | 探测 `qoder` 或 `qodercli` | 在 `/theme` 中选择 `ANSI` |
-| **Qwen Code** | `qwen-code` | 终端色板 | 探测 `qwen` | 在 `/theme` 中选择 `ANSI` |
-| **GitHub Copilot CLI** | `copilot` | 终端色板 | 探测 `copilot` | 使用 `/theme default`，部分界面颜色由 Copilot 主题指定 |
-| **Kimi Code** | `kimi` | `agents/kimi.json` | `~/.kimi-code/themes/kiseki.json`，支持 `$KIMI_CODE_HOME` | 运行 `kimi`，在 `/theme` 的 Custom 分组中选择 `kiseki` |
-| **MiniMax Code** | `minimax-code` | `agents/minimax-code.json` | `~/.minimax/tui/themes/kiseki.json`，支持 `$MINIMAX_DATA_DIR` | 运行 `mcode`，在 `/theme` 中选择 `kiseki` |
-| **StepCode** | `stepcode` | `agents/stepcode.json` | `~/.stepcode/agent/themes/kiseki.json`，支持 `$STEP_CODING_AGENT_DIR` | 运行 `step --use-theme kiseki`，或在 `/settings` 中选择主题 |
-| **ZCode CLI** | `zcode` | 终端色板 | 探测 `zcode` 命令 | 运行 `zcode` 或 `zcode tui` 切换宿主配色。应用内颜色由 ZCode 主题控制 |
+| **GitHub Copilot CLI** | `copilot` | 终端色板 | Tier 3 终端色板透传 | 使用 `/theme default` |
 
-在 `kiseki agent targets` 中勾选要使用的工具，再用 `kiseki use <theme-id> --target agent` 指定 Agent 主题。运行 `kiseki agent switch on` 后，在已加载 Kiseki 的交互终端启动这些 CLI 会切换配色，退出时恢复。脚本使用的 `kimi -p`、`mcode exec`、`step -p` 和 `zcode -p` 直接执行。各 CLI 自行管理模型、上下文和按键设置。
+> **自动激活**只在你在 `kiseki agent targets` 里勾选了该 Agent、且宿主配置文件可写时生效；否则 Kiseki 会降级为「只生成产物」并提示你手动设置。所有写入都经过 `kiseki-tx` 事务日志，取消勾选、`kiseki rollback` 或 `kiseki uninstall` 都会把激活键与补丁块一并还原——**只会删掉 Kiseki 自己写下的值**，你后来改过的值不会被覆盖。
 
-macOS 和 Linux 均可在 Zsh、Bash 或 Fish 中使用这四个 CLI。表中的 `~` 表示当前用户的主目录。StepCode 的标准命令路径是 `~/.stepcode/bin/step`；如果同机安装了 Smallstep，Shell 会按 `PATH` 的顺序启动相应程序，只有 StepCode 触发主题切换。ZCode 需要提供 `zcode tui` 的 CLI 安装。
+**关于上游能力的实测结论**
+
+- `agy` 与 `copilot` 确实**没有任何自定义主题入口**（`agy` 的 `colorScheme` 只有 8 个内置枚举；`copilot` 的 `theme` 是闭合枚举），因此 Tier 3 透传已是上限。
+- **ZCode CLI 已从 Kiseki 移除**：它的 TUI 主题是全硬编码 hex，没有主题文件加载器、没有 `themes` 目录、也没有任何自定义主题代码，只按终端调色板亮度推断明暗。原先把它列为「16 色透传 Agent」属于能力夸大。
+
+在 `kiseki agent targets` 中勾选要使用的工具，再用 `kiseki use <theme-id> --target agent` 指定 Agent 主题。运行 `kiseki agent switch on` 后，在已加载 Kiseki 的交互终端启动这些 CLI 会切换配色，退出时恢复。脚本使用的 `kimi -p`、`mcode exec`、`step -p` 直接执行。各 CLI 自行管理模型、上下文和按键设置。
+
+macOS 和 Linux 均可在 Zsh、Bash 或 Fish 中使用这些 CLI。表中的 `~` 表示当前用户的主目录。StepCode 的标准命令路径是 `~/.stepcode/bin/step`；如果同机安装了 Smallstep，Shell 会按 `PATH` 的顺序启动相应程序，只有 StepCode 触发主题切换。
 
 **Qoder 上下文窗口**　登录后输入 `/context-window` 调整窗口大小，`/context` 查看用量。在 `/model` 中，支持多个窗口档位的模型可用空格选中上下文列，再按 `←` / `→` 切换。自定义模型可能只提供一个档位。支持 400K 的模型也可用 `qoder --context-window 400000` 为本次会话指定窗口。[Qoder 模型与上下文窗口说明](https://docs.qoder.com/zh/cli/model)
 
-实测 Qoder 1.1.102 通过 Magpie 使用 DeepSeek-V4.1-Flash 时，直接启动和经过 Kiseki 启动都只显示 1,048,576 tokens。在 `/context-window --session-only` 中，左右键能改变 Thinking Effort，但 Context Window 只有一个值。直接启动加上 `--context-window 400000` 后，`/context` 仍显示 1,048,576。
-
-> 所有 Drop-in 写入均经过 `kiseki-tx` 事务日志管理；当你取消勾选某个 Agent 或执行 `kiseki rollback` / `kiseki uninstall` 时，Kiseki 会干净清理对应的 `kiseki.*` 文件或补丁块。
+> 所有 Drop-in 写入与设置补丁均经过 `kiseki-tx` 事务日志管理；当你取消勾选某个 Agent 或执行 `kiseki rollback` / `kiseki uninstall` 时，Kiseki 会干净清理对应的 `kiseki.*` 文件、补丁块与激活键。
 
 ---
 
@@ -118,13 +124,22 @@ kiseki agent surface solid
 kiseki use nerv-eva --target agent --surface transparent
 ```
 
-各 Agent 在 `transparent` 模式下的技术表现：
-- **Pi Coding Agent**：背景槽位输出 `""`，原生全透底支持度最佳。
-- **OpenCode**：背景相关字段输出 `"none"`，主画布透出壁纸与 Shader。
-- **Claude Code**：优先切换 `base: "dark-ansi"` / `"light-ansi"` 让主画布透底（局部内建气泡受上游限制仍为实心块）。
-- **Gemini CLI**：输出 `"Background": "none"`。
-- **Codex CLI**：`.tmTheme` 省略强制画布背景，依赖宿主终端调色板。
-- **Antigravity CLI (`agy`)**：在配置里设 `"colorScheme": "terminal"` 即可完整继承终端画布、壁纸与动态 Shader。
+各 Agent 在 `transparent` 模式下的技术表现（均按上游实测行为实现）：
+
+| Agent | 透底机制 | 备注 |
+| :--- | :--- | :--- |
+| **Pi / StepCode** | 5 个背景槽位输出 `""`（上游文档化的「终端默认色」） | 透底支持度最佳；StepCode 还需 `codeInlineBg: ""` |
+| **OpenCode** | 9 个背景类键输出 `"none"`（与 `"transparent"` 完全等价） | `selectedListItemText` 与所有前景色保持实色 |
+| **Claude Code** | `base` 切到 `dark-ansi` / `light-ansi` | 上游**没有任何 alpha 或 `none` 值**，ANSI preset 是唯一透底手段；局部气泡仍为实心块 |
+| **Codex CLI** | `.tmTheme` 全局 `settings` 省略 `background` | 上游根本不读 `settings.background`，画布永远是终端背景；syntect 支持 `#rrggbbaa` alpha |
+| **Gemini CLI** | 只靠适配器写 `ui.useBackgroundColor = false` | 主题文件**始终输出实色 hex** `Background`（上游的 `resolveColor` 不认 `none`/`transparent`，写了会被忽略）；上游还会用半行字符给输入框与消息气泡刷实心底，必须关掉这个开关 |
+| **Qwen Code** | 只靠适配器写 `ui.useBackgroundColor = false` | 与 Gemini 同源，主题同样始终输出实色 hex；上游在终端背景可知时还会用真实终端背景覆盖 `Background` 并派生 `DarkGray` / `InputBackground` / `MessageBackground` / `FocusBackground` |
+| **Qoder CLI** | 无需额外处理 | 上游发现主题背景与终端一致时，会自动用真实终端背景覆盖并派生 `DarkGray` / `InputBackground` / `MessageBackground` / `FocusBackground` |
+| **Charm Crush** | 适配器写 `options.tui.transparent = true` | 主题文件里 `"none"` / `"transparent"` 是**非法颜色**，会让整个主题被拒并回落默认；透底只能靠这个全局开关 |
+| **Kimi Code** | 天然透底 | 上游 19 个 token 里**没有任何背景槽位**，也没有 `""` 形式，所以一直是透底的（但背景也不可调） |
+| **MiniMax Code** | **不支持** | 已安装版本里 `""` 是 falsy，会静默回退到 appearance 默认色，因此 Kiseki 始终输出实色 |
+| **Antigravity CLI (`agy`)** | `"colorScheme": "terminal"` | 完整继承终端画布、壁纸与动态 Shader |
+| **GitHub Copilot CLI** | `/theme default` | 非 `github` 家族从查询到的终端颜色派生 |
 
 ---
 
@@ -173,3 +188,82 @@ kiseki theme install ./tokyo-agent && kiseki use tokyo-agent
 kiseki gallery search --category agent
 kiseki gallery search --tuned-for claude-code
 ```
+
+---
+
+## 7. 主题作者：如何对单个 Agent 做深度定制
+
+Kiseki 的语义层（`palette` / `syntax` / `diff` / `markdown` / `agent` / `ui`）会自动推导出每个 Agent 的全部配色。但如果你只想改**某一家** Agent 的某个具体槽位，可以在主题包的 `tokens.json` 里用 `overrides.<agent>` 精确覆写——不用 fork 整个主题。
+
+### 7.1 可用的覆写段
+
+| `overrides` 段 | 覆盖的 Agent | 键数 | 典型用途 |
+| :--- | :--- | :--- | :--- |
+| `claudeCode` | Claude Code | `base` + 41 色 | 逐个 override token（含 `*Shimmer` 动画色、面板背景、`rate_limit_*`） |
+| `opencode` | OpenCode | 6 | `backgroundMenu`、`borderSubtle`、`selectedListItemText`、`thinkingOpacity`、Diff 行号背景 |
+| `codex` | Codex CLI | 10 | `accent`（→ `codex.accent`）、Diff 行背景、内联代码背景、6 个 Markdown 角色 |
+| `pi` | Pi | 3 | `customMessageBg`、`customMessageLabel`、`thinkingBorder` |
+| `stepcode` | StepCode | 2 | `codeInlineBg`、`mdTableHeader`（Pi 之外的两个键） |
+| `gemini` | Gemini CLI | 6 | `textResponse`、`borderDefault`、`uiSymbol`、`uiActive`、`uiFocus`、`gradient` |
+| `qwenCode` | Qwen Code | 1 | `diffModified`（Gemini 之外的一个键） |
+| `qoder` | Qoder CLI | 25 | 扁平键 + 嵌套语义叶（`textSecondary`、`borderFocused`、`status*`） |
+| `crush` | Charm Crush | 31 | `base`（继承哪个内置主题）+ 语义层推不出的 30 个 palette 键 |
+| `kimi` | Kimi Code | 19 | 全部 19 个 token |
+| `minimaxCode` | MiniMax Code | 14 + 13 | `description` + 品牌色 + 13 个 syntax hue |
+
+例：只把 Claude Code 的思考态与 OpenCode 的菜单底色改成自定义值：
+
+```json
+{
+  "overrides": {
+    "claudeCode": {
+      "permission": "#FFB454",
+      "permissionShimmer": "#FFD08A",
+      "rate_limit_fill": "#7AA2F7"
+    },
+    "opencode": {
+      "backgroundMenu": "#1A1420",
+      "thinkingOpacity": 0.45
+    }
+  }
+}
+```
+
+### 7.2 逃生口：`overrides.passthrough`
+
+上游每次发版都可能加新 token。为了让你不必等 Kiseki 跟进，`overrides.passthrough` 允许按 Agent 名字**原样合并**到产物里（`null` 表示删除该键）：
+
+```json
+{
+  "overrides": {
+    "passthrough": {
+      "claude-code": { "overrides": { "effortUltra": "#FF5A52" } },
+      "opencode": { "theme": { "backgroundMenu": "#1A1420" } },
+      "crush": { "bg_base": "#0B090A", "experimentalKey": "#FFFFFF" }
+    }
+  }
+}
+```
+
+passthrough 在所有类型化覆写**之后**生效，所以它优先级最高。安全约束：只允许 `claude-code` / `opencode` / `codex` / `pi` / `stepcode` / `gemini-cli` / `qwen-code` / `qoder` / `crush` / `kimi` / `minimax-code` 这 11 个键；值必须是 JSON 对象；`codex` 的 passthrough 会逐条校验 scope 语法、颜色（3/6/8 位 hex）与 `fontStyle`（`bold` / `underline` / `italic` / `normal`），非法条目直接丢弃——因为 syntect 遇到一个坏值就会让整个主题加载失败、Codex 静默回落到默认主题。
+
+### 7.3 仍然存在的硬边界
+
+- **主题包不能自带 Agent 主题文件**：安装器只接受 `png` / `jpg` / `jpeg` / `webp` 四种资源扩展名，Agent 产物 100% 由编译器生成（ADR-012 零代码执行）。
+- **类型化覆写段是白名单**：`tokens.json` 的每个 struct 都是 `deny_unknown_fields`，写错键名会在校验期直接报错，而不是静默忽略。
+- **未文档化的上游 token 不在类型化段里**：例如 Claude Code 的 9 个未文档化 token、14 个 `rainbow_*` 与 8 个 `*_FOR_SUBAGENTS_ONLY` 只能通过 `passthrough` 使用。
+
+## 8. 上游能力实测结论
+
+以下结论来自对已安装二进制的实测（`strings -a` 读原生二进制、真实 pty 会话、`ajv` 对上游 schema 校验、以及用 Codex 同版本 `syntect 5.3.0` 加载真实产物），不是文档推断。
+
+| 主题 | 结论 |
+| :--- | :--- |
+| **Claude Code** | 值校验器只接受 `rgb(r,g,b)` / `#rrggbb` / `#rgb` / `ansi256(N)` / `ansi:<name>`，**没有任何 alpha**；`secondaryText` 与 `thinking` 两个键在上游不存在（0 命中），Kiseki 已不再输出。72 个 override token 中 Kiseki 覆盖 41 个（其余为 9 个未文档化 token、14 个 `rainbow_*`、8 个 `*_FOR_SUBAGENTS_ONLY`）。真实加载验证：`[WARN] [theme] broken.json: invalid JSON` 是唯一 `[theme]` 日志行。 |
+| **Codex CLI** | 上游用 **syntect 5.3.0** 解析 `.tmTheme`；`codex.accent` 是唯一专属 scope（`codex.secondary` / `info` / `success` / `warning` / `danger` 均 0 命中）。`status-model` 等 10 个 statusline 角色**不是 TextMate scope**，而是 `Color` 枚举变体，由上游映射到固定 selector 列表再查表——而 selector 只匹配等于或位于其**下层**的 scope，所以 `markup.heading.markdown` 无法覆盖裸 `markup.heading`，Kiseki 因此额外输出 `markup.heading, entity.name.section` / `markup.underline.link` / `constant` 三条规则（共 44 条），确保 10 个角色全部有色。syntect 实测：44 条规则全部解析为非默认样式，`settings.background` 为 `None`（画布永远透底）。 |
+| **OpenCode** | 已安装 1.19.6 是**纯 V1**（V2 的 `base`/`light`/`dark` 与 hue 调色板 0 命中）；`"none"` 与 `"transparent"` 完全等价；ANSI 索引必须是 **JSON number**；**没有键白名单**；任一主题文件 JSON 非法会静默把 active theme 重置为 `opencode`；**存在项目级 `<任意祖先>/.opencode/themes/`**；激活键在 `tui.json` 的纯字符串 `theme`（`cli.json` 0 命中）；`thinkingOpacity` 默认 0.6。 |
+| **Charm Crush** | 主题文件结构体只有 `{base, 56 个 palette 键}`；`background` **不是** palette 键（用 `bg_base`），`syntax` 不是主题文件字段；内置主题 7 个且 `charmtone` 别名已移除；`options.tui.theme` 不存在，只有 `options.tui.active_theme`；`none` / `transparent` 是非法颜色（会拒掉整个主题）。真实 pty 验证：Kiseki 产物零警告，负控（`bg_base: "none"` 与未知字段）分别触发 `Falling back to the default theme` 与 `Unknown field in theme file`。 |
+| **Qoder CLI** | 从 `bundle/qodercli.js` 抽出的内嵌 `CustomTheme` schema 是 `additionalProperties: false`（每层都是），键集与 Kiseki 输出**完全一致、零多余键**（22 个顶层键）。`status.errorDim` / `warningDim` / `AccentYellowDim` / `AccentRedDim` / `background.surface` / `text.code` 在该 bundle 中 0 命中——它们是 Qwen 的键，不是 Qoder 的。测试 `qoder_theme_matches_the_embedded_schema_exactly` 锁定这一点。 |
+| **Pi / StepCode** | 两种模式的产物都通过 `ajv` 对上游 `theme.schema.json`（Pi 线上 schema、StepCode `~/.stepcode/bin/theme/theme-schema.json`）的 draft2020 校验。 |
+| **Qwen Code** | 34/36 个文档键（缺的两个是可选的 `background.surface` / `background.code`），全部 6 位大写 hex，`createCustomTheme()` 无空槽。 |
+| **Antigravity CLI / GitHub Copilot CLI** | 确无自定义主题：`agy` 的 settings schema 没有 `ui` 组、没有 `customThemes`、没有 `/theme` 命令；Copilot 的 `theme` 是闭合枚举（`default` / `github` / `dim` / `high-contrast` / `colorblind`）。ANSI 透传就是上限。 |

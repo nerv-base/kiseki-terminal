@@ -5,6 +5,7 @@
 //! journaling, snapshotting, locking and rollback all live in `kiseki-tx`, so
 //! every adapter inherits the same safety guarantees.
 
+pub mod agent_settings;
 pub mod alacritty;
 pub mod apple_terminal;
 pub mod fastfetch;
@@ -27,6 +28,7 @@ use kiseki_types::{
     CapabilityFlags, Diagnostic, DiagnosticReport, EnvContext, PromptPolicy, Result,
 };
 
+pub use agent_settings::{patch_agent_setting, AgentSettingsFormat};
 pub use alacritty::AlacrittyAdapter;
 pub use apple_terminal::AppleTerminalAdapter;
 pub use fastfetch::FastfetchAdapter;
@@ -225,6 +227,20 @@ pub enum FileOperation {
     PatchGeminiCliSettings { target: PathBuf, theme_json: String },
     /// Losslessly remove Kiseki's `ui.customThemes.Kiseki` from Gemini CLI's `settings.json`.
     UnhookGeminiCliSettings { target: PathBuf },
+    /// Set or clear one key path inside a host coding-agent settings file
+    /// (RFC-0007 §7), leaving every other byte of the file untouched.
+    ///
+    /// `path` is the key path, for example `["options", "tui", "active_theme"]`.
+    /// `value: Some(_)` sets the key and creates intermediate objects/tables;
+    /// `value: None` removes it, but only while it still equals `expect`, so a
+    /// value the user changed after Kiseki wrote it survives an uninstall.
+    PatchAgentSetting {
+        target: PathBuf,
+        format: AgentSettingsFormat,
+        path: Vec<String>,
+        value: Option<serde_json::Value>,
+        expect: Option<serde_json::Value>,
+    },
 }
 
 impl FileOperation {
@@ -274,6 +290,9 @@ impl FileOperation {
             }
             Self::UnhookGeminiCliSettings { target } => {
                 format!("gemini-unhook:{}", target.display())
+            }
+            Self::PatchAgentSetting { target, path, .. } => {
+                format!("agent-setting:{}:{}", target.display(), path.join("."))
             }
         }
     }

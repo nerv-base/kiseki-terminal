@@ -5,7 +5,10 @@
   "description": "5-layer declarative semantic design tokens and zero-code-execution safe overrides.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["schemaVersion", "palette"],
+  "required": [
+    "schemaVersion",
+    "palette"
+  ],
   "properties": {
     "$schema": {
       "type": "string",
@@ -17,94 +20,229 @@
     "palette": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["surfaces", "text", "accents", "semantic", "interaction", "ansi"],
+      "required": [
+        "surfaces",
+        "text",
+        "accents",
+        "semantic",
+        "interaction",
+        "ansi"
+      ],
       "properties": {
         "surfaces": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["crust", "mantle", "base", "surface0", "surface1", "surface2", "overlay0", "overlay1"],
+          "required": [
+            "crust",
+            "mantle",
+            "base",
+            "surface0",
+            "surface1",
+            "surface2",
+            "overlay0",
+            "overlay1"
+          ],
           "properties": {
-            "crust": { "$ref": "#/$defs/hexColor" },
-            "mantle": { "$ref": "#/$defs/hexColor" },
-            "base": { "$ref": "#/$defs/hexColor" },
-            "surface0": { "$ref": "#/$defs/hexColor" },
-            "surface1": { "$ref": "#/$defs/hexColor" },
-            "surface2": { "$ref": "#/$defs/hexColor" },
-            "overlay0": { "$ref": "#/$defs/hexColor" },
-            "overlay1": { "$ref": "#/$defs/hexColor" }
+            "crust": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "mantle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "base": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "surface0": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "surface1": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "surface2": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "overlay0": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "overlay1": {
+              "$ref": "#/$defs/hexColor"
+            }
           }
         },
         "text": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["primary", "secondary", "muted", "inverse"],
+          "required": [
+            "primary",
+            "secondary",
+            "muted",
+            "inverse"
+          ],
           "properties": {
-            "primary": { "$ref": "#/$defs/hexColor" },
-            "secondary": { "$ref": "#/$defs/hexColor" },
-            "muted": { "$ref": "#/$defs/hexColor" },
-            "inverse": { "$ref": "#/$defs/hexColor" }
+            "primary": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "secondary": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "muted": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "inverse": {
+              "$ref": "#/$defs/hexColor"
+            }
           }
         },
         "accents": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["primary", "secondary", "tertiary"],
+          "required": [
+            "primary",
+            "secondary",
+            "tertiary"
+          ],
           "properties": {
-            "primary": { "$ref": "#/$defs/hexColor" },
-            "secondary": { "$ref": "#/$defs/hexColor" },
-            "tertiary": { "$ref": "#/$defs/hexColor" }
+            "primary": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "secondary": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "tertiary": {
+              "$ref": "#/$defs/hexColor"
+            }
           }
         },
         "semantic": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["error", "warning", "success", "info", "hint"],
+          "required": [
+            "error",
+            "warning",
+            "success",
+            "info",
+            "hint"
+          ],
           "properties": {
-            "error": { "$ref": "#/$defs/hexColor" },
-            "warning": { "$ref": "#/$defs/hexColor" },
-            "success": { "$ref": "#/$defs/hexColor" },
-            "info": { "$ref": "#/$defs/hexColor" },
-            "hint": { "$ref": "#/$defs/hexColor" }
+            "error": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "warning": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "success": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "info": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "hint": {
+              "$ref": "#/$defs/hexColor"
+            }
           }
         },
         "interaction": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["cursor", "cursorText", "selectionBg", "selectionFg", "matchBg", "matchFg"],
+          "required": [
+            "cursor",
+            "cursorText",
+            "selectionBg",
+            "selectionFg",
+            "matchBg",
+            "matchFg"
+          ],
           "properties": {
-            "cursor": { "$ref": "#/$defs/hexColor" },
-            "cursorText": { "$ref": "#/$defs/hexColor" },
-            "selectionBg": { "$ref": "#/$defs/hexColor" },
-            "selectionFg": { "$ref": "#/$defs/hexColor" },
-            "matchBg": { "$ref": "#/$defs/hexColor" },
-            "matchFg": { "$ref": "#/$defs/hexColor" }
+            "cursor": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "cursorText": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "selectionBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "selectionFg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "matchBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "matchFg": {
+              "$ref": "#/$defs/hexColor"
+            }
           }
         },
         "ansi": {
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
-            "brightBlack", "brightRed", "brightGreen", "brightYellow",
-            "brightBlue", "brightMagenta", "brightCyan", "brightWhite"
+            "black",
+            "red",
+            "green",
+            "yellow",
+            "blue",
+            "magenta",
+            "cyan",
+            "white",
+            "brightBlack",
+            "brightRed",
+            "brightGreen",
+            "brightYellow",
+            "brightBlue",
+            "brightMagenta",
+            "brightCyan",
+            "brightWhite"
           ],
           "properties": {
-            "black": { "$ref": "#/$defs/hexColor" },
-            "red": { "$ref": "#/$defs/hexColor" },
-            "green": { "$ref": "#/$defs/hexColor" },
-            "yellow": { "$ref": "#/$defs/hexColor" },
-            "blue": { "$ref": "#/$defs/hexColor" },
-            "magenta": { "$ref": "#/$defs/hexColor" },
-            "cyan": { "$ref": "#/$defs/hexColor" },
-            "white": { "$ref": "#/$defs/hexColor" },
-            "brightBlack": { "$ref": "#/$defs/hexColor" },
-            "brightRed": { "$ref": "#/$defs/hexColor" },
-            "brightGreen": { "$ref": "#/$defs/hexColor" },
-            "brightYellow": { "$ref": "#/$defs/hexColor" },
-            "brightBlue": { "$ref": "#/$defs/hexColor" },
-            "brightMagenta": { "$ref": "#/$defs/hexColor" },
-            "brightCyan": { "$ref": "#/$defs/hexColor" },
-            "brightWhite": { "$ref": "#/$defs/hexColor" }
+            "black": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "red": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "green": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "yellow": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "blue": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "magenta": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "cyan": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "white": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "brightBlack": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "brightRed": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "brightGreen": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "brightYellow": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "brightBlue": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "brightMagenta": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "brightCyan": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "brightWhite": {
+              "$ref": "#/$defs/hexColor"
+            }
           }
         }
       }
@@ -113,41 +251,99 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "keyword": { "$ref": "#/$defs/hexColor" },
-        "operator": { "$ref": "#/$defs/hexColor" },
-        "function": { "$ref": "#/$defs/hexColor" },
-        "method": { "$ref": "#/$defs/hexColor" },
-        "type": { "$ref": "#/$defs/hexColor" },
-        "variable": { "$ref": "#/$defs/hexColor" },
-        "parameter": { "$ref": "#/$defs/hexColor" },
-        "property": { "$ref": "#/$defs/hexColor" },
-        "string": { "$ref": "#/$defs/hexColor" },
-        "escape": { "$ref": "#/$defs/hexColor" },
-        "number": { "$ref": "#/$defs/hexColor" },
-        "boolean": { "$ref": "#/$defs/hexColor" },
-        "constant": { "$ref": "#/$defs/hexColor" },
-        "comment": { "$ref": "#/$defs/hexColor" },
-        "punctuation": { "$ref": "#/$defs/hexColor" },
-        "tag": { "$ref": "#/$defs/hexColor" },
-        "attribute": { "$ref": "#/$defs/hexColor" },
-        "macro": { "$ref": "#/$defs/hexColor" },
-        "invalid": { "$ref": "#/$defs/hexColor" }
+        "keyword": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "operator": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "function": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "method": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "type": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "variable": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "parameter": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "property": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "string": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "escape": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "number": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "boolean": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "constant": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "comment": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "punctuation": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "tag": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "attribute": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "macro": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "invalid": {
+          "$ref": "#/$defs/hexColor"
+        }
       }
     },
     "diff": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "addFg": { "$ref": "#/$defs/hexColor" },
-        "addBg": { "$ref": "#/$defs/hexColor" },
-        "deleteFg": { "$ref": "#/$defs/hexColor" },
-        "deleteBg": { "$ref": "#/$defs/hexColor" },
-        "changeFg": { "$ref": "#/$defs/hexColor" },
-        "changeBg": { "$ref": "#/$defs/hexColor" },
-        "inlineAddBg": { "$ref": "#/$defs/hexColor" },
-        "inlineDeleteBg": { "$ref": "#/$defs/hexColor" },
-        "contextFg": { "$ref": "#/$defs/hexColor" },
-        "hunkHeaderFg": { "$ref": "#/$defs/hexColor" }
+        "addFg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "addBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "deleteFg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "deleteBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "changeFg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "changeBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "inlineAddBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "inlineDeleteBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "contextFg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "hunkHeaderFg": {
+          "$ref": "#/$defs/hexColor"
+        }
       }
     },
     "markdown": {
@@ -155,15 +351,33 @@
       "additionalProperties": false,
       "description": "Optional Markdown rendering tokens for coding agent TUIs (RFC-0007); omitted slots derive from L1/L2.",
       "properties": {
-        "text": { "$ref": "#/$defs/hexColor" },
-        "heading": { "$ref": "#/$defs/hexColor" },
-        "code": { "$ref": "#/$defs/hexColor" },
-        "codeBlockBg": { "$ref": "#/$defs/hexColor" },
-        "blockquote": { "$ref": "#/$defs/hexColor" },
-        "link": { "$ref": "#/$defs/hexColor" },
-        "strong": { "$ref": "#/$defs/hexColor" },
-        "emph": { "$ref": "#/$defs/hexColor" },
-        "hr": { "$ref": "#/$defs/hexColor" }
+        "text": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "heading": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "code": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "codeBlockBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "blockquote": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "link": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "strong": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "emph": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "hr": {
+          "$ref": "#/$defs/hexColor"
+        }
       }
     },
     "agent": {
@@ -173,38 +387,89 @@
       "properties": {
         "surfaceMode": {
           "type": "string",
-          "enum": ["solid", "transparent"]
+          "enum": [
+            "solid",
+            "transparent"
+          ]
         },
-        "assistantAccent": { "$ref": "#/$defs/hexColor" },
-        "userMessageBg": { "$ref": "#/$defs/hexColor" },
-        "userMessageFg": { "$ref": "#/$defs/hexColor" },
-        "thinkingFg": { "$ref": "#/$defs/hexColor" },
-        "permissionAccent": { "$ref": "#/$defs/hexColor" },
-        "promptBorder": { "$ref": "#/$defs/hexColor" },
-        "shellBorder": { "$ref": "#/$defs/hexColor" },
-        "toolPendingBg": { "$ref": "#/$defs/hexColor" },
-        "toolSuccessBg": { "$ref": "#/$defs/hexColor" },
-        "toolErrorBg": { "$ref": "#/$defs/hexColor" },
-        "toolTitleFg": { "$ref": "#/$defs/hexColor" }
+        "assistantAccent": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "userMessageBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "userMessageFg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "thinkingFg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "permissionAccent": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "promptBorder": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "shellBorder": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "toolPendingBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "toolSuccessBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "toolErrorBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "toolTitleFg": {
+          "$ref": "#/$defs/hexColor"
+        }
       }
     },
     "ui": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "windowFrame": { "$ref": "#/$defs/hexColor" },
-        "windowFrameUnfocused": { "$ref": "#/$defs/hexColor" },
-        "tabBarBg": { "$ref": "#/$defs/hexColor" },
-        "tabBarUnfocusedBg": { "$ref": "#/$defs/hexColor" },
-        "tabActiveBg": { "$ref": "#/$defs/hexColor" },
-        "tabActiveFg": { "$ref": "#/$defs/hexColor" },
-        "tabInactiveBg": { "$ref": "#/$defs/hexColor" },
-        "tabInactiveFg": { "$ref": "#/$defs/hexColor" },
-        "statuslineBg": { "$ref": "#/$defs/hexColor" },
-        "statuslineFg": { "$ref": "#/$defs/hexColor" },
-        "border": { "$ref": "#/$defs/hexColor" },
-        "borderFocused": { "$ref": "#/$defs/hexColor" },
-        "panelBg": { "$ref": "#/$defs/hexColor" }
+        "windowFrame": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "windowFrameUnfocused": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "tabBarBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "tabBarUnfocusedBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "tabActiveBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "tabActiveFg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "tabInactiveBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "tabInactiveFg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "statuslineBg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "statuslineFg": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "border": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "borderFocused": {
+          "$ref": "#/$defs/hexColor"
+        },
+        "panelBg": {
+          "$ref": "#/$defs/hexColor"
+        }
       }
     },
     "atmosphere": {
@@ -215,18 +480,45 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "opacity": { "type": "number", "minimum": 0.2, "maximum": 1.0 },
-            "unfocusedOpacity": { "type": "number", "minimum": 0.2, "maximum": 1.0 },
-            "blur": { "type": "boolean" },
-            "blurRadius": { "type": "integer", "minimum": 0, "maximum": 64 },
-            "useMica": { "type": "boolean" },
+            "opacity": {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 1.0
+            },
+            "unfocusedOpacity": {
+              "type": "number",
+              "minimum": 0.2,
+              "maximum": 1.0
+            },
+            "blur": {
+              "type": "boolean"
+            },
+            "blurRadius": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 64
+            },
+            "useMica": {
+              "type": "boolean"
+            },
             "padding": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["x", "y"],
+              "required": [
+                "x",
+                "y"
+              ],
               "properties": {
-                "x": { "type": "integer", "minimum": 0, "maximum": 64 },
-                "y": { "type": "integer", "minimum": 0, "maximum": 64 }
+                "x": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 64
+                },
+                "y": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 64
+                }
               }
             }
           }
@@ -234,35 +526,81 @@
         "wallpaper": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["path"],
+          "required": [
+            "path"
+          ],
           "properties": {
-            "path": { "$ref": "#/$defs/safeImagePath" },
-            "opacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-            "unfocusedOpacity": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+            "path": {
+              "$ref": "#/$defs/safeImagePath"
+            },
+            "opacity": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            },
+            "unfocusedOpacity": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            },
             "alignment": {
               "type": "string",
-              "enum": ["center", "top-left", "top-right", "bottom-left", "bottom-right"]
+              "enum": [
+                "center",
+                "top-left",
+                "top-right",
+                "bottom-left",
+                "bottom-right"
+              ]
             },
             "fit": {
               "type": "string",
-              "enum": ["cover", "contain", "fill"]
+              "enum": [
+                "cover",
+                "contain",
+                "fill"
+              ]
             },
             "codeSafeZone": {
               "type": "object",
               "additionalProperties": false,
-              "required": ["side", "startX", "endX"],
+              "required": [
+                "side",
+                "startX",
+                "endX"
+              ],
               "properties": {
-                "side": { "type": "string", "enum": ["left", "right", "center", "none"] },
-                "startX": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
-                "endX": { "type": "number", "minimum": 0.0, "maximum": 1.0 }
+                "side": {
+                  "type": "string",
+                  "enum": [
+                    "left",
+                    "right",
+                    "center",
+                    "none"
+                  ]
+                },
+                "startX": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0
+                },
+                "endX": {
+                  "type": "number",
+                  "minimum": 0.0,
+                  "maximum": 1.0
+                }
               }
             },
             "variants": {
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "portrait": { "$ref": "#/$defs/safeImagePath" },
-                "compact": { "$ref": "#/$defs/safeImagePath" }
+                "portrait": {
+                  "$ref": "#/$defs/safeImagePath"
+                },
+                "compact": {
+                  "$ref": "#/$defs/safeImagePath"
+                }
               }
             }
           }
@@ -271,8 +609,12 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "glsl": { "$ref": "#/$defs/safeGlslPath" },
-            "hlsl": { "$ref": "#/$defs/safeHlslPath" },
+            "glsl": {
+              "$ref": "#/$defs/safeGlslPath"
+            },
+            "hlsl": {
+              "$ref": "#/$defs/safeHlslPath"
+            },
             "profiles": {
               "type": "array",
               "description": "Dynamic shader profiles implemented by this theme (`static` and `accessibility` are always provided by the engine).",
@@ -281,12 +623,22 @@
               "uniqueItems": true,
               "items": {
                 "type": "string",
-                "enum": ["eco", "balanced", "ultra"]
+                "enum": [
+                  "eco",
+                  "balanced",
+                  "ultra"
+                ]
               }
             },
             "defaultProfile": {
               "type": "string",
-              "enum": ["static", "eco", "balanced", "ultra", "accessibility"]
+              "enum": [
+                "static",
+                "eco",
+                "balanced",
+                "ultra",
+                "accessibility"
+              ]
             },
             "params": {
               "type": "object",
@@ -296,9 +648,17 @@
               },
               "additionalProperties": {
                 "oneOf": [
-                  { "type": "number", "minimum": -1000.0, "maximum": 1000.0 },
-                  { "type": "boolean" },
-                  { "$ref": "#/$defs/hexColor" }
+                  {
+                    "type": "number",
+                    "minimum": -1000.0,
+                    "maximum": 1000.0
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "$ref": "#/$defs/hexColor"
+                  }
                 ]
               }
             }
@@ -309,11 +669,19 @@
     "typography": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["families"],
+      "required": [
+        "families"
+      ],
       "properties": {
         "style": {
           "type": "string",
-          "enum": ["8bit", "code", "maple", "modern", "custom"]
+          "enum": [
+            "8bit",
+            "code",
+            "maple",
+            "modern",
+            "custom"
+          ]
         },
         "families": {
           "type": "array",
@@ -326,13 +694,30 @@
             "pattern": "^[A-Za-z0-9 ._-]+$"
           }
         },
-        "sizePt": { "type": "number", "minimum": 6.0, "maximum": 36.0 },
-        "lineHeight": { "type": "number", "minimum": 1.0, "maximum": 2.0 },
+        "sizePt": {
+          "type": "number",
+          "minimum": 6.0,
+          "maximum": 36.0
+        },
+        "lineHeight": {
+          "type": "number",
+          "minimum": 1.0,
+          "maximum": 2.0
+        },
         "weight": {
           "type": "string",
-          "enum": ["thin", "light", "normal", "medium", "semibold", "bold"]
+          "enum": [
+            "thin",
+            "light",
+            "normal",
+            "medium",
+            "semibold",
+            "bold"
+          ]
         },
-        "ligatures": { "type": "boolean" }
+        "ligatures": {
+          "type": "boolean"
+        }
       }
     },
     "overrides": {
@@ -346,12 +731,23 @@
           "properties": {
             "cursorShape": {
               "type": "string",
-              "enum": ["block", "block-hollow", "bar", "underline"]
+              "enum": [
+                "block",
+                "block-hollow",
+                "bar",
+                "underline"
+              ]
             },
-            "cursorBlink": { "type": "boolean" },
+            "cursorBlink": {
+              "type": "boolean"
+            },
             "macosTitlebarStyle": {
               "type": "string",
-              "enum": ["transparent", "tabs", "native"]
+              "enum": [
+                "transparent",
+                "tabs",
+                "native"
+              ]
             }
           }
         },
@@ -361,23 +757,52 @@
           "properties": {
             "preset": {
               "type": "string",
-              "enum": ["tactical-bar", "pixel-frame", "cinematic-line", "shrine-ribbon", "bubble-pill", "minimal"]
+              "enum": [
+                "tactical-bar",
+                "pixel-frame",
+                "cinematic-line",
+                "shrine-ribbon",
+                "bubble-pill",
+                "minimal"
+              ]
             },
-            "badgeText": { "$ref": "#/$defs/safeShortLabel" },
-            "okLabel": { "$ref": "#/$defs/safeShortLabel" },
-            "errorLabel": { "$ref": "#/$defs/safeShortLabel" },
-            "promptSymbol": { "$ref": "#/$defs/safeShortGlyph" },
-            "consoleTitlePrefix": { "$ref": "#/$defs/safeShortLabel" },
+            "badgeText": {
+              "$ref": "#/$defs/safeShortLabel"
+            },
+            "okLabel": {
+              "$ref": "#/$defs/safeShortLabel"
+            },
+            "errorLabel": {
+              "$ref": "#/$defs/safeShortLabel"
+            },
+            "promptSymbol": {
+              "$ref": "#/$defs/safeShortGlyph"
+            },
+            "consoleTitlePrefix": {
+              "$ref": "#/$defs/safeShortLabel"
+            },
             "segmentColors": {
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "badgeBg": { "$ref": "#/$defs/hexColor" },
-                "badgeFg": { "$ref": "#/$defs/hexColor" },
-                "pathBg": { "$ref": "#/$defs/hexColor" },
-                "pathFg": { "$ref": "#/$defs/hexColor" },
-                "gitBg": { "$ref": "#/$defs/hexColor" },
-                "gitFg": { "$ref": "#/$defs/hexColor" }
+                "badgeBg": {
+                  "$ref": "#/$defs/hexColor"
+                },
+                "badgeFg": {
+                  "$ref": "#/$defs/hexColor"
+                },
+                "pathBg": {
+                  "$ref": "#/$defs/hexColor"
+                },
+                "pathFg": {
+                  "$ref": "#/$defs/hexColor"
+                },
+                "gitBg": {
+                  "$ref": "#/$defs/hexColor"
+                },
+                "gitFg": {
+                  "$ref": "#/$defs/hexColor"
+                }
               }
             }
           }
@@ -388,30 +813,60 @@
           "properties": {
             "border": {
               "type": "string",
-              "enum": ["sharp", "rounded", "bold", "double", "none"]
+              "enum": [
+                "sharp",
+                "rounded",
+                "bold",
+                "double",
+                "none"
+              ]
             },
-            "prompt": { "$ref": "#/$defs/safeShortGlyph" },
-            "pointer": { "$ref": "#/$defs/safeShortGlyph" },
-            "marker": { "$ref": "#/$defs/safeShortGlyph" }
+            "prompt": {
+              "$ref": "#/$defs/safeShortGlyph"
+            },
+            "pointer": {
+              "$ref": "#/$defs/safeShortGlyph"
+            },
+            "marker": {
+              "$ref": "#/$defs/safeShortGlyph"
+            }
           }
         },
         "fastfetch": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "logoPath": { "$ref": "#/$defs/safeTextPath" },
-            "headerTitle": { "$ref": "#/$defs/safeShortLabel" },
+            "logoPath": {
+              "$ref": "#/$defs/safeTextPath"
+            },
+            "headerTitle": {
+              "$ref": "#/$defs/safeShortLabel"
+            },
             "fieldLabels": {
               "type": "object",
               "additionalProperties": false,
               "properties": {
-                "title": { "$ref": "#/$defs/safeShortLabel" },
-                "os": { "$ref": "#/$defs/safeShortLabel" },
-                "shell": { "$ref": "#/$defs/safeShortLabel" },
-                "terminal": { "$ref": "#/$defs/safeShortLabel" },
-                "cpu": { "$ref": "#/$defs/safeShortLabel" },
-                "memory": { "$ref": "#/$defs/safeShortLabel" },
-                "uptime": { "$ref": "#/$defs/safeShortLabel" }
+                "title": {
+                  "$ref": "#/$defs/safeShortLabel"
+                },
+                "os": {
+                  "$ref": "#/$defs/safeShortLabel"
+                },
+                "shell": {
+                  "$ref": "#/$defs/safeShortLabel"
+                },
+                "terminal": {
+                  "$ref": "#/$defs/safeShortLabel"
+                },
+                "cpu": {
+                  "$ref": "#/$defs/safeShortLabel"
+                },
+                "memory": {
+                  "$ref": "#/$defs/safeShortLabel"
+                },
+                "uptime": {
+                  "$ref": "#/$defs/safeShortLabel"
+                }
               }
             }
           }
@@ -423,28 +878,165 @@
           "properties": {
             "base": {
               "type": "string",
-              "enum": ["dark", "light", "dark-ansi", "light-ansi", "dark-daltonized", "light-daltonized"]
+              "enum": [
+                "dark",
+                "light",
+                "dark-ansi",
+                "light-ansi",
+                "dark-daltonized",
+                "light-daltonized"
+              ]
             },
-            "claude": { "$ref": "#/$defs/hexColor" },
-            "promptBorder": { "$ref": "#/$defs/hexColor" },
-            "bashBorder": { "$ref": "#/$defs/hexColor" },
-            "permission": { "$ref": "#/$defs/hexColor" },
-            "thinking": { "$ref": "#/$defs/hexColor" },
-            "diffAddedWord": { "$ref": "#/$defs/hexColor" },
-            "diffRemovedWord": { "$ref": "#/$defs/hexColor" },
-            "success": { "$ref": "#/$defs/hexColor" },
-            "error": { "$ref": "#/$defs/hexColor" }
+            "claude": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "text": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "inverseText": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "inactive": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "subtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "suggestion": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "permission": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "remember": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "success": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "error": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "warning": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "merged": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "promptBorder": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "planMode": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "autoAccept": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "bashBorder": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "ide": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "fastMode": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "effortUltra": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffAdded": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffRemoved": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffAddedDimmed": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffRemovedDimmed": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffAddedWord": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffRemovedWord": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "userMessageBackground": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "userMessageBackgroundHover": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "bashMessageBackgroundColor": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "memoryBackgroundColor": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "selectionBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "composerSidebarBackground": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "rate_limit_fill": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "rate_limit_empty": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "briefLabelYou": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "briefLabelClaude": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "claudeShimmer": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "warningShimmer": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "permissionShimmer": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "promptBorderShimmer": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "inactiveShimmer": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "fastModeShimmer": {
+              "$ref": "#/$defs/hexColor"
+            }
           }
         },
         "opencode": {
           "type": "object",
           "additionalProperties": false,
-          "description": "Optional declarative color overrides for OpenCode (~/.config/opencode/themes/kiseki.json).",
+          "description": "Optional declarative overrides for OpenCode (~/.config/opencode/themes/kiseki.json).",
           "properties": {
-            "diffAddedLineNumberBg": { "$ref": "#/$defs/hexColor" },
-            "diffRemovedLineNumberBg": { "$ref": "#/$defs/hexColor" },
-            "backgroundMenu": { "$ref": "#/$defs/hexColor" },
-            "borderSubtle": { "$ref": "#/$defs/hexColor" }
+            "diffAddedLineNumberBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffRemovedLineNumberBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "backgroundMenu": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "borderSubtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "selectedListItemText": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "thinkingOpacity": {
+              "type": "number",
+              "minimum": 0.0,
+              "maximum": 1.0
+            }
           }
         },
         "pi": {
@@ -452,9 +1044,546 @@
           "additionalProperties": false,
           "description": "Optional declarative color overrides for Pi Coding Agent.",
           "properties": {
-            "customMessageBg": { "$ref": "#/$defs/hexColor" },
-            "customMessageLabel": { "$ref": "#/$defs/hexColor" },
-            "thinkingBorder": { "$ref": "#/$defs/hexColor" }
+            "customMessageBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "customMessageLabel": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "thinkingBorder": {
+              "$ref": "#/$defs/hexColor"
+            }
+          }
+        },
+        "codex": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional declarative overrides for OpenAI Codex CLI ($CODEX_HOME/themes/kiseki.tmTheme). Maps onto Codex UI scopes, not syntax scopes.",
+          "properties": {
+            "accent": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffInsertedBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffDeletedBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "inlineCodeBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "markdownHeading": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "markdownEmphasis": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "markdownStrong": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "markdownListMarker": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "markdownLink": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "markdownBlockquote": {
+              "$ref": "#/$defs/hexColor"
+            }
+          }
+        },
+        "gemini": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional declarative overrides for Google Gemini CLI (ui.customThemes.Kiseki in ~/.gemini/settings.json).",
+          "properties": {
+            "textResponse": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "borderDefault": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "uiSymbol": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "uiActive": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "uiFocus": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "gradient": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "$ref": "#/$defs/hexColor"
+              }
+            }
+          }
+        },
+        "crush": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional declarative overrides for Charm Crush (~/.config/crush/themes/kiseki.json). Flat palette plus an inheritance base; transparency is options.tui.transparent, never a palette value.",
+          "properties": {
+            "base": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z0-9]+([-_][a-z0-9]+)*$"
+            },
+            "keyword": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "onPrimary": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "separator": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "destructive": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "destructiveSubtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "warningSubtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "attention": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "busy": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "infoMoreSubtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "infoMostSubtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "successMoreSubtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "successMostSubtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "yolo": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "plan": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "planMoreSubtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "button": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "buttonSubtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "buttonInactive": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "buttonHovered": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "bgMostVisible": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "bgLessVisible": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "bgLeastVisible": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "fgMoreSubtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "fgMostSubtle": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffInsertCodeBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffInsertGutterBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffDeleteCodeBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffDeleteGutterBg": {
+              "$ref": "#/$defs/hexColor"
+            }
+          }
+        },
+        "kimi": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional declarative overrides for Kimi Code (~/.kimi-code/themes/kiseki.json). Kimi exposes exactly 19 TUI tokens.",
+          "properties": {
+            "primary": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accent": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "text": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "textStrong": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "textDim": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "textMuted": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "border": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "borderFocus": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "success": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "warning": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "error": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffAdded": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffRemoved": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffAddedStrong": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffRemovedStrong": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffGutter": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffMeta": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "roleUser": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "shellMode": {
+              "$ref": "#/$defs/hexColor"
+            }
+          }
+        },
+        "minimaxCode": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional declarative overrides for MiniMax Code (<data-dir>/tui/themes/kiseki.json).",
+          "properties": {
+            "description": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "pattern": "^[^\\r\\n\\u0000-\\u001F]+$"
+            },
+            "brand": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "wordmarkHighlight": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "wordmarkShadow": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "signal": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "orbit": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accent": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "markdownHeading": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "markdownCode": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "markdownLink": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "userMessageBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffAddedBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffRemovedBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "text": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "muted": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "dim": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "border": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "line": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "success": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "warning": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "error": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxBlue": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxFlamingo": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxGreen": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxMauve": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxOverlay2": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxPeach": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxPink": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxRed": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxSapphire": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxSubtext0": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxTeal": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxText": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "syntaxYellow": {
+              "$ref": "#/$defs/hexColor"
+            }
+          }
+        },
+        "stepcode": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional declarative overrides for StepCode (~/.stepcode/agent/themes/kiseki.json). Applied on top of overrides.pi.",
+          "properties": {
+            "codeInlineBg": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "mdTableHeader": {
+              "$ref": "#/$defs/hexColor"
+            }
+          }
+        },
+        "qwenCode": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional declarative overrides for Qwen Code (ui.customThemes.Kiseki in ~/.qwen/settings.json).",
+          "properties": {
+            "background": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "foreground": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "lightBlue": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentBlue": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentPurple": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentCyan": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentGreen": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentYellow": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentRed": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentYellowDim": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentRedDim": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "comment": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "gray": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffAdded": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffRemoved": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "textCode": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "borderDefault": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "borderFocused": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "uiSymbol": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "gradient": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "$ref": "#/$defs/hexColor"
+              }
+            }
+          }
+        },
+        "qoder": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional declarative overrides for Qoder CLI (ui.customThemes.Kiseki in ~/.qoder/settings.json).",
+          "properties": {
+            "background": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "foreground": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "lightBlue": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentBlue": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentPurple": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentCyan": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentGreen": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentYellow": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "accentRed": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "comment": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "gray": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "darkGray": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffAdded": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "diffRemoved": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "textSecondary": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "textLink": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "textAccent": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "borderDefault": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "borderFocused": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "uiSymbol": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "statusError": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "statusSuccess": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "statusWarning": {
+              "$ref": "#/$defs/hexColor"
+            },
+            "gradient": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 8,
+              "items": {
+                "$ref": "#/$defs/hexColor"
+              }
+            }
+          }
+        },
+        "passthrough": {
+          "type": "object",
+          "description": "Escape hatch: raw per-agent documents merged into the compiled artifact after the typed overrides. Keys are coding-agent ids; values are agent-specific objects. Depth, key count and string length are bounded by validate_overrides.",
+          "propertyNames": {
+            "enum": [
+              "claude-code",
+              "opencode",
+              "codex",
+              "pi",
+              "gemini-cli",
+              "crush",
+              "kimi",
+              "minimax-code",
+              "stepcode",
+              "qwen-code",
+              "qoder"
+            ]
+          },
+          "additionalProperties": {
+            "type": "object"
           }
         }
       }

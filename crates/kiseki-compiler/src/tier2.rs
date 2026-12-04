@@ -9,6 +9,22 @@ use kiseki_types::Appearance;
 
 use crate::escape::toml_string;
 
+// Coding-agent artefact compilers live in their own modules; the public
+// `render_*` paths below are re-exported so callers keep using `tier2::*`.
+mod agent_claude_code;
+mod agent_codex;
+mod agent_crush;
+mod agent_gemini_family;
+mod agent_native;
+mod agent_opencode;
+
+pub use agent_claude_code::render_claude_code;
+pub use agent_codex::render_codex_tmtheme;
+pub use agent_crush::render_crush;
+pub use agent_gemini_family::{render_gemini_cli, render_qoder, render_qwen_code};
+pub use agent_native::{render_kimi, render_minimax_code, render_pi, render_stepcode};
+pub use agent_opencode::render_opencode;
+
 /// Renders `generated/nvim/kiseki.lua` (Neovim `nvim_set_hl` + Treesitter + LSP).
 pub fn render_neovim(theme: &ResolvedTheme) -> String {
     let p = &theme.palette;
@@ -476,507 +492,43 @@ pub fn render_zellij(theme: &ResolvedTheme) -> String {
     out
 }
 
-/// Renders `generated/agents/opencode.json` (and legacy `generated/opencode.json`),
-/// including complete Markdown/Diff tokens, L5 OpenCode overrides and RFC-0007
-/// `transparent` vs `solid` canvas surface handling.
-pub fn render_opencode(theme: &ResolvedTheme) -> String {
-    let p = &theme.palette;
-    let s = &theme.syntax;
-    let d = &theme.diff;
-    let u = &theme.ui;
-    let m = &theme.markdown;
-    let ag = &theme.agent;
-    let ov = theme
-        .overrides
-        .as_ref()
-        .and_then(|overrides| overrides.opencode.as_ref());
-    let transparent = theme.effective_agent_surface.is_transparent();
-
-    let add_ln_bg = ov
-        .and_then(|o| o.diff_added_line_number_bg)
-        .unwrap_or(d.add_bg);
-    let del_ln_bg = ov
-        .and_then(|o| o.diff_removed_line_number_bg)
-        .unwrap_or(d.delete_bg);
-    let menu_bg = ov
-        .and_then(|o| o.background_menu)
-        .unwrap_or(p.surfaces.mantle);
-    let border_subtle = ov.and_then(|o| o.border_subtle).unwrap_or(p.surfaces.crust);
-
-    let bg_ref = if transparent { "none" } else { "base" };
-    let panel_ref = if transparent { "none" } else { "mantle" };
-    let elem_ref = if transparent { "none" } else { "surface0" };
-    let menu_ref = if transparent {
-        "none"
-    } else {
-        "backgroundMenu"
-    };
-    let diff_ctx_bg_ref = if transparent { "none" } else { "mantle" };
-
-    let mut defs = serde_json::Map::new();
-    for (key, value) in [
-        ("base", p.surfaces.base.to_hex()),
-        ("mantle", p.surfaces.mantle.to_hex()),
-        ("crust", p.surfaces.crust.to_hex()),
-        ("surface0", p.surfaces.surface0.to_hex()),
-        ("backgroundMenu", menu_bg.to_hex()),
-        ("borderSubtle", border_subtle.to_hex()),
-        ("text", p.text.primary.to_hex()),
-        ("muted", ag.thinking_fg.to_hex()),
-        ("primary", ag.assistant_accent.to_hex()),
-        ("secondary", p.accents.secondary.to_hex()),
-        ("accent", p.accents.tertiary.to_hex()),
-        ("error", p.semantic.error.to_hex()),
-        ("warning", ag.permission_accent.to_hex()),
-        ("success", p.semantic.success.to_hex()),
-        ("info", p.semantic.info.to_hex()),
-        ("border", u.border.to_hex()),
-        ("borderActive", ag.prompt_border.to_hex()),
-        ("diffAdded", d.add_fg.to_hex()),
-        ("diffRemoved", d.delete_fg.to_hex()),
-        ("diffContext", d.context_fg.to_hex()),
-        ("diffHunkHeader", d.hunk_header_fg.to_hex()),
-        ("diffHighlightAdded", d.inline_add_bg.to_hex()),
-        ("diffHighlightRemoved", d.inline_delete_bg.to_hex()),
-        ("diffAddedBg", d.add_bg.to_hex()),
-        ("diffRemovedBg", d.delete_bg.to_hex()),
-        ("diffLineNumber", p.text.muted.to_hex()),
-        ("diffAddedLineNumberBg", add_ln_bg.to_hex()),
-        ("diffRemovedLineNumberBg", del_ln_bg.to_hex()),
-        ("markdownText", m.text.to_hex()),
-        ("markdownHeading", m.heading.to_hex()),
-        ("markdownLink", m.link.to_hex()),
-        ("markdownLinkText", m.link.to_hex()),
-        ("markdownCode", m.code.to_hex()),
-        ("markdownBlockQuote", m.blockquote.to_hex()),
-        ("markdownEmph", m.emph.to_hex()),
-        ("markdownStrong", m.strong.to_hex()),
-        ("markdownHorizontalRule", m.hr.to_hex()),
-        ("markdownListItem", ag.assistant_accent.to_hex()),
-        ("markdownListEnumeration", m.heading.to_hex()),
-        ("markdownImage", m.link.to_hex()),
-        ("markdownImageText", m.emph.to_hex()),
-        ("markdownCodeBlock", m.code_block_bg.to_hex()),
-        ("syntaxComment", s.comment.to_hex()),
-        ("syntaxKeyword", s.keyword.to_hex()),
-        ("syntaxFunction", s.function.to_hex()),
-        ("syntaxVariable", s.variable.to_hex()),
-        ("syntaxString", s.string.to_hex()),
-        ("syntaxNumber", s.number.to_hex()),
-        ("syntaxType", s.type_.to_hex()),
-        ("syntaxOperator", s.operator.to_hex()),
-        ("syntaxPunctuation", s.punctuation.to_hex()),
-    ] {
-        defs.insert(key.to_string(), serde_json::Value::String(value));
-    }
-
-    let mut theme_map = serde_json::Map::new();
-    for (key, value) in [
-        ("primary", "primary"),
-        ("secondary", "secondary"),
-        ("accent", "accent"),
-        ("error", "error"),
-        ("warning", "warning"),
-        ("success", "success"),
-        ("info", "info"),
-        ("text", "text"),
-        ("textMuted", "muted"),
-        ("background", bg_ref),
-        ("backgroundPanel", panel_ref),
-        ("backgroundElement", elem_ref),
-        ("backgroundMenu", menu_ref),
-        ("border", "border"),
-        ("borderActive", "borderActive"),
-        ("borderSubtle", "borderSubtle"),
-        ("diffAdded", "diffAdded"),
-        ("diffRemoved", "diffRemoved"),
-        ("diffContext", "diffContext"),
-        ("diffHunkHeader", "diffHunkHeader"),
-        ("diffHighlightAdded", "diffHighlightAdded"),
-        ("diffHighlightRemoved", "diffHighlightRemoved"),
-        ("diffAddedBg", "diffAddedBg"),
-        ("diffRemovedBg", "diffRemovedBg"),
-        ("diffContextBg", diff_ctx_bg_ref),
-        ("diffLineNumber", "diffLineNumber"),
-        ("diffAddedLineNumberBg", "diffAddedLineNumberBg"),
-        ("diffRemovedLineNumberBg", "diffRemovedLineNumberBg"),
-        ("markdownText", "markdownText"),
-        ("markdownHeading", "markdownHeading"),
-        ("markdownLink", "markdownLink"),
-        ("markdownLinkText", "markdownLinkText"),
-        ("markdownCode", "markdownCode"),
-        ("markdownBlockQuote", "markdownBlockQuote"),
-        ("markdownEmph", "markdownEmph"),
-        ("markdownStrong", "markdownStrong"),
-        ("markdownHorizontalRule", "markdownHorizontalRule"),
-        ("markdownListItem", "markdownListItem"),
-        ("markdownListEnumeration", "markdownListEnumeration"),
-        ("markdownImage", "markdownImage"),
-        ("markdownImageText", "markdownImageText"),
-        ("markdownCodeBlock", "markdownCodeBlock"),
-        ("syntaxComment", "syntaxComment"),
-        ("syntaxKeyword", "syntaxKeyword"),
-        ("syntaxFunction", "syntaxFunction"),
-        ("syntaxVariable", "syntaxVariable"),
-        ("syntaxString", "syntaxString"),
-        ("syntaxNumber", "syntaxNumber"),
-        ("syntaxType", "syntaxType"),
-        ("syntaxOperator", "syntaxOperator"),
-        ("syntaxPunctuation", "syntaxPunctuation"),
-    ] {
-        theme_map.insert(
-            key.to_string(),
-            serde_json::Value::String(value.to_string()),
-        );
-    }
-
-    let doc = serde_json::json!({
-        "$schema": "https://opencode.ai/theme.json",
-        "defs": defs,
-        "theme": theme_map,
-    });
-    serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".to_string()) + "\n"
-}
-
-/// Renders `generated/agents/claude-code.json` (`~/.claude/themes/kiseki.json`,
-/// Claude Code v2.1.118+ native hot-reload theme, RFC-0007 §7).
-pub fn render_claude_code(theme: &ResolvedTheme) -> String {
-    let p = &theme.palette;
-    let d = &theme.diff;
-    let ag = &theme.agent;
-    let ov = theme
-        .overrides
-        .as_ref()
-        .and_then(|overrides| overrides.claude_code.as_ref());
-    let transparent = theme.effective_agent_surface.is_transparent();
-
-    let base = ov
-        .and_then(|o| o.base)
-        .map(|b| b.as_str())
-        .unwrap_or_else(|| match (theme.appearance, transparent) {
-            (Appearance::Dark, true) => "dark-ansi",
-            (Appearance::Light, true) => "light-ansi",
-            (Appearance::Dark, false) => "dark",
-            (Appearance::Light, false) => "light",
-        });
-
-    let claude = ov.and_then(|o| o.claude).unwrap_or(ag.assistant_accent);
-    let prompt_border = ov.and_then(|o| o.prompt_border).unwrap_or(ag.prompt_border);
-    let bash_border = ov.and_then(|o| o.bash_border).unwrap_or(ag.shell_border);
-    let permission = ov
-        .and_then(|o| o.permission)
-        .unwrap_or(ag.permission_accent);
-    let thinking = ov.and_then(|o| o.thinking).unwrap_or(ag.thinking_fg);
-    let diff_added_word = ov
-        .and_then(|o| o.diff_added_word)
-        .unwrap_or(d.inline_add_bg);
-    let diff_removed_word = ov
-        .and_then(|o| o.diff_removed_word)
-        .unwrap_or(d.inline_delete_bg);
-    let success = ov.and_then(|o| o.success).unwrap_or(p.semantic.success);
-    let error = ov.and_then(|o| o.error).unwrap_or(p.semantic.error);
-
-    let doc = serde_json::json!({
-        "name": format!("Kiseki ({})", theme.name),
-        "base": base,
-        "overrides": {
-            "claude": claude.to_hex(),
-            "text": p.text.primary.to_hex(),
-            "secondaryText": p.text.secondary.to_hex(),
-            "promptBorder": prompt_border.to_hex(),
-            "bashBorder": bash_border.to_hex(),
-            "permission": permission.to_hex(),
-            "thinking": thinking.to_hex(),
-            "success": success.to_hex(),
-            "error": error.to_hex(),
-            "warning": p.semantic.warning.to_hex(),
-            "diffAdded": d.add_bg.to_hex(),
-            "diffRemoved": d.delete_bg.to_hex(),
-            "diffAddedWord": diff_added_word.to_hex(),
-            "diffRemovedWord": diff_removed_word.to_hex(),
-        }
-    });
-    serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".to_string()) + "\n"
-}
-
-/// Renders `generated/agents/pi.json` (`~/.pi/agent/themes/kiseki.json`,
-/// Pi Coding Agent theme, RFC-0007 §4.2 & §7).
+/// Deep-merges an `overrides.passthrough.<agent>` document into a compiled
+/// artefact, with the passthrough value winning on conflict.
 ///
-/// Uses `"name": "kiseki"` so the name matches `~/.pi/agent/themes/kiseki.json`,
-/// which Pi requires for startup loading and `fs.watch` hot-reload. In
-/// `transparent` surface mode, message and tool card backgrounds emit `""` so
-/// Pi lets the host terminal wallpaper and live shaders shine through, while
-/// keeping `selectedBg` and `searchMatchBg` tinted for legible menus/search.
-pub fn render_pi(theme: &ResolvedTheme) -> String {
-    let overrides = theme
-        .overrides
-        .as_ref()
-        .and_then(|overrides| overrides.pi.as_ref());
-    let mut doc = pi_theme_document(theme, overrides);
-    doc["$schema"] = "https://pi.dev/schemas/theme.schema.json".into();
-    doc["appearance"] = theme.appearance.as_str().into();
-    doc["colors"]["scrollbarTrack"] = "surface1".into();
-    pretty_theme_json(&doc)
-}
-
-/// 生成用于 `~/.stepcode/agent/themes/kiseki.json` 的 StepCode 主题。
-pub fn render_stepcode(theme: &ResolvedTheme) -> String {
-    let mut doc = pi_theme_document(theme, None);
-    doc["colors"]["mdTableHeader"] = "mdHeading".into();
-    doc["colors"]["codeInlineBg"] = if theme.effective_agent_surface.is_transparent() {
-        "".into()
-    } else {
-        theme.markdown.code_block_bg.to_hex().into()
+/// Objects are merged key by key; every other JSON value (including arrays)
+/// replaces the destination outright. A `null` in the passthrough removes the
+/// key, which is how an author deletes a token the compiler would otherwise
+/// emit.
+pub(crate) fn merge_passthrough(
+    doc: &mut serde_json::Value,
+    passthrough: Option<&serde_json::Value>,
+) {
+    let Some(src) = passthrough else { return };
+    let Some(src) = src.as_object() else { return };
+    let Some(dst) = doc.as_object_mut() else {
+        return;
     };
-    pretty_theme_json(&doc)
+    for (key, value) in src {
+        if value.is_null() {
+            dst.remove(key);
+            continue;
+        }
+        match dst.get_mut(key) {
+            Some(existing) if existing.is_object() && value.is_object() => {
+                merge_passthrough(existing, Some(value));
+            }
+            _ => {
+                dst.insert(key.clone(), value.clone());
+            }
+        }
+    }
 }
 
-fn pretty_theme_json(doc: &serde_json::Value) -> String {
+/// Pretty-prints a JSON document with a trailing newline.
+///
+/// Shared by the coding-agent artefact modules under `tier2/`.
+pub(crate) fn pretty_theme_json(doc: &serde_json::Value) -> String {
     format!("{doc:#}\n")
-}
-
-fn pi_theme_document(
-    theme: &ResolvedTheme,
-    ov: Option<&kiseki_schema::PiOverrides>,
-) -> serde_json::Value {
-    let p = &theme.palette;
-    let s = &theme.syntax;
-    let d = &theme.diff;
-    let m = &theme.markdown;
-    let u = &theme.ui;
-    let ag = &theme.agent;
-    let transparent = theme.effective_agent_surface.is_transparent();
-
-    let custom_msg_bg = ov
-        .and_then(|o| o.custom_message_bg)
-        .unwrap_or(p.surfaces.surface0);
-    let custom_msg_label = ov
-        .and_then(|o| o.custom_message_label)
-        .unwrap_or(p.accents.tertiary);
-    let thinking_xhigh = ov
-        .and_then(|o| o.thinking_border)
-        .unwrap_or(p.accents.secondary);
-    let thinking_max = if thinking_xhigh == p.semantic.warning {
-        p.semantic.error
-    } else {
-        p.semantic.warning
-    };
-
-    let mut vars = serde_json::Map::new();
-    for (key, value) in [
-        ("base", p.surfaces.base.to_hex()),
-        ("mantle", p.surfaces.mantle.to_hex()),
-        ("surface0", p.surfaces.surface0.to_hex()),
-        ("surface1", p.surfaces.surface1.to_hex()),
-        ("overlay1", p.surfaces.overlay1.to_hex()),
-        ("selectionBg", p.interaction.selection_bg.to_hex()),
-        ("matchBg", p.interaction.match_bg.to_hex()),
-        ("matchFg", p.interaction.match_fg.to_hex()),
-        ("text", p.text.primary.to_hex()),
-        ("textSecondary", p.text.secondary.to_hex()),
-        ("muted", p.surfaces.overlay1.to_hex()),
-        ("dim", p.text.muted.to_hex()),
-        ("accent", ag.assistant_accent.to_hex()),
-        ("secondary", p.accents.secondary.to_hex()),
-        ("tertiary", p.accents.tertiary.to_hex()),
-        ("error", p.semantic.error.to_hex()),
-        ("warning", ag.permission_accent.to_hex()),
-        ("success", p.semantic.success.to_hex()),
-        ("info", p.semantic.info.to_hex()),
-        ("border", u.border.to_hex()),
-        ("promptBorder", ag.prompt_border.to_hex()),
-        ("shellBorder", ag.shell_border.to_hex()),
-        ("thinking", ag.thinking_fg.to_hex()),
-        ("thinkingBorder", thinking_xhigh.to_hex()),
-        ("thinkingMax", thinking_max.to_hex()),
-        ("userMessageBg", ag.user_message_bg.to_hex()),
-        ("userMessageText", ag.user_message_fg.to_hex()),
-        ("customMessageBg", custom_msg_bg.to_hex()),
-        ("customMessageLabel", custom_msg_label.to_hex()),
-        ("toolPendingBg", ag.tool_pending_bg.to_hex()),
-        ("toolSuccessBg", ag.tool_success_bg.to_hex()),
-        ("toolErrorBg", ag.tool_error_bg.to_hex()),
-        ("toolTitle", ag.tool_title_fg.to_hex()),
-        ("diffAdded", d.add_fg.to_hex()),
-        ("diffRemoved", d.delete_fg.to_hex()),
-        ("diffContext", d.context_fg.to_hex()),
-        ("mdHeading", m.heading.to_hex()),
-        ("mdLink", m.link.to_hex()),
-        ("mdCode", m.code.to_hex()),
-        ("mdCodeBlock", m.text.to_hex()),
-        ("mdQuote", m.blockquote.to_hex()),
-        ("mdHr", m.hr.to_hex()),
-        ("syntaxComment", s.comment.to_hex()),
-        ("syntaxKeyword", s.keyword.to_hex()),
-        ("syntaxFunction", s.function.to_hex()),
-        ("syntaxVariable", s.variable.to_hex()),
-        ("syntaxString", s.string.to_hex()),
-        ("syntaxNumber", s.number.to_hex()),
-        ("syntaxType", s.type_.to_hex()),
-        ("syntaxOperator", s.operator.to_hex()),
-        ("syntaxPunctuation", s.punctuation.to_hex()),
-    ] {
-        vars.insert(key.to_string(), serde_json::Value::String(value));
-    }
-
-    let bg_or_empty = |var_name: &'static str| if transparent { "" } else { var_name };
-    let mut colors = serde_json::Map::new();
-    for (key, value) in [
-        ("accent", "accent"),
-        ("border", "promptBorder"),
-        ("borderAccent", "accent"),
-        ("borderMuted", "border"),
-        ("success", "success"),
-        ("error", "error"),
-        ("warning", "warning"),
-        ("muted", "muted"),
-        ("dim", "dim"),
-        ("text", "text"),
-        ("thinkingText", "thinking"),
-        ("scrollbarThumb", "overlay1"),
-        ("selectedBg", "selectionBg"),
-        ("searchMatchBg", "matchBg"),
-        ("searchMatchText", "matchFg"),
-        ("userMessageBg", bg_or_empty("userMessageBg")),
-        ("userMessageText", "userMessageText"),
-        ("customMessageBg", bg_or_empty("customMessageBg")),
-        ("customMessageText", "text"),
-        ("customMessageLabel", "customMessageLabel"),
-        ("toolPendingBg", bg_or_empty("toolPendingBg")),
-        ("toolSuccessBg", bg_or_empty("toolSuccessBg")),
-        ("toolErrorBg", bg_or_empty("toolErrorBg")),
-        ("toolTitle", "toolTitle"),
-        ("toolOutput", "textSecondary"),
-        ("mdHeading", "mdHeading"),
-        ("mdLink", "mdLink"),
-        ("mdLinkUrl", "dim"),
-        ("mdCode", "mdCode"),
-        ("mdCodeBlock", "mdCodeBlock"),
-        ("mdCodeBlockBorder", "mdHr"),
-        ("mdQuote", "mdQuote"),
-        ("mdQuoteBorder", "tertiary"),
-        ("mdHr", "mdHr"),
-        ("mdListBullet", "secondary"),
-        ("toolDiffAdded", "diffAdded"),
-        ("toolDiffRemoved", "diffRemoved"),
-        ("toolDiffContext", "diffContext"),
-        ("syntaxComment", "syntaxComment"),
-        ("syntaxKeyword", "syntaxKeyword"),
-        ("syntaxFunction", "syntaxFunction"),
-        ("syntaxVariable", "syntaxVariable"),
-        ("syntaxString", "syntaxString"),
-        ("syntaxNumber", "syntaxNumber"),
-        ("syntaxType", "syntaxType"),
-        ("syntaxOperator", "syntaxOperator"),
-        ("syntaxPunctuation", "syntaxPunctuation"),
-        ("thinkingOff", "border"),
-        ("thinkingMinimal", "dim"),
-        ("thinkingLow", "info"),
-        ("thinkingMedium", "accent"),
-        ("thinkingHigh", "tertiary"),
-        ("thinkingXhigh", "thinkingBorder"),
-        ("thinkingMax", "thinkingMax"),
-        ("bashMode", "shellBorder"),
-    ] {
-        colors.insert(
-            key.to_string(),
-            serde_json::Value::String(value.to_string()),
-        );
-    }
-
-    serde_json::json!({
-        "name": "kiseki",
-        "vars": vars,
-        "colors": colors,
-        "export": {
-            "pageBg": "base",
-            "cardBg": "surface0",
-            "infoBg": "userMessageBg",
-        },
-    })
-}
-
-/// 生成用于 `~/.kimi-code/themes/kiseki.json` 的 Kimi Code 主题。
-pub fn render_kimi(theme: &ResolvedTheme) -> String {
-    let palette = &theme.palette;
-    let agent = &theme.agent;
-    let diff = &theme.diff;
-    pretty_theme_json(&serde_json::json!({
-        "name": "kiseki",
-        "displayName": format!("Kiseki ({})", theme.name),
-        "base": theme.appearance,
-        "colors": {
-            "primary": agent.assistant_accent,
-            "accent": palette.accents.secondary,
-            "text": palette.text.primary,
-            "textStrong": theme.markdown.strong,
-            "textDim": palette.text.secondary,
-            "textMuted": palette.text.muted,
-            "border": theme.ui.border,
-            "borderFocus": agent.prompt_border,
-            "success": palette.semantic.success,
-            "warning": palette.semantic.warning,
-            "error": palette.semantic.error,
-            "diffAdded": diff.add_fg,
-            "diffRemoved": diff.delete_fg,
-            "diffAddedStrong": palette.ansi.bright_green,
-            "diffRemovedStrong": palette.ansi.bright_red,
-            "diffGutter": palette.text.muted,
-            "diffMeta": diff.hunk_header_fg,
-            "roleUser": agent.user_message_fg,
-            "shellMode": agent.shell_border,
-        },
-    }))
-}
-
-/// 生成用于 `~/.minimax/tui/themes/kiseki.json` 的 MiniMax Code 主题。
-pub fn render_minimax_code(theme: &ResolvedTheme) -> String {
-    let palette = &theme.palette;
-    let agent = &theme.agent;
-    let markdown = &theme.markdown;
-    let syntax = &theme.syntax;
-    pretty_theme_json(&serde_json::json!({
-        "name": "kiseki",
-        "label": "Kiseki",
-        "appearance": theme.appearance,
-        "colors": {
-            "brand": agent.assistant_accent,
-            "wordmarkHighlight": palette.accents.secondary,
-            "wordmarkShadow": palette.accents.tertiary,
-            "signal": palette.semantic.info,
-            "orbit": palette.accents.secondary,
-            "accent": agent.assistant_accent,
-            "markdownHeading": markdown.heading,
-            "markdownCode": markdown.code,
-            "markdownLink": markdown.link,
-            "userMessageBg": agent.user_message_bg,
-            "diffAddedBg": theme.diff.add_bg,
-            "diffRemovedBg": theme.diff.delete_bg,
-            "text": palette.text.primary,
-            "muted": palette.text.secondary,
-            "dim": palette.text.muted,
-            "border": theme.ui.border,
-            "line": markdown.hr,
-            "success": palette.semantic.success,
-            "warning": palette.semantic.warning,
-            "error": palette.semantic.error,
-        },
-        "syntax": {
-            "blue": syntax.function,
-            "flamingo": syntax.constant,
-            "green": syntax.string,
-            "mauve": syntax.keyword,
-            "overlay2": syntax.comment,
-            "peach": syntax.number,
-            "pink": syntax.escape,
-            "red": syntax.macro_,
-            "sapphire": markdown.link,
-            "subtext0": syntax.variable,
-            "teal": syntax.tag,
-            "text": palette.text.primary,
-            "yellow": syntax.type_,
-        },
-    }))
 }
 
 /// Sanitizes an ANSI pixel-art logo line so only printable Unicode text and
@@ -1817,136 +1369,7 @@ export default function (pi: ExtensionAPI) {
     template.replace("__HUD_JSON_PATH__", &hud_path_literal)
 }
 
-/// Renders `generated/agents/gemini-cli.json` (Gemini CLI `ui.customThemes.Kiseki`,
-/// RFC-0007 §4.2 & §7).
-pub fn render_gemini_cli(theme: &ResolvedTheme) -> String {
-    let p = &theme.palette;
-    let s = &theme.syntax;
-    let d = &theme.diff;
-    let ag = &theme.agent;
-    let transparent = theme.effective_agent_surface.is_transparent();
-
-    let bg = if transparent {
-        "none".to_string()
-    } else {
-        p.surfaces.base.to_hex()
-    };
-
-    let doc = serde_json::json!({
-        "name": "Kiseki",
-        "type": "custom",
-        "Background": bg,
-        "Foreground": p.text.primary.to_hex(),
-        "LightBlue": p.ansi.bright_blue.to_hex(),
-        "AccentBlue": p.semantic.info.to_hex(),
-        "AccentPurple": p.accents.tertiary.to_hex(),
-        "AccentCyan": ag.assistant_accent.to_hex(),
-        "AccentGreen": p.semantic.success.to_hex(),
-        "AccentYellow": ag.permission_accent.to_hex(),
-        "AccentRed": p.semantic.error.to_hex(),
-        "DiffAdded": d.add_bg.to_hex(),
-        "DiffRemoved": d.delete_bg.to_hex(),
-        "Comment": s.comment.to_hex(),
-        "Gray": ag.thinking_fg.to_hex(),
-        "GradientColors": [
-            ag.assistant_accent.to_hex(),
-            p.accents.secondary.to_hex(),
-            p.accents.tertiary.to_hex(),
-        ],
-    });
-    serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".to_string()) + "\n"
-}
-
-/// Renders `generated/agents/crush.json` (Charm Crush Drop-in theme, RFC-0007 §7).
-pub fn render_crush(theme: &ResolvedTheme) -> String {
-    let p = &theme.palette;
-    let s = &theme.syntax;
-    let d = &theme.diff;
-    let m = &theme.markdown;
-    let u = &theme.ui;
-    let ag = &theme.agent;
-    let transparent = theme.effective_agent_surface.is_transparent();
-
-    let mut defs = serde_json::Map::new();
-    for (key, value) in [
-        ("base", p.surfaces.base.to_hex()),
-        ("mantle", p.surfaces.mantle.to_hex()),
-        ("surface0", p.surfaces.surface0.to_hex()),
-        ("text", p.text.primary.to_hex()),
-        ("muted", ag.thinking_fg.to_hex()),
-        ("primary", ag.assistant_accent.to_hex()),
-        ("secondary", p.accents.secondary.to_hex()),
-        ("tertiary", p.accents.tertiary.to_hex()),
-        ("error", p.semantic.error.to_hex()),
-        ("warning", ag.permission_accent.to_hex()),
-        ("success", p.semantic.success.to_hex()),
-        ("info", p.semantic.info.to_hex()),
-        ("border", u.border.to_hex()),
-        ("borderFocused", ag.prompt_border.to_hex()),
-        ("diffAdded", d.add_fg.to_hex()),
-        ("diffRemoved", d.delete_fg.to_hex()),
-        ("diffContext", d.context_fg.to_hex()),
-        ("markdownHeading", m.heading.to_hex()),
-        ("markdownCode", m.code.to_hex()),
-        ("markdownLink", m.link.to_hex()),
-        ("markdownQuote", m.blockquote.to_hex()),
-        ("syntaxKeyword", s.keyword.to_hex()),
-        ("syntaxString", s.string.to_hex()),
-        ("syntaxFunction", s.function.to_hex()),
-        ("syntaxComment", s.comment.to_hex()),
-        ("syntaxType", s.type_.to_hex()),
-    ] {
-        defs.insert(key.to_string(), serde_json::Value::String(value));
-    }
-
-    let bg_ref = if transparent { "none" } else { "base" };
-    let panel_ref = if transparent { "none" } else { "mantle" };
-    let elem_ref = if transparent { "none" } else { "surface0" };
-    let mut theme_map = serde_json::Map::new();
-    for (key, value) in [
-        ("primary", "primary"),
-        ("secondary", "secondary"),
-        ("tertiary", "tertiary"),
-        ("accent", "primary"),
-        ("text", "text"),
-        ("textMuted", "muted"),
-        ("background", bg_ref),
-        ("backgroundPanel", panel_ref),
-        ("backgroundElement", elem_ref),
-        ("border", "border"),
-        ("borderFocused", "borderFocused"),
-        ("error", "error"),
-        ("warning", "warning"),
-        ("success", "success"),
-        ("info", "info"),
-        ("diffAdded", "diffAdded"),
-        ("diffRemoved", "diffRemoved"),
-        ("diffContext", "diffContext"),
-        ("markdownHeading", "markdownHeading"),
-        ("markdownCode", "markdownCode"),
-        ("markdownLink", "markdownLink"),
-        ("markdownQuote", "markdownQuote"),
-        ("syntaxKeyword", "syntaxKeyword"),
-        ("syntaxString", "syntaxString"),
-        ("syntaxFunction", "syntaxFunction"),
-        ("syntaxComment", "syntaxComment"),
-        ("syntaxType", "syntaxType"),
-    ] {
-        theme_map.insert(
-            key.to_string(),
-            serde_json::Value::String(value.to_string()),
-        );
-    }
-
-    let doc = serde_json::json!({
-        "name": format!("Kiseki ({})", theme.name),
-        "defs": defs,
-        "theme": theme_map,
-    });
-    serde_json::to_string_pretty(&doc).unwrap_or_else(|_| "{}".to_string()) + "\n"
-}
-
-fn xml_escape(raw: &str) -> String {
+pub(crate) fn xml_escape(raw: &str) -> String {
     raw.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -1960,159 +1383,245 @@ pub fn render_bat_tmtheme(theme: &ResolvedTheme) -> String {
     render_tmtheme_xml(theme, false)
 }
 
-/// Renders `generated/agents/codex.tmTheme` (`~/.codex/themes/kiseki.tmTheme`,
-/// RFC-0007 §7). When `effective_agent_surface` is `Transparent`, omits the
-/// global background color key so Codex preserves the terminal backdrop.
-pub fn render_codex_tmtheme(theme: &ResolvedTheme) -> String {
-    render_tmtheme_xml(theme, theme.effective_agent_surface.is_transparent())
+/// One TextMate scope rule.
+///
+/// `foreground` and `background` are already-formatted `#rrggbb[aa]` strings;
+/// an absent key is simply not written, which is how Codex keeps the terminal
+/// background visible.
+pub(crate) struct TmThemeRule<'a> {
+    pub name: &'a str,
+    pub scope: &'a str,
+    pub foreground: Option<String>,
+    pub background: Option<String>,
+    pub font_style: Option<&'a str>,
 }
 
-fn render_tmtheme_xml(theme: &ResolvedTheme, omit_background: bool) -> String {
+/// The global `settings` dictionary shared by every TextMate consumer.
+pub(crate) fn tmtheme_global_settings(
+    theme: &ResolvedTheme,
+    include_background: bool,
+) -> Vec<(&'static str, String)> {
     let p = &theme.palette;
+    let mut out = Vec::with_capacity(7);
+    if include_background {
+        out.push(("background", p.surfaces.base.to_hex()));
+    }
+    out.push(("foreground", p.text.primary.to_hex()));
+    out.push(("caret", p.interaction.cursor.to_hex()));
+    out.push(("selection", p.interaction.selection_bg.to_hex()));
+    out.push(("selectionForeground", p.interaction.selection_fg.to_hex()));
+    out.push(("lineHighlight", p.surfaces.surface0.to_hex()));
+    out.push(("gutterForeground", p.text.muted.to_hex()));
+    out
+}
+
+/// The generic syntax scope rules, shared by bat, delta and Codex.
+pub(crate) fn tmtheme_syntax_rules(theme: &ResolvedTheme) -> Vec<TmThemeRule<'static>> {
     let s = &theme.syntax;
     let d = &theme.diff;
+    let fg = |c: &kiseki_types::Color| Some(c.to_hex());
+    vec![
+        TmThemeRule {
+            name: "Comment",
+            scope: "comment, punctuation.definition.comment",
+            foreground: fg(&s.comment),
+            background: None,
+            font_style: Some("italic"),
+        },
+        TmThemeRule {
+            name: "Keyword",
+            scope: "keyword, storage.type, storage.modifier",
+            foreground: fg(&s.keyword),
+            background: None,
+            font_style: Some("bold"),
+        },
+        TmThemeRule {
+            name: "Operator",
+            scope: "keyword.operator",
+            foreground: fg(&s.operator),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Function",
+            scope: "entity.name.function, support.function",
+            foreground: fg(&s.function),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Method",
+            scope: "meta.function-call.method, entity.name.method",
+            foreground: fg(&s.method),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Type",
+            scope: "entity.name.type, entity.name.class, support.type",
+            foreground: fg(&s.type_),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Variable",
+            scope: "variable, variable.other",
+            foreground: fg(&s.variable),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Parameter",
+            scope: "variable.parameter",
+            foreground: fg(&s.parameter),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Property",
+            scope: "variable.other.property, support.type.property-name",
+            foreground: fg(&s.property),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "String",
+            scope: "string",
+            foreground: fg(&s.string),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Escape",
+            scope: "constant.character.escape",
+            foreground: fg(&s.escape),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Number",
+            scope: "constant.numeric",
+            foreground: fg(&s.number),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Boolean",
+            scope: "constant.language.boolean",
+            foreground: fg(&s.boolean),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Constant",
+            scope: "constant.language, constant.other",
+            foreground: fg(&s.constant),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Punctuation",
+            scope: "punctuation",
+            foreground: fg(&s.punctuation),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Tag",
+            scope: "entity.name.tag",
+            foreground: fg(&s.tag),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Attribute",
+            scope: "entity.other.attribute-name",
+            foreground: fg(&s.attribute),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Macro",
+            scope: "meta.macro, entity.name.function.macro",
+            foreground: fg(&s.macro_),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Invalid",
+            scope: "invalid, invalid.illegal",
+            foreground: fg(&s.invalid),
+            background: None,
+            font_style: Some("bold"),
+        },
+        TmThemeRule {
+            name: "Diff Inserted",
+            scope: "markup.inserted",
+            foreground: fg(&d.add_fg),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Diff Deleted",
+            scope: "markup.deleted",
+            foreground: fg(&d.delete_fg),
+            background: None,
+            font_style: None,
+        },
+        TmThemeRule {
+            name: "Diff Changed",
+            scope: "markup.changed",
+            foreground: fg(&d.change_fg),
+            background: None,
+            font_style: None,
+        },
+    ]
+}
 
+/// Writes a complete TextMate XML plist document.
+pub(crate) fn render_tmtheme_document(
+    name: &str,
+    global: &[(&str, String)],
+    rules: &[TmThemeRule<'_>],
+) -> String {
     let mut out = String::with_capacity(4096);
     out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     out.push_str("<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n");
     out.push_str("<plist version=\"1.0\">\n<dict>\n");
     out.push_str("  <key>name</key>\n");
-    out.push_str(&format!(
-        "  <string>Kiseki ({})</string>\n",
-        xml_escape(&theme.name)
-    ));
+    out.push_str(&format!("  <string>{}</string>\n", xml_escape(name)));
     out.push_str("  <key>settings</key>\n  <array>\n");
 
-    // Global settings
     out.push_str("    <dict>\n      <key>settings</key>\n      <dict>\n");
-    if !omit_background {
+    for (key, value) in global {
         out.push_str(&format!(
-            "        <key>background</key>\n        <string>{}</string>\n",
-            p.surfaces.base.to_hex()
-        ));
-    }
-    for (k, v) in [
-        ("foreground", p.text.primary.to_hex()),
-        ("caret", p.interaction.cursor.to_hex()),
-        ("selection", p.interaction.selection_bg.to_hex()),
-        ("selectionForeground", p.interaction.selection_fg.to_hex()),
-        ("lineHighlight", p.surfaces.surface0.to_hex()),
-        ("gutterForeground", p.text.muted.to_hex()),
-    ] {
-        out.push_str(&format!(
-            "        <key>{k}</key>\n        <string>{v}</string>\n"
+            "        <key>{key}</key>\n        <string>{value}</string>\n"
         ));
     }
     out.push_str("      </dict>\n    </dict>\n");
 
-    // Scope rules
-    let rules: &[(&str, &str, String, Option<&str>)] = &[
-        (
-            "Comment",
-            "comment, punctuation.definition.comment",
-            s.comment.to_hex(),
-            Some("italic"),
-        ),
-        (
-            "Keyword",
-            "keyword, storage.type, storage.modifier",
-            s.keyword.to_hex(),
-            Some("bold"),
-        ),
-        ("Operator", "keyword.operator", s.operator.to_hex(), None),
-        (
-            "Function",
-            "entity.name.function, support.function",
-            s.function.to_hex(),
-            None,
-        ),
-        (
-            "Method",
-            "meta.function-call.method, entity.name.method",
-            s.method.to_hex(),
-            None,
-        ),
-        (
-            "Type",
-            "entity.name.type, entity.name.class, support.type",
-            s.type_.to_hex(),
-            None,
-        ),
-        (
-            "Variable",
-            "variable, variable.other",
-            s.variable.to_hex(),
-            None,
-        ),
-        (
-            "Parameter",
-            "variable.parameter",
-            s.parameter.to_hex(),
-            None,
-        ),
-        (
-            "Property",
-            "variable.other.property, support.type.property-name",
-            s.property.to_hex(),
-            None,
-        ),
-        ("String", "string", s.string.to_hex(), None),
-        (
-            "Escape",
-            "constant.character.escape",
-            s.escape.to_hex(),
-            None,
-        ),
-        ("Number", "constant.numeric", s.number.to_hex(), None),
-        (
-            "Boolean",
-            "constant.language.boolean",
-            s.boolean.to_hex(),
-            None,
-        ),
-        (
-            "Constant",
-            "constant.language, constant.other",
-            s.constant.to_hex(),
-            None,
-        ),
-        ("Punctuation", "punctuation", s.punctuation.to_hex(), None),
-        ("Tag", "entity.name.tag", s.tag.to_hex(), None),
-        (
-            "Attribute",
-            "entity.other.attribute-name",
-            s.attribute.to_hex(),
-            None,
-        ),
-        (
-            "Macro",
-            "meta.macro, entity.name.function.macro",
-            s.macro_.to_hex(),
-            None,
-        ),
-        (
-            "Invalid",
-            "invalid, invalid.illegal",
-            s.invalid.to_hex(),
-            Some("bold"),
-        ),
-        ("Diff Inserted", "markup.inserted", d.add_fg.to_hex(), None),
-        ("Diff Deleted", "markup.deleted", d.delete_fg.to_hex(), None),
-        ("Diff Changed", "markup.changed", d.change_fg.to_hex(), None),
-    ];
-    for (name, scope, fg, style) in rules {
+    for rule in rules {
         out.push_str("    <dict>\n");
         out.push_str(&format!(
-            "      <key>name</key>\n      <string>{name}</string>\n"
+            "      <key>name</key>\n      <string>{}</string>\n",
+            xml_escape(rule.name)
         ));
         out.push_str(&format!(
-            "      <key>scope</key>\n      <string>{scope}</string>\n"
+            "      <key>scope</key>\n      <string>{}</string>\n",
+            xml_escape(rule.scope)
         ));
         out.push_str("      <key>settings</key>\n      <dict>\n");
-        out.push_str(&format!(
-            "        <key>foreground</key>\n        <string>{fg}</string>\n"
-        ));
-        if let Some(font_style) = style {
+        if let Some(fg) = &rule.foreground {
+            out.push_str(&format!(
+                "        <key>foreground</key>\n        <string>{fg}</string>\n"
+            ));
+        }
+        if let Some(bg) = &rule.background {
+            out.push_str(&format!(
+                "        <key>background</key>\n        <string>{bg}</string>\n"
+            ));
+        }
+        if let Some(font_style) = rule.font_style {
             out.push_str(&format!(
                 "        <key>fontStyle</key>\n        <string>{font_style}</string>\n"
             ));
@@ -2122,6 +1631,12 @@ fn render_tmtheme_xml(theme: &ResolvedTheme, omit_background: bool) -> String {
 
     out.push_str("  </array>\n</dict>\n</plist>\n");
     out
+}
+
+fn render_tmtheme_xml(theme: &ResolvedTheme, omit_background: bool) -> String {
+    let global = tmtheme_global_settings(theme, !omit_background);
+    let rules = tmtheme_syntax_rules(theme);
+    render_tmtheme_document(&format!("Kiseki ({})", theme.name), &global, &rules)
 }
 
 /// Renders `generated/delta.gitconfig`.
@@ -2290,6 +1805,22 @@ mod tests {
     use kiseki_schema::ThemePack;
     use kiseki_types::RenderingProfile;
 
+    /// Slice out the top-level `<key>settings</key>` dictionary of a `.tmTheme`
+    /// plist, i.e. the *global* settings as opposed to the per-scope rules that
+    /// follow it. Scope rules legitimately carry `<key>background</key>` (diff
+    /// rows, inline code), so "no forced canvas background" can only be
+    /// asserted on this slice.
+    fn codex_global_settings(tmtheme: &str) -> &str {
+        let start = tmtheme
+            .find("<key>settings</key>")
+            .expect(".tmTheme must carry a global settings dict");
+        let body = &tmtheme[start..];
+        let end = body
+            .find("</dict>")
+            .expect("global settings dict must close");
+        &body[..end]
+    }
+
     fn theme() -> ResolvedTheme {
         let pack = ThemePack {
             manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
@@ -2298,6 +1829,159 @@ mod tests {
                 .unwrap(),
         };
         ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced)
+    }
+
+    /// The exact `CustomTheme` property set of Qoder CLI 1.1.105, read out of the
+    /// schema embedded in `bundle/qodercli.js`. `additionalProperties: false`
+    /// applies at every level, so emitting one key outside this set makes Qoder
+    /// reject the theme outright — and omitting an optional key just falls back.
+    const QODER_SCHEMA_KEYS: &[&str] = &[
+        "type",
+        "name",
+        "text",
+        "background",
+        "border",
+        "ui",
+        "status",
+        "Background",
+        "Foreground",
+        "LightBlue",
+        "AccentBlue",
+        "AccentPurple",
+        "AccentCyan",
+        "AccentGreen",
+        "AccentYellow",
+        "AccentRed",
+        "DiffAdded",
+        "DiffRemoved",
+        "Comment",
+        "Gray",
+        "DarkGray",
+        "GradientColors",
+    ];
+
+    #[test]
+    fn qoder_theme_matches_the_embedded_schema_exactly() {
+        let doc: serde_json::Value = serde_json::from_str(&render_qoder(&theme())).unwrap();
+        let obj = doc.as_object().unwrap();
+
+        let mut emitted: Vec<&str> = obj.keys().map(String::as_str).collect();
+        emitted.sort_unstable();
+        let mut expected: Vec<&str> = QODER_SCHEMA_KEYS.to_vec();
+        expected.sort_unstable();
+        assert_eq!(
+            emitted, expected,
+            "top-level key set drifted from the schema"
+        );
+
+        // Nested objects are `additionalProperties: false` too.
+        for (parent, allowed) in [
+            ("text", &["primary", "secondary", "link", "accent"][..]),
+            ("border", &["default", "focused"][..]),
+            ("ui", &["comment", "symbol", "gradient"][..]),
+            ("status", &["error", "success", "warning"][..]),
+        ] {
+            let mut got: Vec<&str> = obj[parent]
+                .as_object()
+                .unwrap_or_else(|| panic!("{parent} must be an object"))
+                .keys()
+                .map(String::as_str)
+                .collect();
+            got.sort_unstable();
+            let mut want: Vec<&str> = allowed.to_vec();
+            want.sort_unstable();
+            assert_eq!(got, want, "{parent} key set drifted from the schema");
+        }
+
+        let mut bg: Vec<&str> = obj["background"]
+            .as_object()
+            .expect("background must be an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        bg.sort_unstable();
+        assert_eq!(bg, vec!["diff", "primary"]);
+        let mut diff: Vec<&str> = obj["background"]["diff"]
+            .as_object()
+            .expect("background.diff must be an object")
+            .keys()
+            .map(String::as_str)
+            .collect();
+        diff.sort_unstable();
+        assert_eq!(diff, vec!["added", "removed"]);
+
+        assert_eq!(obj["type"], "custom");
+        assert_eq!(obj["name"], "Kiseki");
+    }
+
+    /// Codex resolves each statusline `Color` role (`status-model`, `status-path`,
+    /// …) by looking up a fixed list of TextMate selectors, so those selectors —
+    /// not the role names — are what a theme has to colour. A selector only
+    /// matches a scope equal to or below it, so `markup.heading.markdown` cannot
+    /// stand in for `markup.heading`. Every selector below must appear as its own
+    /// entry in some rule's comma-separated scope list.
+    #[test]
+    fn codex_theme_colours_every_statusline_selector() {
+        let tm = render_codex_tmtheme(&theme());
+
+        let mut selectors: Vec<&str> = Vec::new();
+        for chunk in tm.split("<key>scope</key>") {
+            let Some(rest) = chunk.split_once("<string>") else {
+                continue;
+            };
+            let Some((list, _)) = rest.1.split_once("</string>") else {
+                continue;
+            };
+            selectors.extend(list.split(',').map(str::trim).filter(|s| !s.is_empty()));
+        }
+        assert!(!selectors.is_empty(), "no <key>scope</key> rules found");
+
+        for selector in [
+            // status-model
+            "entity.name.type",
+            "support.type",
+            "variable",
+            // status-path
+            "string",
+            "markup.underline.link",
+            // status-branch
+            "entity.name.function",
+            "entity.name.tag",
+            // status-state
+            "keyword.control",
+            "keyword",
+            // status-usage
+            "constant.numeric",
+            "constant",
+            // status-limit
+            "constant.language",
+            "storage.type",
+            // status-metadata
+            "comment",
+            "constant.other",
+            // status-mode
+            "storage.modifier",
+            "keyword.operator",
+            // status-thread
+            "markup.heading",
+            "entity.name.section",
+            // status-progress
+            "markup.inserted",
+        ] {
+            // syntect matches a selector against a scope equal to it or below it,
+            // so `keyword` covers `keyword.control` while `markup.heading.markdown`
+            // does not cover `markup.heading`.
+            let covered = selectors.iter().any(|rule| {
+                *rule == selector
+                    || (selector.len() > rule.len()
+                        && selector.starts_with(rule)
+                        && selector.as_bytes()[rule.len()] == b'.')
+            });
+            assert!(
+                covered,
+                "statusline selector {selector} has no matching rule; the footer item falls back to the global foreground"
+            );
+        }
     }
 
     #[test]
@@ -2328,7 +2012,9 @@ mod tests {
 
         let opencode = render_opencode(&t);
         let parsed: serde_json::Value = serde_json::from_str(&opencode).unwrap();
-        assert_eq!(parsed["defs"]["base"], "#0B090A");
+        // OpenCode themes inline resolved hex values; `defs` is kept empty.
+        assert_eq!(parsed["theme"]["text"], "#ECE4DA");
+        assert!(parsed["defs"].as_object().unwrap().is_empty());
 
         let bat = render_bat_tmtheme(&t);
         assert!(bat.starts_with("<?xml version=\"1.0\""));
@@ -2378,8 +2064,8 @@ mod tests {
 
         // OpenCode solid vs transparent
         let oc_solid: serde_json::Value = serde_json::from_str(&render_opencode(&solid)).unwrap();
-        assert_eq!(oc_solid["theme"]["background"], "base");
-        assert_eq!(oc_solid["theme"]["backgroundPanel"], "mantle");
+        assert_eq!(oc_solid["theme"]["background"], "#0B090A");
+        assert_eq!(oc_solid["theme"]["backgroundPanel"], "#0E0B0C");
         assert!(oc_solid["theme"]["markdownHeading"].is_string());
         assert!(oc_solid["theme"]["diffContextBg"].is_string());
 
@@ -2402,13 +2088,18 @@ mod tests {
         assert_eq!(cc_trans["base"], "dark-ansi");
 
         // Codex .tmTheme solid vs transparent
+        // Codex never reads the global `settings.background`, so Kiseki omits it
+        // in every mode; the `<key>background</key>` entries that remain belong
+        // to scope rules (diff rows, inline code).
         let codex_solid = render_codex_tmtheme(&solid);
-        assert!(codex_solid.contains("<key>background</key>"));
+        assert!(!codex_global_settings(&codex_solid).contains("<key>background</key>"));
+        assert!(codex_solid.contains("<string>markup.inserted</string>"));
         let codex_trans = render_codex_tmtheme(&transparent);
-        assert!(!codex_trans.contains("<key>background</key>"));
+        assert!(!codex_global_settings(&codex_trans).contains("<key>background</key>"));
         assert!(codex_trans.contains("<key>foreground</key>"));
 
-        // Pi Coding Agent solid vs transparent (`""`)
+        // Pi Coding Agent solid vs transparent (`""`). Every `colors` entry is a
+        // `$var` reference into the sibling `vars` table.
         let pi_solid: serde_json::Value = serde_json::from_str(&render_pi(&solid)).unwrap();
         assert_eq!(pi_solid["name"], "kiseki");
         assert_eq!(pi_solid["appearance"], "dark");
@@ -2416,24 +2107,30 @@ mod tests {
             pi_solid["$schema"],
             "https://pi.dev/schemas/theme.schema.json"
         );
-        assert_eq!(pi_solid["colors"]["userMessageBg"], "userMessageBg");
-        assert_eq!(pi_solid["colors"]["toolPendingBg"], "toolPendingBg");
-        assert_eq!(pi_solid["colors"]["selectedBg"], "selectionBg");
-        assert_eq!(pi_solid["colors"]["thinkingMax"], "thinkingMax");
-        assert_eq!(pi_solid["export"]["pageBg"], "base");
+        assert_eq!(pi_solid["colors"]["userMessageBg"], "$userMessageBg");
+        assert_eq!(pi_solid["colors"]["toolPendingBg"], "$toolPendingBg");
+        assert_eq!(pi_solid["colors"]["selectedBg"], "$selectionBg");
+        assert_eq!(pi_solid["colors"]["thinkingMax"], "$thinkingMax");
+        assert_eq!(pi_solid["export"]["pageBg"], "$base");
         let pi_trans: serde_json::Value = serde_json::from_str(&render_pi(&transparent)).unwrap();
         assert_eq!(pi_trans["name"], "kiseki");
         assert_eq!(pi_trans["colors"]["userMessageBg"], "");
         assert_eq!(pi_trans["colors"]["toolPendingBg"], "");
-        assert_eq!(pi_trans["colors"]["selectedBg"], "selectionBg");
-        assert_eq!(pi_trans["colors"]["searchMatchBg"], "matchBg");
+        assert_eq!(pi_trans["colors"]["selectedBg"], "$selectionBg");
+        assert_eq!(pi_trans["colors"]["searchMatchBg"], "$selectionBg");
 
         let step_solid: serde_json::Value = serde_json::from_str(&render_stepcode(&solid)).unwrap();
         let step_trans: serde_json::Value =
             serde_json::from_str(&render_stepcode(&transparent)).unwrap();
         assert!(step_solid.get("appearance").is_none());
         assert!(step_solid["colors"].get("scrollbarTrack").is_none());
-        assert_eq!(step_solid["colors"]["mdTableHeader"], "mdHeading");
+        // `mdTableHeader` / `codeInlineBg` are emitted as literal hex rather than
+        // `$var` references: `vars` entries can only be 6-digit hex, so a
+        // reference could never express the `""` that see-through mode needs.
+        assert_eq!(
+            step_solid["colors"]["mdTableHeader"],
+            solid.markdown.heading.to_hex()
+        );
         assert_eq!(
             step_solid["colors"]["codeInlineBg"],
             solid.markdown.code_block_bg.to_hex()
@@ -2448,23 +2145,31 @@ mod tests {
         ] {
             assert_eq!(step_trans["colors"][key], "", "{key}");
         }
-        assert_eq!(step_trans["colors"]["selectedBg"], "selectionBg");
-        assert_eq!(step_trans["colors"]["searchMatchBg"], "matchBg");
+        assert_eq!(step_trans["colors"]["selectedBg"], "$selectionBg");
+        assert_eq!(step_trans["colors"]["searchMatchBg"], "$selectionBg");
 
         // Gemini CLI solid vs transparent
         let gem_solid: serde_json::Value =
             serde_json::from_str(&render_gemini_cli(&solid)).unwrap();
         assert_eq!(gem_solid["Background"], "#0B090A");
+        // Gemini CLI rejects `none`/`transparent` colours, so both modes emit a
+        // real hex `Background`; see-through is switched by the adapter writing
+        // `ui.useBackgroundColor = false` into settings.json.
         let gem_trans: serde_json::Value =
             serde_json::from_str(&render_gemini_cli(&transparent)).unwrap();
-        assert_eq!(gem_trans["Background"], "none");
+        assert_eq!(gem_trans["Background"], "#0B090A");
 
         // Charm Crush solid vs transparent
+        // Crush themes are a flat 57-key palette document with no `defs`/`theme`
+        // wrapper, and `none`/`transparent` are illegal palette colours — so both
+        // modes render identically and the adapter flips `options.tui.transparent`.
         let crush_solid: serde_json::Value = serde_json::from_str(&render_crush(&solid)).unwrap();
-        assert_eq!(crush_solid["theme"]["background"], "base");
+        assert!(crush_solid["theme"].is_null());
+        assert!(crush_solid["defs"].is_null());
+        assert_eq!(crush_solid["bg_base"], "#0B090A");
         let crush_trans: serde_json::Value =
             serde_json::from_str(&render_crush(&transparent)).unwrap();
-        assert_eq!(crush_trans["theme"]["background"], "none");
+        assert_eq!(crush_trans, crush_solid);
     }
 
     #[test]
@@ -2508,7 +2213,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            oc["defs"]["base"], "#0F0B19",
+            oc["theme"]["text"], "#F7EBF4",
             "agent artifact must use kyoto-sakura"
         );
 

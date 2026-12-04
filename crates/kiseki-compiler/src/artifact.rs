@@ -165,6 +165,8 @@ pub mod names {
     pub const AGENTS_PI_HUD_JSON: &str = "agents/pi-hud.json";
     pub const AGENTS_PI_HUD_TS: &str = "agents/pi-kiseki-hud.ts";
     pub const AGENTS_GEMINI_CLI_JSON: &str = "agents/gemini-cli.json";
+    pub const AGENTS_QWEN_CODE_JSON: &str = "agents/qwen-code.json";
+    pub const AGENTS_QODER_JSON: &str = "agents/qoder.json";
     pub const AGENTS_CRUSH_JSON: &str = "agents/crush.json";
     pub const AGENTS_KIMI_JSON: &str = "agents/kimi.json";
     pub const AGENTS_MINIMAX_CODE_JSON: &str = "agents/minimax-code.json";

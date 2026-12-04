@@ -6349,32 +6349,84 @@ fn composition_from_state(comp: &CompositionState) -> Composition {
 
 fn agent_capability_note(id: &str, lang: Lang) -> &'static str {
     match (id, lang) {
-        ("claude-code", Lang::Zh) => "原生热重载 JSON · 支持 transparent (dark-ansi)",
-        ("claude-code", Lang::En) => "Native hot-reload JSON · supports transparent (dark-ansi)",
-        ("opencode", Lang::Zh) => "全语义 Markdown/Diff · 支持 transparent (\"none\")",
-        ("opencode", Lang::En) => "Full Markdown/Diff JSON · supports transparent (\"none\")",
-        ("codex", Lang::Zh) => "TextMate .tmTheme 语法与 Diff 配色",
-        ("codex", Lang::En) => "TextMate .tmTheme syntax & diff colors",
-        ("pi", Lang::Zh) => "原生 JSON · 支持全透明透底 (\"\")",
-        ("pi", Lang::En) => "Native JSON · full \"\" transparency support",
-        ("gemini-cli", Lang::Zh) => "无损局部补丁 ~/.gemini/settings.json",
-        ("gemini-cli", Lang::En) => "Lossless JSON patch on ~/.gemini/settings.json",
-        ("crush", Lang::Zh) => "Charm Crush 原生 JSON · 支持透底",
-        ("crush", Lang::En) => "Charm Crush native JSON · supports transparent",
-        ("agy", Lang::Zh) => "终端色板透传（建议配置 colorScheme = terminal）",
-        ("agy", Lang::En) => "ANSI terminal passthrough (set colorScheme = terminal)",
-        ("qoder" | "qwen-code", Lang::Zh) => "在 /theme 中选择 ANSI，使用终端色板",
-        ("qoder" | "qwen-code", Lang::En) => "Select ANSI in /theme to use the terminal palette",
-        ("copilot", Lang::Zh) => "使用 /theme default；部分界面颜色由 Copilot 主题指定",
-        ("copilot", Lang::En) => "Use /theme default; some colors are set by Copilot",
-        ("kimi", Lang::Zh) => "在 /theme 的自定义主题中选择 kiseki",
-        ("kimi", Lang::En) => "Select kiseki under Custom in /theme",
-        ("minimax-code", Lang::Zh) => "运行 mcode，在 /theme 中选择 kiseki",
-        ("minimax-code", Lang::En) => "Launch mcode and select kiseki in /theme",
-        ("stepcode", Lang::Zh) => "运行 step --use-theme kiseki 加载原生主题",
-        ("stepcode", Lang::En) => "Launch step --use-theme kiseki to load the native theme",
-        ("zcode", Lang::Zh) => "运行 zcode 或 zcode tui 时切换宿主终端配色",
-        ("zcode", Lang::En) => "Switch the host terminal palette when launching zcode or zcode tui",
+        ("claude-code", Lang::Zh) => {
+            "原生 JSON · 41 个 override 键 · 自动写 settings.json theme · 透底走 dark-ansi/light-ansi"
+        }
+        ("claude-code", Lang::En) => {
+            "Native JSON · 41 override keys · auto-writes settings.json theme · transparent via dark-ansi/light-ansi"
+        }
+        ("opencode", Lang::Zh) => {
+            "原生 JSON · 52 键全语义 Markdown/Diff · 自动写 tui.json theme · 透底走 \"none\""
+        }
+        ("opencode", Lang::En) => {
+            "Native JSON · all 52 semantic Markdown/Diff keys · auto-writes tui.json theme · transparent via \"none\""
+        }
+        ("codex", Lang::Zh) => {
+            "TextMate .tmTheme · 语法 + Diff + codex.accent + 10 个 status-* scope · 自动写 [tui] theme"
+        }
+        ("codex", Lang::En) => {
+            "TextMate .tmTheme · syntax + diff + codex.accent + 10 status-* scopes · auto-writes [tui] theme"
+        }
+        ("pi", Lang::Zh) => {
+            "原生 JSON · 56 键 · 自动写 settings.json theme · \"\" 全透底 · 热重载"
+        }
+        ("pi", Lang::En) => {
+            "Native JSON · 56 keys · auto-writes settings.json theme · full \"\" transparency · hot reload"
+        }
+        ("stepcode", Lang::Zh) => {
+            "Pi 兼容 JSON · 57 键 · 自动写 settings.json theme · \"\" 全透底 · 热重载"
+        }
+        ("stepcode", Lang::En) => {
+            "Pi-compatible JSON · 57 keys · auto-writes settings.json theme · full \"\" transparency · hot reload"
+        }
+        ("gemini-cli", Lang::Zh) => {
+            "无损补丁 ~/.gemini/settings.json · 自动激活 · 透底需 ui.useBackgroundColor=false"
+        }
+        ("gemini-cli", Lang::En) => {
+            "Lossless patch of ~/.gemini/settings.json · auto-activates · transparency needs ui.useBackgroundColor=false"
+        }
+        ("qwen-code", Lang::Zh) => {
+            "原生 ui.customThemes.Kiseki · 自动激活 · 13 键 + DiffModified"
+        }
+        ("qwen-code", Lang::En) => {
+            "Native ui.customThemes.Kiseki · auto-activates · 13 keys + DiffModified"
+        }
+        ("qoder", Lang::Zh) => {
+            "原生 ui.customThemes.Kiseki · 自动激活 · 扁平键 + 嵌套语义键 · 背景自动透底"
+        }
+        ("qoder", Lang::En) => {
+            "Native ui.customThemes.Kiseki · auto-activates · flat + nested semantic keys · background auto-transparent"
+        }
+        ("crush", Lang::Zh) => {
+            "原生扁平 palette 56 键 · 自动写 options.tui.active_theme · 透底走 options.tui.transparent"
+        }
+        ("crush", Lang::En) => {
+            "Native flat 56-key palette · auto-writes options.tui.active_theme · transparency via options.tui.transparent"
+        }
+        ("kimi", Lang::Zh) => {
+            "原生 JSON 19 键 · 自动写 tui.toml theme · 无热重载，需 /reload-tui"
+        }
+        ("kimi", Lang::En) => {
+            "Native JSON 19 keys · auto-writes tui.toml theme · no hot reload, needs /reload-tui"
+        }
+        ("minimax-code", Lang::Zh) => {
+            "原生 JSON 20+13 键 · 自动写 tui-settings.json theme · 不支持透底"
+        }
+        ("minimax-code", Lang::En) => {
+            "Native JSON 20+13 keys · auto-writes tui-settings.json theme · transparency unsupported"
+        }
+        ("agy", Lang::Zh) => {
+            "终端色板透传（建议配置 colorScheme = terminal）· 上游无自定义主题"
+        }
+        ("agy", Lang::En) => {
+            "ANSI terminal passthrough (set colorScheme = terminal) · no upstream custom themes"
+        }
+        ("copilot", Lang::Zh) => {
+            "使用 /theme default · theme 为闭合枚举，上游无自定义主题"
+        }
+        ("copilot", Lang::En) => {
+            "Use /theme default · theme is a closed enum, no upstream custom themes"
+        }
         (_, Lang::Zh) => "Coding Agent 主题产物",
         (_, Lang::En) => "Coding Agent theme drop-in",
     }

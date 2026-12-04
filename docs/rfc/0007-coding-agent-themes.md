@@ -39,7 +39,7 @@ flowchart LR
         OC["OpenCode JSON"]
         CC["Claude Code JSON"]
         CX["Codex CLI .tmTheme"]
-        Other["Pi / Gemini CLI / Crush / agy"]
+        Other["Pi / Gemini CLI / Crush / Qwen Code / Qoder / Kimi / MiniMax Code / StepCode / agy / copilot"]
     end
 
     T1 --> Schema
@@ -91,7 +91,7 @@ flowchart LR
 | 字段 | 类型 | 必填 | 默认值 | 语义说明 |
 | :--- | :--- | :---: | :--- | :--- |
 | `category` | `"terminal" \| "agent" \| "universal"` | 否 | `"terminal"` | 主题主定位。既有主题与官方 4 套终端主题默认视为 `"terminal"` |
-| `tunedFor` | `string[]`（白名单枚举） | 否 | `[]` | 声明作者重点实测与精调过的 Agent ID（枚举：`opencode`、`claude-code`、`codex`、`pi`、`gemini-cli`、`crush`、`agy`）。**仅用于能力披露与市场筛选，绝不阻止其他 Agent 使用该主题** |
+| `tunedFor` | `string[]`（白名单枚举） | 否 | `[]` | 声明作者重点实测与精调过的 Agent ID（枚举共 13 项：`opencode`、`claude-code`、`codex`、`pi`、`gemini-cli`、`crush`、`agy`、`qoder`、`qwen-code`、`copilot`、`kimi`、`minimax-code`、`stepcode`）。**仅用于能力披露与市场筛选，绝不阻止其他 Agent 使用该主题**。该枚举必须与 `crates/kiseki-types/src/policy.rs` 的 `KNOWN_CODING_AGENTS` 及 [schemas/manifest.v1.schema.json](../../schemas/manifest.v1.schema.json) 的 `tunedFor.items.enum` 保持同步 |
 | `layers` 增量值 | 追加 `"markdown"`、`"agent"` | — | — | 显式声明包内手调了 `markdown` / `agent` 语义段 |
 | `previews` | `{ terminal?, agent? }` | 否 | 省略 | 双栖主题可分别提供终端截图与 Agent TUI 截图，Gallery 详情卡支持切换预览 |
 
@@ -182,11 +182,15 @@ flowchart LR
 
 在 `tokens.json#overrides` 下增量开放受白名单约束的纯色覆写块：
 
-- `overrides.claudeCode`：`base`（`dark | light | dark-ansi | light-ansi | dark-daltonized | light-daltonized`）、`claude`、`promptBorder`、`bashBorder`、`permission`、`thinking`、`diffAddedWord`、`diffRemovedWord`、`success`、`error`。
-- `overrides.opencode`：`diffAddedLineNumberBg`、`diffRemovedLineNumberBg`、`backgroundMenu`、`borderSubtle`。
-- `overrides.pi`：`customMessageBg`、`customMessageLabel`、`thinkingBorder`。
+- `overrides.claudeCode`：`base`（`dark | light | dark-ansi | light-ansi | dark-daltonized | light-daltonized`）、`claude`、`promptBorder`、`bashBorder`、`permission`、`thinking`、`diffAddedWord`、`diffRemovedWord`、`success`、`error`（合计 `base` + 41 色）。
+- `overrides.opencode`：`diffAddedLineNumberBg`、`diffRemovedLineNumberBg`、`backgroundMenu`、`borderSubtle`（合计 6 键）。
+- `overrides.pi`：`customMessageBg`、`customMessageLabel`、`thinkingBorder`（合计 3 键）。
 
-所有覆写键均受 `hexColor` 或白名单枚举校验，继续严格遵守 ADR-012 零代码执行红线。
+除上述三段外，现已补齐到与 13 个 Agent 对齐的 11 个类型化覆写段：`claudeCode`、`opencode`、`codex`（10）、`pi`（3）、`stepcode`（2）、`gemini`（6）、`qwenCode`（1）、`qoder`（25）、`crush`（31）、`kimi`（19）、`minimaxCode`（14 + 13）。逐段键名与典型用途见 [Coding Agent 主题指南 §7.1](../guides/coding-agents.md)。每个覆写 struct 均为 `deny_unknown_fields`，写错键名会在校验期直接报错而非静默忽略。
+
+为避免上游发版新增 token 时被迫等 Kiseki 跟进，另开放 `overrides.passthrough.<agent>` 逃生口：只允许 `claude-code` / `opencode` / `codex` / `pi` / `stepcode` / `gemini-cli` / `qwen-code` / `qoder` / `crush` / `kimi` / `minimax-code` 这 11 个键，值必须是 JSON 对象，`null` 表示删除该键，并在所有类型化覆写**之后**合并（优先级最高）。`codex` 的 passthrough 会逐条校验 scope 语法、颜色（3/6/8 位 hex）与 `fontStyle`（`bold` / `underline` / `italic` / `normal`），非法条目直接丢弃——因为 syntect 遇到一个坏值就会让整个主题加载失败、Codex 静默回落到默认主题。未文档化的上游 token（如 Claude Code 的 9 个未文档化 token、14 个 `rainbow_*` 与 8 个 `*_FOR_SUBAGENTS_ONLY`）只能通过 passthrough 使用。
+
+所有覆写键均受 `hexColor` 或白名单枚举校验，继续严格遵守 ADR-012 零代码执行红线；主题包不得自带 Agent 主题文件（安装器只接受 `png` / `jpg` / `jpeg` / `webp` 四种资源扩展名，Agent 产物 100% 由编译器生成）。
 
 ---
 
@@ -204,12 +208,19 @@ flowchart LR
 
 | Coding Agent | `solid` 编译产物 | `transparent` 编译产物 | 上游技术边界 |
 | :--- | :--- | :--- | :--- |
-| **OpenCode** | `background: base` / `backgroundPanel: mantle` / `backgroundElement: surface0` | `background: "none"` / `backgroundPanel: "none"` / `backgroundElement: "none"` | 修复现 `render_opencode` 写死实心底色问题；部分版本弹窗遮罩层仍可能变实心黑（在 `doctor` 提示） |
-| **Pi Coding Agent** | 填入完整 `userMessageBg` / `tool*Bg` / `base` | 背景类槽位输出 `""`（回退终端默认背景） | 原生全透底支持度最佳 |
-| **Claude Code** | `base: "dark"/"light"` + 完整色值覆写 | 优先 `base: "dark-ansi"/"light-ansi"`，主画布透底 | 主画布可透出立绘/Shader；局部内建气泡/输入框仍为实心块 |
-| **Codex CLI** | `.tmTheme` 带 `background: surfaces.base` | `.tmTheme` 省略强制画布背景，依赖终端调色板 | `.tmTheme` 仅控制代码/Diff 高亮，外壳气泡受上游限制 |
-| **Gemini CLI** | `"Background": surfaces.base` | `"Background": "none"` | 新版输入区可能带实心底色 |
-| **Antigravity CLI (`agy`)** | 提示配对预设或独立 Agent Profile | 建议 `"colorScheme": "terminal"` 继承宿主终端画布 | 无外部自定义主题文件，天然透传终端配置 |
+| **OpenCode** | `background: base` / `backgroundPanel: mantle` / `backgroundElement: surface0` | 9 个背景类键（含 `background` / `backgroundPanel` / `backgroundElement`）输出 `"none"`（与 `"transparent"` 完全等价） | 修复现 `render_opencode` 写死实心底色问题；`selectedListItemText` 与所有前景色保持实色；部分版本弹窗遮罩层仍可能变实心黑（在 `doctor` 提示） |
+| **Pi Coding Agent** | 填入完整 `userMessageBg` / `tool*Bg` / `base` | 5 个背景槽位输出 `""`（回退终端默认背景） | 原生全透底支持度最佳 |
+| **StepCode** | 背景槽位写入实色（与 Pi 同源槽位） | 5 个背景槽位输出 `""`，另需 `codeInlineBg: ""` | 与 Pi 同源；额外需要 `codeInlineBg: ""` 才能完全透底 |
+| **Claude Code** | `base: "dark"/"light"` + 完整色值覆写 | `base` 切到 `"dark-ansi"` / `"light-ansi"` | 上游**没有任何 alpha 或 `none` 值**，ANSI preset 是唯一透底手段；主画布可透出立绘/Shader，局部内建气泡/输入框仍为实心块 |
+| **Codex CLI** | `.tmTheme` 带 `background: surfaces.base` | `.tmTheme` 全局 `settings` 省略 `background` | 上游根本不读 `settings.background`，画布永远是终端背景；syntect 支持 `#rrggbbaa` alpha；`.tmTheme` 仅控制代码/Diff 高亮，外壳气泡受上游限制 |
+| **Gemini CLI** | `"Background": surfaces.base` | 主题写 `"Background": "none"` **＋** 适配器写 `ui.useBackgroundColor = false` | 单靠主题不够：上游会用半行字符给输入框与消息气泡刷实心底，必须关掉 `ui.useBackgroundColor`；新版输入区可能带实心底色 |
+| **Qwen Code** | `"Background": surfaces.base` | 主题写 `"Background": "none"` | 与 Gemini 同源；上游不支持 `none`，实际靠终端背景覆盖生效 |
+| **Qoder CLI** | 写入实色主题背景 | 无需额外处理 | 上游发现主题背景与终端一致时，会自动用真实终端背景覆盖并派生 `DarkGray` / `InputBackground` / `MessageBackground` / `FocusBackground` |
+| **Charm Crush** | `base` 继承内置主题 + 完整 palette | 适配器写 `options.tui.transparent = true` | 主题文件里 `"none"` / `"transparent"` 是**非法颜色**，会让整个主题被拒并回落默认；透底只能靠这个全局开关 |
+| **Kimi Code** | 19 个 token 全部写入实色 | 天然透底（无需额外产物） | 上游 19 个 token 里**没有任何背景槽位**，也没有 `""` 形式，所以一直是透底的（但背景也不可调） |
+| **MiniMax Code** | 写入实色 | **不支持** | 已安装版本里 `""` 是 falsy，会静默回退到 appearance 默认色，因此 Kiseki 始终输出实色 |
+| **Antigravity CLI (`agy`)** | 提示配对预设或独立 Agent Profile | 建议 `"colorScheme": "terminal"` 继承宿主终端画布 | `colorScheme` 只有 8 个内置枚举，无外部自定义主题文件，天然透传终端配置 |
+| **GitHub Copilot CLI** | 无产物（Tier 3 终端色板透传） | 提示使用 `/theme default` | `theme` 是闭合枚举，无任何自定义主题入口；非 `github` 家族从查询到的终端颜色派生 |
 
 ---
 
@@ -321,15 +332,24 @@ flowchart LR
 | **Phase 1 (P0)** | **Codex CLI** | `generated/agents/codex.tmTheme` | `~/.codex/themes/kiseki.tmTheme`（尊重 `$CODEX_HOME`；Drop-in，复用现 `.tmTheme` 编译器） |
 | **Phase 2 (P1)** | **Pi Coding Agent** | `generated/agents/pi.json` | `~/.pi/agent/themes/kiseki.json`（Drop-in，原生 `""` 全透底） |
 | **Phase 2 (P1)** | **Gemini CLI** | `generated/agents/gemini-cli.json` | `~/.gemini/settings.json`（无损局部 JSON Patch 或独立 Extension） |
-| **Phase 2 (P1)** | **Charm Crush** | `generated/agents/crush.json` | `$XDG_CONFIG_HOME/crush/themes/kiseki.json`（Drop-in） |
+| **Phase 2 (P1)** | **Charm Crush** | `generated/agents/crush.json` | `$XDG_CONFIG_HOME/crush/themes/kiseki.json`（Drop-in）；自动写 `crush.json` 的 `options.tui.active_theme = "kiseki"` |
+| **Phase 2 (P1)** | **Qwen Code** | `generated/agents/qwen-code.json` | `~/.qwen/settings.json`（无损补丁 `ui.customThemes.Kiseki`；自动设 `ui.theme = "Kiseki"`） |
+| **Phase 2 (P1)** | **Qoder CLI** | `generated/agents/qoder.json` | `$QODER_CONFIG_DIR/settings.json`（默认 `~/.qoder/`；无损补丁 `ui.customThemes.Kiseki`；自动设 `ui.theme = "Kiseki"`） |
+| **Phase 2 (P1)** | **Kimi Code** | `generated/agents/kimi.json` | `$KIMI_CODE_HOME/themes/kiseki.json`（默认 `~/.kimi-code/`；Drop-in）；自动写 `tui.toml` 的 `theme = "kiseki"`；**无热重载**，需 `/reload-tui` |
+| **Phase 2 (P1)** | **MiniMax Code** | `generated/agents/minimax-code.json` | `<data-dir>/tui/themes/kiseki.json`（`$MINIMAX_DATA_DIR` / `$MAVIS_DATA_DIR` / `~/.minimax`；Drop-in）；自动写 `tui/tui-settings.json` 的 `theme = "kiseki"` |
+| **Phase 2 (P1)** | **StepCode** | `generated/agents/stepcode.json` | `$STEP_CODING_AGENT_DIR/themes/kiseki.json`（默认 `~/.stepcode/agent/`；Drop-in）；自动写 `settings.json` 的 `theme = "kiseki"` |
 | **Phase 2 (P1)** | **Antigravity CLI (`agy`)** | 终端色板 / `Kiseki Agent` Profile | 探测 `~/.gemini/antigravity-cli/settings.json`，`doctor` 提示配置 `"colorScheme": "terminal"` |
+| **Phase 2 (P1)** | **GitHub Copilot CLI** | 终端色板 | Tier 3 终端色板透传，`doctor` 提示使用 `/theme default` |
 | **Phase 2 (P1)** | **同屏 Profile & 市场分类** | 终端可选 `Kiseki Agent` Profile；Gallery `index.json` 新增 `category` / `tunedFor` / `supportsTransparent` | WT / iTerm2 / WezTerm / Kitty 同屏双主题；官网 `#gallery` 与 CLI 市场支持按 `Terminal / Agent` 筛选 |
 | **Phase 3 (P2)** | **社区主题升维导入** | `kiseki theme import --from claude-code\|opencode\|tmtheme <path>` | 一键将单 Agent 社区主题转换为跨 Agent / 跨终端的标准 Kiseki 主题包 |
+
+> **自动激活已实现（全部 Tier 2 Agent）**：当用户在 `kiseki agent targets` 里勾选了某个 Agent 且其宿主配置文件可写时，Kiseki 除了生成 `generated/agents/*` 产物，还会直接写入该宿主自己的主题键——Claude Code `settings.json` 的 `theme = "custom:kiseki"`；OpenCode `tui.json` 的 `theme = "kiseki"`；Codex `config.toml` 的 `[tui] theme = "kiseki"`；Pi `settings.json` 的 `theme = "kiseki"`；StepCode `settings.json` 的 `theme = "kiseki"`；Gemini CLI `ui.theme = "Kiseki"`；Qwen Code / Qoder `ui.theme = "Kiseki"`；Crush `crush.json` 的 `options.tui.active_theme = "kiseki"`；Kimi `tui.toml` 的 `theme = "kiseki"`（无热重载，需 `/reload-tui`）；MiniMax Code `tui/tui-settings.json` 的 `theme = "kiseki"`。宿主配置文件不可写时降级为「只生成产物」并提示手动设置。取消勾选、`kiseki rollback` 或 `kiseki uninstall` 都会还原这些激活键与补丁块，且**只会删掉 Kiseki 自己写下的值**。
 
 ---
 
 ## 8. 安全红线与兼容保障
 
-1. **零代码执行红线（ADR-012）**：所有新增的 `markdown`、`agent` 及 L5 `overrides.{claudeCode,opencode,pi}` 仅允许严格校验的 `#RRGGBB` 色值与白名单枚举，绝不引入脚本或命令字段。
+1. **零代码执行红线（ADR-012）**：所有新增的 `markdown`、`agent` 及 L5 类型化覆写段（`overrides.{claudeCode,opencode,codex,pi,stepcode,gemini,qwenCode,qoder,crush,kimi,minimaxCode}`）仅允许严格校验的 `#RRGGBB` 色值与白名单枚举，绝不引入脚本或命令字段；`overrides.passthrough` 虽按 Agent 名原样合并，但同样只接受 JSON 对象并按 Agent 校验值类型（`codex` 逐条校验 scope 语法、3/6/8 位 hex 与 `fontStyle` 枚举），且主题包不得自带 Agent 主题文件（安装器只接受 `png` / `jpg` / `jpeg` / `webp`）。
 2. **宿主配置零侵入（ADR-008）**：Drop-in 型 Agent 仅在各自 `themes/` 目录维护 `kiseki.*` 文件；所有落盘、取消勾选清理与回滚继续统一经过 `kiseki-tx` 事务引擎、Symlink 安全写入与 `--render-only` 降级保护。
-3. **离线零网络底线（ADR-015 / ADR-016）**：所有 Agent 探测、多选、编译与落盘路径 100% 离线运行，仅在显式市场浏览/远程安装时走 `kiseki-gallery`。
+3. **激活键补丁只写自己的值（`PatchAgentSetting`）**：新增的 `PatchAgentSetting` 操作只在宿主配置文件里写入 Kiseki 自己的主题键（以及 `ui.customThemes.Kiseki` / `options.tui.transparent` 等补丁块），不触碰任何其他键、注释或格式；清理时仅当该值仍等于 Kiseki 写入的值才移除，用户事后改过的值不会被覆盖或删除。
+4. **离线零网络底线（ADR-015 / ADR-016）**：所有 Agent 探测、多选、编译与落盘路径 100% 离线运行，仅在显式市场浏览/远程安装时走 `kiseki-gallery`。

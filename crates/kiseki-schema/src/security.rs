@@ -134,6 +134,172 @@ pub fn validate_safe_glyph(raw: &str, field: &str) -> Result<(), String> {
     validate_safe_label(raw, field, 12)
 }
 
+/// Coding-agent ids accepted as `overrides.passthrough` keys.
+pub const PASSTHROUGH_AGENT_IDS: &[&str] = &[
+    "claude-code",
+    "opencode",
+    "codex",
+    "pi",
+    "gemini-cli",
+    "crush",
+    "kimi",
+    "minimax-code",
+    "stepcode",
+    "qwen-code",
+    "qoder",
+];
+
+/// Maximum nesting depth of one `overrides.passthrough` document.
+pub const PASSTHROUGH_MAX_DEPTH: usize = 6;
+/// Maximum number of object keys in one `overrides.passthrough` document.
+pub const PASSTHROUGH_MAX_KEYS: usize = 256;
+/// Maximum length of any string (key or value) in a passthrough document.
+pub const PASSTHROUGH_MAX_STRING: usize = 256;
+/// Maximum length of any array in a passthrough document.
+pub const PASSTHROUGH_MAX_ARRAY: usize = 32;
+/// Maximum serialized size of one passthrough document.
+pub const PASSTHROUGH_MAX_BYTES: usize = 16 * 1024;
+
+/// Rejects control characters in free text that reaches a generated config as
+/// a JSON string value.
+///
+/// Unlike [`validate_safe_label`] this permits quotes, backslashes and shell
+/// metacharacters: the artifact writers escape them per format, so only
+/// characters that could smuggle a raw escape sequence into a terminal or an
+/// XML attribute are rejected.
+pub fn validate_safe_text(raw: &str, field: &str, max_len: usize) -> Result<(), String> {
+    let len = raw.chars().count();
+    if len == 0 {
+        return Err(format!("{field} must not be empty"));
+    }
+    if len > max_len {
+        return Err(format!("{field} exceeds {max_len} characters ({len})"));
+    }
+    if let Some(bad) = raw.chars().find(|ch| ch.is_control()) {
+        return Err(format!(
+            "{field} contains forbidden control character {bad:?}"
+        ));
+    }
+    Ok(())
+}
+
+/// Validates a Crush theme name, which must match `^[a-z0-9]+([-_][a-z0-9]+)*$`.
+///
+/// Crush rejects a theme file whose name does not match, and silently falls
+/// back to the default theme, so an invalid `base` would look like a broken
+/// install rather than a typo.
+pub fn validate_crush_theme_name(raw: &str, field: &str) -> Result<(), String> {
+    validate_safe_text(raw, field, 64)?;
+    let mut after_separator = true;
+    for ch in raw.chars() {
+        if ch.is_ascii_lowercase() || ch.is_ascii_digit() {
+            after_separator = false;
+        } else if ch == '-' || ch == '_' {
+            if after_separator {
+                return Err(format!(
+                    "{field} {raw:?} must match ^[a-z0-9]+([-_][a-z0-9]+)*$"
+                ));
+            }
+            after_separator = true;
+        } else {
+            return Err(format!(
+                "{field} {raw:?} must match ^[a-z0-9]+([-_][a-z0-9]+)*$"
+            ));
+        }
+    }
+    if after_separator {
+        return Err(format!(
+            "{field} {raw:?} must match ^[a-z0-9]+([-_][a-z0-9]+)*$"
+        ));
+    }
+    Ok(())
+}
+
+/// Validates one `overrides.passthrough.<agent>` document.
+///
+/// The escape hatch is still declarative data: it is bounded in depth, key
+/// count, string length and size, and it may not carry control characters that
+/// could survive into a `.tmTheme` attribute or a terminal escape.
+pub fn validate_passthrough_document(agent: &str, value: &serde_json::Value) -> Result<(), String> {
+    if !PASSTHROUGH_AGENT_IDS.contains(&agent) {
+        return Err(format!(
+            "passthrough key {agent:?} is not a known coding-agent id (expected one of {})",
+            PASSTHROUGH_AGENT_IDS.join(", ")
+        ));
+    }
+    if !value.is_object() {
+        return Err(format!("passthrough.{agent} must be a JSON object"));
+    }
+    let serialized = serde_json::to_string(value)
+        .map_err(|error| format!("passthrough.{agent} is not serializable: {error}"))?;
+    if serialized.len() > PASSTHROUGH_MAX_BYTES {
+        return Err(format!(
+            "passthrough.{agent} is {} bytes, exceeding the {PASSTHROUGH_MAX_BYTES} byte limit",
+            serialized.len()
+        ));
+    }
+    let mut keys = 0usize;
+    walk_passthrough(agent, value, 1, &mut keys)
+}
+
+fn walk_passthrough(
+    agent: &str,
+    value: &serde_json::Value,
+    depth: usize,
+    keys: &mut usize,
+) -> Result<(), String> {
+    if depth > PASSTHROUGH_MAX_DEPTH {
+        return Err(format!(
+            "passthrough.{agent} nests deeper than {PASSTHROUGH_MAX_DEPTH} levels"
+        ));
+    }
+    match value {
+        serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::Number(_) => {
+            Ok(())
+        }
+        serde_json::Value::String(text) => validate_passthrough_string(agent, text),
+        serde_json::Value::Array(items) => {
+            if items.len() > PASSTHROUGH_MAX_ARRAY {
+                return Err(format!(
+                    "passthrough.{agent} has an array of {} items, exceeding {PASSTHROUGH_MAX_ARRAY}",
+                    items.len()
+                ));
+            }
+            for item in items {
+                walk_passthrough(agent, item, depth + 1, keys)?;
+            }
+            Ok(())
+        }
+        serde_json::Value::Object(map) => {
+            for (key, child) in map {
+                *keys += 1;
+                if *keys > PASSTHROUGH_MAX_KEYS {
+                    return Err(format!(
+                        "passthrough.{agent} has more than {PASSTHROUGH_MAX_KEYS} object keys"
+                    ));
+                }
+                validate_passthrough_string(agent, key)?;
+                walk_passthrough(agent, child, depth + 1, keys)?;
+            }
+            Ok(())
+        }
+    }
+}
+
+fn validate_passthrough_string(agent: &str, text: &str) -> Result<(), String> {
+    if text.chars().count() > PASSTHROUGH_MAX_STRING {
+        return Err(format!(
+            "passthrough.{agent} has a string longer than {PASSTHROUGH_MAX_STRING} characters"
+        ));
+    }
+    if let Some(bad) = text.chars().find(|ch| ch.is_control()) {
+        return Err(format!(
+            "passthrough.{agent} contains forbidden control character {bad:?}"
+        ));
+    }
+    Ok(())
+}
+
 /// Rejects `.lua`/`.sh`/... anywhere in a pack file list.
 pub fn lint_pack_file_listing(files: &[String]) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();

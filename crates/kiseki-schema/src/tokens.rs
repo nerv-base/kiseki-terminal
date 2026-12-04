@@ -1003,33 +1003,119 @@ impl ClaudeCodeBase {
 }
 
 /// L5 declarative overrides for Claude Code (RFC-0007 §3.3).
+///
+/// Only tokens that exist in Claude Code's own base presets are exposed.
+/// The host drops any override key that is missing from the selected preset
+/// (`Object.hasOwn` guard), so an unknown key would silently do nothing —
+/// which is exactly why `thinking` and `secondaryText` are absent here even
+/// though earlier Kiseki builds emitted them.
+///
+/// Undocumented host tokens (`autoAcceptShimmer`, `skill`, `background`,
+/// `professionalBlue`, `chromeYellow`, `clawd_body`, `clawd_background`, the
+/// two `*_FOR_SYSTEM_SPINNER` keys), the 14 `rainbow_*` keys and the 8
+/// `*_FOR_SUBAGENTS_ONLY` keys are deliberately not modelled; authors who need
+/// them use [`OverrideTokens::passthrough`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ClaudeCodeOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base: Option<ClaudeCodeBase>,
+    // Brand and text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub claude: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub prompt_border: Option<Color>,
+    pub text: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bash_border: Option<Color>,
+    pub inverse_text: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inactive: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subtle: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thinking: Option<Color>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub diff_added_word: Option<Color>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub diff_removed_word: Option<Color>,
+    pub remember: Option<Color>,
+    // Status.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub success: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub merged: Option<Color>,
+    // Input box and mode indicators.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_border: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_mode: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_accept: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bash_border: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ide: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_mode: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort_ultra: Option<Color>,
+    // Diff rendering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added_dimmed: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed_dimmed: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added_word: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed_word: Option<Color>,
+    // Fullscreen and panel backgrounds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_message_background: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_message_background_hover: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bash_message_background_color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_background_color: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composer_sidebar_background: Option<Color>,
+    // Usage meter (the host spells these two in snake_case).
+    #[serde(rename = "rate_limit_fill")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit_fill: Option<Color>,
+    #[serde(rename = "rate_limit_empty")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rate_limit_empty: Option<Color>,
+    // Speaker labels in the brief layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_label_you: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_label_claude: Option<Color>,
+    // Shimmer variants of the animated accents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_shimmer: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning_shimmer: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_shimmer: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt_border_shimmer: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inactive_shimmer: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fast_mode_shimmer: Option<Color>,
 }
 
 /// L5 declarative overrides for OpenCode (RFC-0007 §3.3).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OpenCodeOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1040,6 +1126,16 @@ pub struct OpenCodeOverrides {
     pub background_menu: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub border_subtle: Option<Color>,
+    /// `selectedListItemText`. When absent, OpenCode derives it from
+    /// `background`, and for a fully transparent background it instead picks
+    /// black or white from the luminance of `primary` — which is rarely what
+    /// an author wants, hence the explicit key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_list_item_text: Option<Color>,
+    /// `thinkingOpacity` — a numeric knob (0.0–1.0, default 0.6) that no
+    /// semantic layer can express.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thinking_opacity: Option<f64>,
 }
 
 /// L5 declarative overrides for Pi Coding Agent (RFC-0007 §3.3).
@@ -1054,8 +1150,433 @@ pub struct PiOverrides {
     pub thinking_border: Option<Color>,
 }
 
-/// L5 — strictly declarative, zero-code-execution overrides.
+/// L5 declarative overrides for OpenAI Codex CLI (RFC-0007 §3.3).
+///
+/// Codex consumes a TextMate `.tmTheme`, so these map onto Codex's own UI
+/// scopes rather than onto syntax scopes. Every scope named here was verified
+/// present in the shipped `codex` binary (0.173.0): `codex.accent` is the only
+/// `codex.*` scope that exists — `codex.secondary`, `codex.info`,
+/// `codex.success`, `codex.warning` and `codex.danger` are absent from the
+/// binary and are therefore not modelled. Likewise `settings.line_highlight`
+/// is never read, so `inline_code_bg` is emitted as the background of the two
+/// inline-code markdown scopes instead.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+/// OpenAI Codex CLI theme overrides.
+///
+/// Codex resolves its markdown table header from `entity.name.type` →
+/// `support.type` → `variable` and its Mermaid nodes from the same three
+/// scopes, and Mermaid edges from `comment`. Those are exactly the scopes the
+/// syntax highlighter uses, so a table-header or Mermaid override could not be
+/// told apart from the syntax colours — the keys are deliberately absent.
+///
+/// Only `codex.accent` is a Codex-specific scope (v0.173.0); the diff row
+/// backgrounds, inline-code background and markdown scopes are shared with the
+/// generic TextMate grammar.
+pub struct CodexOverrides {
+    /// `codex.accent` — the brand accent of the TUI chrome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<Color>,
+    // Diff row backgrounds (`markup.inserted` / `markup.deleted`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_inserted_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_deleted_bg: Option<Color>,
+    /// Background of `markup.inline.raw.string.markdown` and
+    /// `markup.raw.inline.markdown`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inline_code_bg: Option<Color>,
+    // Markdown rendering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown_heading: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown_emphasis: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown_strong: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown_list_marker: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown_link: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown_blockquote: Option<Color>,
+}
+
+/// L5 declarative overrides for Google Gemini CLI (RFC-0007 §3.3).
+///
+/// Only leaves that the host actually reads from a custom theme are modelled;
+/// the brand/status/diff leaves come from L2. Verified against the shipped
+/// 0.39.1 bundle: `background.message`, `background.input` and
+/// `background.focus` are *never* read from the nested tree (they are always
+/// recomputed from `Background` plus an opacity constant), and `ui.dark` is
+/// likewise derived from the flat `DarkGray`, so none of those four are
+/// exposed. `border_default` is honoured only through the flat `DarkGray`
+/// key, which is what the compiler emits for it.
+///
+/// Gemini has no transparency token at all — a see-through canvas is the
+/// `ui.useBackgroundColor` setting, handled by the adapter.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GeminiOverrides {
+    /// `text.response` (falls back to `text.primary`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_response: Option<Color>,
+    /// Emitted as the flat `DarkGray` key — the only form 0.39.1 reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_default: Option<Color>,
+    /// `ui.symbol` (falls back to `Gray`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_symbol: Option<Color>,
+    /// `ui.active` (falls back to `AccentBlue`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_active: Option<Color>,
+    /// `ui.focus`, which seeds `FocusColor` and therefore `FocusBackground`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_focus: Option<Color>,
+    /// `ui.gradient` / legacy `GradientColors`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Vec<Color>>,
+}
+
+/// L5 declarative overrides for Charm Crush (RFC-0007 §3.3).
+///
+/// Crush themes are a flat 56-key palette plus an inheritance `base`. The
+/// keys modelled here are the ones with no semantic-layer equivalent; the
+/// remaining palette keys are derived. Transparency is the global
+/// `options.tui.transparent` setting, never a palette value.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CrushOverrides {
+    /// Built-in or user theme name to inherit from (empty = `charmtone-panther`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyword: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_primary: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destructive: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destructive_subtle: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning_subtle: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attention: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub busy: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info_more_subtle: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info_most_subtle: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success_more_subtle: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success_most_subtle: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yolo: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan_more_subtle: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button_subtle: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button_inactive: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub button_hovered: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg_most_visible: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg_less_visible: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bg_least_visible: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fg_more_subtle: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fg_most_subtle: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_insert_code_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_insert_gutter_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_delete_code_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_delete_gutter_bg: Option<Color>,
+}
+
+/// L5 declarative overrides for Kimi Code (RFC-0007 §3.3).
+///
+/// Kimi exposes exactly 19 TUI tokens and nothing else; every one of them is
+/// modelled so an author can pin any of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct KimiOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_strong: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_dim: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_muted: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_focus: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added_strong: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed_strong: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_gutter: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_meta: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role_user: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shell_mode: Option<Color>,
+}
+
+/// L5 declarative overrides for MiniMax Code (RFC-0007 §3.3).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MinimaxCodeOverrides {
+    /// Free-text `description` shown in the `/theme` panel.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    // Brand and wordmark.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brand: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wordmark_highlight: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wordmark_shadow: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signal: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orbit: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent: Option<Color>,
+    // Markdown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown_heading: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown_code: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown_link: Option<Color>,
+    // Surfaces and diff.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub user_message_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed_bg: Option<Color>,
+    // Text and chrome.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dim: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<Color>,
+    // Status.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub success: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<Color>,
+    // The 13 fixed syntax hues.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_blue: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_flamingo: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_green: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_mauve: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_overlay2: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_peach: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_pink: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_red: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_sapphire: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_subtext0: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_teal: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_text: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax_yellow: Option<Color>,
+}
+
+/// L5 declarative overrides for StepCode (RFC-0007 §3.3).
+///
+/// StepCode derives from Pi and shares its token names, so `overrides.pi` is
+/// applied first and these keys win on top. The two keys here are the ones
+/// StepCode adds on top of Pi's set. `md_table_header` is accepted by the
+/// shipped schema but has no renderer in 0.1.9, so setting it is currently
+/// inert; it is kept so a theme keeps working once StepCode grows one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StepCodeOverrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code_inline_bg: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub md_table_header: Option<Color>,
+}
+
+/// L5 declarative overrides for Qwen Code (RFC-0007 §3.3).
+///
+/// Qwen accepts both the legacy flat keys and a nested semantic tree; the
+/// compiler emits both so either loader path resolves the same colors. The key
+/// set below is the one the shipped 0.29.3 bundle actually reads: Qwen has no
+/// `text.response`, no `background.message`/`input`/`focus` and no
+/// `ui.active`/`dark`/`focus`, and `DiffModified` is documented but not
+/// implemented — so none of those are modelled. Qwen *does* read the nested
+/// `border.default`/`border.focused` (Gemini 0.39.1 does not) and the nested
+/// `text.code`, and it adds dimmed warning/error leaves of its own.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QwenCodeOverrides {
+    // Flat legacy keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreground: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_blue: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_blue: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_purple: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_cyan: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_green: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_yellow: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_red: Option<Color>,
+    /// `AccentYellowDim` / `status.warningDim`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_yellow_dim: Option<Color>,
+    /// `AccentRedDim` / `status.errorDim`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_red_dim: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gray: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed: Option<Color>,
+    // Nested-only leaves.
+    /// `text.code` — Qwen's own extension of the Gemini tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_code: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_default: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_focused: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_symbol: Option<Color>,
+    /// `GradientColors` / `ui.gradient`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Vec<Color>>,
+}
+
+/// L5 declarative overrides for Qoder CLI (RFC-0007 §3.3).
+///
+/// Qoder's `CustomTheme` accepts the flat Gemini-shaped keys *and* a nested
+/// semantic tree; both are emitted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct QoderOverrides {
+    // Flat keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub foreground: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light_blue: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_blue: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_purple: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_cyan: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_green: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_yellow: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accent_red: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gray: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dark_gray: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_added: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff_removed: Option<Color>,
+    // Nested semantic leaves with no flat equivalent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_secondary: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_link: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_accent: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_default: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub border_focused: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_symbol: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_error: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_success: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status_warning: Option<Color>,
+    /// `GradientColors` / `ui.gradient`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gradient: Option<Vec<Color>>,
+}
+
+/// L5 — strictly declarative, zero-code-execution overrides.
+///
+/// `Eq` is intentionally not derived: [`OverrideTokens::passthrough`] holds
+/// arbitrary JSON, which may contain floats.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OverrideTokens {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1072,6 +1593,33 @@ pub struct OverrideTokens {
     pub opencode: Option<OpenCodeOverrides>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pi: Option<PiOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub codex: Option<CodexOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gemini: Option<GeminiOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crush: Option<CrushOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kimi: Option<KimiOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimax_code: Option<MinimaxCodeOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stepcode: Option<StepCodeOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qwen_code: Option<QwenCodeOverrides>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub qoder: Option<QoderOverrides>,
+    /// Escape hatch: raw per-agent documents merged into the compiled artifact
+    /// after the typed overrides.
+    ///
+    /// Keys are coding-agent ids (`claude-code`, `opencode`, `codex`, `pi`,
+    /// `gemini-cli`, `crush`, `kimi`, `minimax-code`, `stepcode`, `qwen-code`,
+    /// `qoder`). Values are agent-specific: a JSON object merged into a JSON
+    /// artifact, or for Codex a scope map `{ "<scope>": { "foreground":
+    /// "#rrggbb", "background": "#rrggbb", "fontStyle": "bold" } }` plus an
+    /// optional `settings` object. See `validate_overrides` for the limits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passthrough: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 // ---------------------------------------------------------------------------

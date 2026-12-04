@@ -161,7 +161,6 @@ pub const KNOWN_CODING_AGENTS: &[&str] = &[
     "kimi",
     "minimax-code",
     "stepcode",
-    "zcode",
 ];
 
 impl Durability {
