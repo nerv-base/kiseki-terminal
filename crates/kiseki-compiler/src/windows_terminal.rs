@@ -276,9 +276,11 @@ pub fn build(
     if let Some(shader) = shader {
         // Windows Terminal reads these as literal dotted keys directly under
         // `profiles.defaults`, not as a nested `experimental` object.
-        // Live HLSL shaders composite `imageTexture` (t1) themselves, so omit
-        // `backgroundImage*` to avoid rendering the wallpaper twice behind the
-        // swap chain.
+        // Live HLSL shaders run inside SwapChainPanel (which is inset by
+        // `padding`, microsoft/terminal#10422) as a transparent delta overlay:
+        // keep native `backgroundImage*` enabled so WT renders the wallpaper
+        // edge-to-edge across the padding strip, while binding `t1` to the
+        // same image for pixel-aligned dynamic lighting/distortion effects.
         defaults.insert(
             "experimental.pixelShaderPath".to_string(),
             json!(shader.to_string_lossy()),
@@ -289,7 +291,9 @@ pub fn build(
                 json!(wallpaper.to_string_lossy()),
             );
         }
-    } else if let Some(wallpaper) = active_wallpaper {
+    }
+
+    if let Some(wallpaper) = active_wallpaper {
         defaults.insert(
             "backgroundImage".to_string(),
             json!(wallpaper.to_string_lossy()),
@@ -496,8 +500,9 @@ mod tests {
 
     #[test]
     fn shader_and_wallpaper_paths_are_absolute_passthrough() {
-        // Live shader mode binds wallpaper to `experimental.pixelShaderImagePath`
-        // and omits static `backgroundImage*` to avoid double-rendering.
+        // Live shader mode pairs native full-bleed `backgroundImage*` (which
+        // covers the outer `padding` strip) with `experimental.pixelShader*`
+        // for the transparent dynamic-effect overlay inside SwapChainPanel.
         let payload = build(
             &theme(RenderingProfile::Ultra),
             &["monospace".into()],
@@ -514,8 +519,13 @@ mod tests {
             "/wall.png"
         );
         assert!(!payload.defaults.contains_key("experimental"));
-        assert!(!payload.defaults.contains_key("backgroundImage"));
-        assert!(!payload.defaults.contains_key("backgroundImageOpacity"));
+        assert_eq!(payload.defaults["backgroundImage"], "/wall.png");
+        assert_eq!(payload.defaults["backgroundImageAlignment"], "bottomRight");
+        assert_eq!(
+            payload.defaults["backgroundImageStretchMode"],
+            "uniformToFill"
+        );
+        assert!(payload.defaults.contains_key("backgroundImageOpacity"));
         assert!(payload.lint().is_empty(), "{:?}", payload.lint());
 
         // Static mode (no shader) sets `backgroundImage*`.

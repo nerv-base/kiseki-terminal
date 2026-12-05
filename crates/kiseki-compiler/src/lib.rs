@@ -1073,8 +1073,12 @@ mod tests {
             wallpaper.starts_with(&donor.to_string_lossy().to_string()),
             "{wallpaper}"
         );
-        // Live shader mode composites the wallpaper in t1 and omits static `backgroundImage`.
-        assert!(!payload.defaults.contains_key("backgroundImage"));
+        // Live shader mode also carries native full-bleed `backgroundImage`
+        // so the donor wallpaper fills Windows Terminal's outer padding area.
+        assert_eq!(
+            payload.defaults["backgroundImage"].as_str(),
+            Some(wallpaper)
+        );
         let ghostty = output.artifacts.get("ghostty.conf").unwrap();
         assert!(
             ghostty.contains(&donor.to_string_lossy().to_string()),

@@ -1349,7 +1349,10 @@ fn compose_donor_assets_come_from_the_donor_pack() {
         .as_str()
         .unwrap();
     assert!(wallpaper.contains("donor-atmos"), "{wallpaper}");
-    assert!(payload["defaults"].get("backgroundImage").is_none());
+    assert_eq!(
+        payload["defaults"]["backgroundImage"].as_str(),
+        Some(wallpaper)
+    );
     let shader = payload["defaults"]["experimental.pixelShaderPath"]
         .as_str()
         .unwrap();

@@ -2367,7 +2367,10 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        assert!(agent_profile.profile["backgroundImage"].is_null());
+        assert_eq!(
+            agent_profile.profile["backgroundImage"].as_str(),
+            Some(wall_path)
+        );
 
         let pi_hud_meta: serde_json::Value = serde_json::from_str(
             out.artifacts

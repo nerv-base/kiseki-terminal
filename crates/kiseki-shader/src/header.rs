@@ -178,6 +178,42 @@ pub fn build_header_with_origin(
             "#define KISEKI_WALLPAPER_FILL {}\n",
             u8::from(fit == WallpaperFit::Fill)
         ));
+
+        // Windows Terminal applies `padding` as SwapChainPanel Margin
+        // (microsoft/terminal#10422), so live HLSL shaders run as a
+        // transparent delta overlay over WT's full-bleed Acrylic + native
+        // `backgroundImage` layers. Expose the exact padding DIPs so `t1`
+        // aligns pixel-for-pixel with WT's native wallpaper, plus a subtle
+        // particle-only edge taper on padded axes.
+        let (pad_x, pad_y) = theme
+            .atmosphere
+            .window
+            .as_ref()
+            .and_then(|w| w.padding)
+            .map(|p| (f64::from(p.x), f64::from(p.y)))
+            .unwrap_or((8.0, 8.0));
+        let feather_x = if pad_x > 0.0 {
+            pad_x.clamp(12.0, 20.0)
+        } else {
+            0.0
+        };
+        let feather_y = if pad_y > 0.0 {
+            pad_y.clamp(12.0, 20.0)
+        } else {
+            0.0
+        };
+        let has_wallpaper = wallpaper.is_some() && params.bg_opacity > 0.0;
+        out.push_str(&format!(
+            "#define KISEKI_WT_PADDING_DIP float2({pad_x:.1}, {pad_y:.1})\n"
+        ));
+        out.push_str(&format!(
+            "#define KISEKI_WT_EDGE_FEATHER_DIP float2({feather_x:.1}, {feather_y:.1})\n"
+        ));
+        out.push_str(&format!(
+            "#define KISEKI_WT_HAS_WALLPAPER {}\n",
+            u8::from(has_wallpaper)
+        ));
+        out.push_str("#define KISEKI_WT_OVERLAY_ENABLED 1\n");
     }
 
     // Theme custom params, sorted by name for reproducible output.
@@ -254,11 +290,23 @@ float kiseki_dip_unit(float2 res, float scale) {
     return 900.0 * max(scale, 1.0);
 }
 
+// Per-invocation DPI scale initialized by the Windows Terminal entry bridge so
+// `kiseki_wallpaper_uv` aligns `t1` pixel-for-pixel with WT's full-pane XAML
+// `backgroundImage` across profile padding.
+static float kiseki_wt_scale = 1.0;
+
 #ifdef KISEKI_WALLPAPER_ANCHOR
 // Map screen UV to the native background image rectangle. The caller uses
 // coverage to leave the letterbox at the terminal background color for contain.
 float2 kiseki_wallpaper_uv(float2 uv, float2 screenSize, float2 imgSize, out float coverage, out float texelPerPx) {
+#ifdef KISEKI_WT_PADDING_DIP
+    float2 kiseki_padPx = KISEKI_WT_PADDING_DIP * max(kiseki_wt_scale, 1.0);
+    float2 kiseki_fullSize = screenSize + kiseki_padPx * 2.0;
+    uv = (uv * screenSize + kiseki_padPx) / max(kiseki_fullSize, float2(1.0, 1.0));
+    float2 ratio = imgSize / max(kiseki_fullSize, float2(1.0, 1.0));
+#else
     float2 ratio = imgSize / screenSize;
+#endif
     coverage = 1.0;
 #if KISEKI_WALLPAPER_FILL == 1
     texelPerPx = max(ratio.x, ratio.y);
@@ -276,6 +324,18 @@ float2 kiseki_wallpaper_uv(float2 uv, float2 screenSize, float2 imgSize, out flo
 #endif
     return saturate(imageUV);
 #endif
+}
+#endif
+
+#ifdef KISEKI_WT_EDGE_FEATHER_DIP
+// Gently tapers dynamic overlay particles near Windows Terminal's padded
+// SwapChainPanel boundary while native `backgroundImage` fills full-bleed.
+float kiseki_wt_edge_fade(float2 posPx, float2 screenSize, float scale) {
+    float2 featherPx = min(KISEKI_WT_EDGE_FEATHER_DIP * max(scale, 1.0), screenSize * 0.12);
+    float2 distPx = max(min(posPx, screenSize - posPx) - 0.5, float2(0.0, 0.0));
+    float fx = (featherPx.x > 0.5) ? smoothstep(0.0, max(featherPx.x, 1.0), distPx.x) : 1.0;
+    float fy = (featherPx.y > 0.5) ? smoothstep(0.0, max(featherPx.y, 1.0), distPx.y) : 1.0;
+    return fx * fy;
 }
 #endif
 // --- End Kiseki shared helpers --------------------------------------------
@@ -533,5 +593,73 @@ mod tests {
         assert!(hlsl.contains("#define KISEKI_Y_IS_DOWN 1\n"));
         assert!(hlsl.contains("#define KISEKI_PARAM_BEACON_TINT float3("));
         assert!(!hlsl.contains("vec3("));
+    }
+
+    #[test]
+    fn hlsl_header_derives_overlay_padding_and_feather_from_window_padding() {
+        let mut pack = kiseki_schema::ThemePack {
+            manifest: serde_json::from_str(include_str!("../../../themes/nerv-eva/manifest.json"))
+                .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/nerv-eva/tokens.json"))
+                .unwrap(),
+        };
+
+        // nerv-eva declares padding { x: 18, y: 14 } -> padding (18, 14), particle taper (18, 14).
+        let resolved = ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
+        let hlsl = build_header(
+            &resolved,
+            HeaderParams::from_theme(&resolved),
+            ShaderLanguage::Hlsl,
+        );
+        assert!(
+            hlsl.contains("#define KISEKI_WT_PADDING_DIP float2(18.0, 14.0)\n"),
+            "{hlsl}"
+        );
+        assert!(
+            hlsl.contains("#define KISEKI_WT_EDGE_FEATHER_DIP float2(18.0, 14.0)\n"),
+            "{hlsl}"
+        );
+        assert!(
+            hlsl.contains("#define KISEKI_WT_HAS_WALLPAPER 1\n"),
+            "{hlsl}"
+        );
+        assert!(
+            hlsl.contains("#define KISEKI_WT_OVERLAY_ENABLED 1\n"),
+            "{hlsl}"
+        );
+
+        // Explicit zero padding zeroes both padding offset and edge feathering,
+        // while keeping the transparent overlay active so Acrylic never double-stacks.
+        pack.tokens
+            .atmosphere
+            .as_mut()
+            .unwrap()
+            .window
+            .as_mut()
+            .unwrap()
+            .padding = Some(kiseki_schema::Padding { x: 0, y: 0 });
+        let zero = ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
+        let hlsl_zero = build_header(&zero, HeaderParams::from_theme(&zero), ShaderLanguage::Hlsl);
+        assert!(hlsl_zero.contains("#define KISEKI_WT_PADDING_DIP float2(0.0, 0.0)\n"));
+        assert!(hlsl_zero.contains("#define KISEKI_WT_EDGE_FEATHER_DIP float2(0.0, 0.0)\n"));
+        assert!(hlsl_zero.contains("#define KISEKI_WT_OVERLAY_ENABLED 1\n"));
+
+        // Omitted padding falls back to Windows Terminal's 8 DIP default.
+        pack.tokens
+            .atmosphere
+            .as_mut()
+            .unwrap()
+            .window
+            .as_mut()
+            .unwrap()
+            .padding = None;
+        let defaulted = ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
+        let hlsl_default = build_header(
+            &defaulted,
+            HeaderParams::from_theme(&defaulted),
+            ShaderLanguage::Hlsl,
+        );
+        assert!(hlsl_default.contains("#define KISEKI_WT_PADDING_DIP float2(8.0, 8.0)\n"));
+        assert!(hlsl_default.contains("#define KISEKI_WT_EDGE_FEATHER_DIP float2(12.0, 12.0)\n"));
     }
 }

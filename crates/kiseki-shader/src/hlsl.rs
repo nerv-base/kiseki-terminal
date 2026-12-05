@@ -62,13 +62,406 @@ fn raw_hlsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> String {
 /// Preprocesses a theme HLSL template into a complete, macro-expanded program.
 ///
 /// The header is prepended so theme code can use `KISEKI_*` macros, then the
-/// whole document is run through a minimal C preprocessor.
+/// whole document is run through a minimal C preprocessor. When the header
+/// enables the Windows Terminal transparent overlay mode, the entry point is
+/// wrapped with a delta-extraction bridge so static background pixels output
+/// `alpha = 0` (letting Windows Terminal's full-bleed Acrylic and native
+/// `backgroundImage` fill the entire window including `padding`), while live
+/// shader effects and glyphs composite seamlessly on top.
 pub fn compile_hlsl(header: &str, template: &str) -> HlslProgram {
     let raw = assemble_hlsl(header, template);
+    let expanded = expand_macros(&raw);
+    let source = if header_macro_value(header, "KISEKI_WT_OVERLAY_ENABLED") == Some("1") {
+        wrap_main_with_wt_overlay(header, &expanded).unwrap_or(expanded)
+    } else {
+        expanded
+    };
     HlslProgram {
-        source: expand_macros(&raw),
+        source,
         header: header.to_string(),
     }
+}
+
+/// Returns the trimmed replacement text of `#define <name> <value>` in `header`.
+fn header_macro_value<'a>(header: &'a str, name: &str) -> Option<&'a str> {
+    header.lines().find_map(|line| {
+        let rest = line.trim().strip_prefix("#define")?.trim_start();
+        let tail = rest.strip_prefix(name)?;
+        if tail.is_empty() || tail.starts_with(char::is_whitespace) {
+            Some(tail.trim())
+        } else {
+            None
+        }
+    })
+}
+
+/// True when file-scope `source` defines `name` with the normalized parameter signature.
+fn has_function_signature(source: &str, expected_name: &str, expected_sig: &str) -> bool {
+    let bytes = source.as_bytes();
+    let mut depth: i32 = 0;
+    let mut index = 0usize;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'{' => depth += 1,
+            b'}' => depth -= 1,
+            b'(' if depth == 0 => {
+                if let Some((name, sig)) = definition_signature(source, index) {
+                    if name == expected_name && sig == expected_sig {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    false
+}
+
+/// Wraps a top-level `float4 main(...) : SV_TARGET` entry point in a
+/// transparent delta-overlay bridge for Windows Terminal.
+///
+/// Static background pixels (matching `lerp(KISEKI_BASE_BG, wall, bgOpacity)`)
+/// emit `alpha = 0` so Windows Terminal's native Acrylic and full-bleed
+/// `backgroundImage` render seamlessly across both `padding` and the text
+/// viewport without any border cut-off or Acrylic double-stacking. Dynamic
+/// effects (particles, glows, scanlines, ripples, glitches) are converted to
+/// exact premultiplied alpha deltas behind crisp `shaderTexture` glyphs.
+///
+/// Returns `None` (leaving the shader untouched) when the template already
+/// invokes `kiseki_wt_edge_fade` itself, lacks required bindings, or uses a
+/// non-standard `main` signature (such as a custom struct input).
+fn wrap_main_with_wt_overlay(header: &str, source: &str) -> Option<String> {
+    let base_bg = header_macro_value(header, "KISEKI_BASE_BG")?;
+    let bg_opacity = header_macro_value(header, "KISEKI_BG_OPACITY")?;
+    let has_wallpaper = header_macro_value(header, "KISEKI_WT_HAS_WALLPAPER") == Some("1");
+
+    let cleaned = strip_comments_and_strings(source);
+    let template_marker = "// --- Theme template ------------------------------------------------";
+    let template_slice = source
+        .find(template_marker)
+        .map(|idx| &source[idx..])
+        .unwrap_or(source);
+    let template_cleaned = strip_comments_and_strings(template_slice);
+
+    if contains_identifier(&template_cleaned, "kiseki_wt_edge_fade")
+        || !contains_identifier(&cleaned, "kiseki_wt_edge_fade")
+        || !contains_identifier(&cleaned, "shaderTexture")
+        || !contains_identifier(&cleaned, "Scale")
+    {
+        return None;
+    }
+
+    let bytes = source.as_bytes();
+    let mut index = 0usize;
+    let mut depth = 0i32;
+    let mut matched: Option<(usize, usize, Vec<String>, Vec<&'static str>)> = None;
+
+    while index < bytes.len() {
+        // Line comment
+        if index + 1 < bytes.len() && bytes[index] == b'/' && bytes[index + 1] == b'/' {
+            index += 2;
+            while index < bytes.len() && bytes[index] != b'\n' {
+                index += 1;
+            }
+            continue;
+        }
+        // Block comment
+        if index + 1 < bytes.len() && bytes[index] == b'/' && bytes[index + 1] == b'*' {
+            index += 2;
+            while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/') {
+                index += 1;
+            }
+            index = (index + 2).min(bytes.len());
+            continue;
+        }
+        // String literal
+        if bytes[index] == b'"' {
+            index += 1;
+            while index < bytes.len() && bytes[index] != b'"' {
+                if bytes[index] == b'\\' {
+                    index += 1;
+                }
+                index += 1;
+            }
+            index = (index + 1).min(bytes.len());
+            continue;
+        }
+        match bytes[index] {
+            b'{' => {
+                depth += 1;
+                index += 1;
+                continue;
+            }
+            b'}' => {
+                depth -= 1;
+                index += 1;
+                continue;
+            }
+            _ => {}
+        }
+        if depth == 0 && (bytes[index].is_ascii_alphabetic() || bytes[index] == b'_') {
+            let start = index;
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
+            {
+                index += 1;
+            }
+            if &source[start..index] == "main" && preceded_by_ident(source, start, "float4") {
+                if let Some((sig_end, stripped_params, forward_args)) =
+                    parse_main_signature(source, index)
+                {
+                    if matched.is_some() {
+                        // Multiple top-level `main` definitions: refuse to rewrite.
+                        return None;
+                    }
+                    matched = Some((start, sig_end, stripped_params, forward_args));
+                    index = sig_end;
+                    continue;
+                }
+            }
+            continue;
+        }
+        let ch = source[index..].chars().next()?;
+        index += ch.len_utf8();
+    }
+
+    let (main_start, sig_end, stripped_params, forward_args) = matched?;
+    let needs_tex = forward_args.contains(&"kiseki_tex");
+    let wrapper_params = if needs_tex {
+        "float4 kiseki_pos : SV_POSITION, float2 kiseki_tex : TEXCOORD"
+    } else {
+        "float4 kiseki_pos : SV_POSITION"
+    };
+
+    let sample_wallpaper = has_wallpaper
+        && contains_identifier(&cleaned, "imageTexture")
+        && contains_identifier(&cleaned, "samplerState")
+        && contains_identifier(&cleaned, "kiseki_wallpaper_uv");
+
+    let static_bg_block = if sample_wallpaper {
+        let wall_expr = if has_function_signature(
+            &template_cleaned,
+            "kiseki_sample_wall",
+            "float2,float2,float",
+        ) {
+            "kiseki_sample_wall(kiseki_imgUV, kiseki_imgSize, kiseki_tpp)"
+        } else {
+            "imageTexture.Sample(samplerState, kiseki_imgUV).rgb"
+        };
+        format!(
+            concat!(
+                "    float2 kiseki_uv = saturate(kiseki_pos.xy / kiseki_texSize);\n",
+                "    float kiseki_imgW, kiseki_imgH;\n",
+                "    imageTexture.GetDimensions(kiseki_imgW, kiseki_imgH);\n",
+                "    float2 kiseki_imgSize = max(float2(kiseki_imgW, kiseki_imgH), float2(1.0, 1.0));\n",
+                "    float kiseki_cov, kiseki_tpp;\n",
+                "    float2 kiseki_imgUV = kiseki_wallpaper_uv(kiseki_uv, kiseki_texSize, kiseki_imgSize, kiseki_cov, kiseki_tpp);\n",
+                "    float3 kiseki_rawWall = {wall_expr};\n",
+                "    float kiseki_narrow = kiseki_narrow_factor(kiseki_texSize);\n",
+                "    float kiseki_bgOp = {bg_opacity} * lerp(0.28, 1.0, kiseki_narrow) * kiseki_cov;\n",
+                "    float3 kiseki_staticBg = lerp({base_bg}, kiseki_rawWall, kiseki_bgOp);\n",
+            ),
+            wall_expr = wall_expr,
+            bg_opacity = bg_opacity,
+            base_bg = base_bg,
+        )
+    } else {
+        format!("    float3 kiseki_staticBg = {base_bg};\n")
+    };
+
+    let mut out = String::with_capacity(source.len() + 1400);
+    out.push_str(&source[..main_start]);
+    out.push_str("kiseki_theme_main(");
+    out.push_str(&stripped_params.join(", "));
+    out.push_str(") ");
+    out.push_str(&source[sig_end..]);
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    out.push_str(&format!(
+        concat!(
+            "\n// --- Kiseki Windows Terminal transparent overlay bridge --------------------\n",
+            "float4 main({params}) : SV_TARGET {{\n",
+            "    kiseki_wt_scale = max(Scale, 1.0);\n",
+            "    float4 kiseki_color = kiseki_theme_main({args});\n",
+            "    float kiseki_texW, kiseki_texH;\n",
+            "    shaderTexture.GetDimensions(kiseki_texW, kiseki_texH);\n",
+            "    float2 kiseki_texSize = max(float2(kiseki_texW, kiseki_texH), float2(1.0, 1.0));\n",
+            "    float4 kiseki_term = shaderTexture.Load(int3(kiseki_pos.xy, 0));\n",
+            "    float kiseki_bgA = max(kiseki_color.a - kiseki_term.a, 0.0);\n",
+            "    float3 kiseki_bgRgb = max(kiseki_color.rgb - kiseki_term.rgb, float3(0.0, 0.0, 0.0));\n",
+            "    float3 kiseki_animBg = saturate(kiseki_bgRgb / max(kiseki_bgA, 0.001));\n",
+            "{static_bg_block}",
+            "    float kiseki_edge = kiseki_wt_edge_fade(kiseki_pos.xy, kiseki_texSize, Scale);\n",
+            "    float3 kiseki_rawDiff = abs(kiseki_animBg - kiseki_staticBg);\n",
+            "    float kiseki_maxDiff = max(kiseki_rawDiff.r, max(kiseki_rawDiff.g, kiseki_rawDiff.b));\n",
+            "    float kiseki_fxWeight = kiseki_edge * smoothstep(0.002, 0.012, kiseki_maxDiff);\n",
+            "    float3 kiseki_target = lerp(kiseki_staticBg, kiseki_animBg, kiseki_fxWeight);\n",
+            "    float3 kiseki_posNeed = max(kiseki_target - kiseki_staticBg, float3(0.0, 0.0, 0.0))\n",
+            "        / max(float3(1.0, 1.0, 1.0) - kiseki_staticBg, float3(0.001, 0.001, 0.001));\n",
+            "    float3 kiseki_negNeed = max(kiseki_staticBg - kiseki_target, float3(0.0, 0.0, 0.0))\n",
+            "        / max(kiseki_staticBg, float3(0.001, 0.001, 0.001));\n",
+            "    float3 kiseki_need = max(kiseki_posNeed, kiseki_negNeed);\n",
+            "    float kiseki_fxA = saturate(max(kiseki_need.r, max(kiseki_need.g, kiseki_need.b)));\n",
+            "    float3 kiseki_fxRgb = clamp(\n",
+            "        kiseki_target - kiseki_staticBg * (1.0 - kiseki_fxA),\n",
+            "        float3(0.0, 0.0, 0.0),\n",
+            "        float3(kiseki_fxA, kiseki_fxA, kiseki_fxA)\n",
+            "    );\n",
+            "    float4 kiseki_out;\n",
+            "    kiseki_out.rgb = kiseki_term.rgb + kiseki_fxRgb * (1.0 - kiseki_term.a);\n",
+            "    kiseki_out.a = kiseki_term.a + kiseki_fxA * (1.0 - kiseki_term.a);\n",
+            "    return saturate(kiseki_out);\n",
+            "}}\n",
+        ),
+        params = wrapper_params,
+        args = forward_args.join(", "),
+        static_bg_block = static_bg_block,
+    ));
+    Some(out)
+}
+
+fn contains_identifier(source: &str, needle: &str) -> bool {
+    source
+        .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+        .any(|token| token == needle)
+}
+
+fn preceded_by_ident(source: &str, before: usize, expected: &str) -> bool {
+    let bytes = source.as_bytes();
+    let mut cursor = before;
+    while cursor > 0 && bytes[cursor - 1].is_ascii_whitespace() {
+        cursor -= 1;
+    }
+    let end = cursor;
+    while cursor > 0 && (bytes[cursor - 1].is_ascii_alphanumeric() || bytes[cursor - 1] == b'_') {
+        cursor -= 1;
+    }
+    &source[cursor..end] == expected
+}
+
+/// Parses `(<params>) [: SV_TARGET] {` immediately after `main`, returning the
+/// byte offset of `{`, the semantic-stripped parameter declarations, and the
+/// wrapper arguments to forward into `kiseki_theme_main`.
+fn parse_main_signature(
+    source: &str,
+    after_main: usize,
+) -> Option<(usize, Vec<String>, Vec<&'static str>)> {
+    let bytes = source.as_bytes();
+    let mut cursor = skip_ws_and_comments(bytes, after_main);
+    if bytes.get(cursor) != Some(&b'(') {
+        return None;
+    }
+    let params_start = cursor + 1;
+    cursor += 1;
+    let mut parens = 1usize;
+    while cursor < bytes.len() && parens > 0 {
+        match bytes[cursor] {
+            b'(' => parens += 1,
+            b')' => parens -= 1,
+            _ => {}
+        }
+        cursor += 1;
+    }
+    if parens != 0 {
+        return None;
+    }
+    let params_raw = &source[params_start..cursor - 1];
+    cursor = skip_ws_and_comments(bytes, cursor);
+    if bytes.get(cursor) == Some(&b':') {
+        cursor = skip_ws_and_comments(bytes, cursor + 1);
+        let sem_start = cursor;
+        while cursor < bytes.len()
+            && (bytes[cursor].is_ascii_alphanumeric() || bytes[cursor] == b'_')
+        {
+            cursor += 1;
+        }
+        let sem = source[sem_start..cursor].to_ascii_uppercase();
+        if sem != "SV_TARGET" && sem != "SV_TARGET0" {
+            return None;
+        }
+        cursor = skip_ws_and_comments(bytes, cursor);
+    }
+    if bytes.get(cursor) != Some(&b'{') {
+        return None;
+    }
+
+    let mut stripped_params = Vec::new();
+    let mut forward_args = Vec::new();
+    for part in split_top_level_commas(params_raw) {
+        let part = part.trim();
+        if part.is_empty() {
+            return None;
+        }
+        let (decl, semantic) = part.split_once(':')?;
+        let decl = decl.trim();
+        if decl.is_empty() {
+            return None;
+        }
+        if decl
+            .split_whitespace()
+            .any(|tok| tok == "out" || tok == "inout")
+        {
+            return None;
+        }
+        let arg = match semantic.trim().to_ascii_uppercase().as_str() {
+            "SV_POSITION" => "kiseki_pos",
+            "TEXCOORD" | "TEXCOORD0" => "kiseki_tex",
+            _ => return None,
+        };
+        stripped_params.push(decl.to_string());
+        forward_args.push(arg);
+    }
+    if stripped_params.is_empty() {
+        return None;
+    }
+    Some((cursor, stripped_params, forward_args))
+}
+
+fn skip_ws_and_comments(bytes: &[u8], mut cursor: usize) -> usize {
+    loop {
+        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+            cursor += 1;
+        }
+        if cursor + 1 < bytes.len() && bytes[cursor] == b'/' && bytes[cursor + 1] == b'/' {
+            cursor += 2;
+            while cursor < bytes.len() && bytes[cursor] != b'\n' {
+                cursor += 1;
+            }
+            continue;
+        }
+        if cursor + 1 < bytes.len() && bytes[cursor] == b'/' && bytes[cursor + 1] == b'*' {
+            cursor += 2;
+            while cursor + 1 < bytes.len() && !(bytes[cursor] == b'*' && bytes[cursor + 1] == b'/')
+            {
+                cursor += 1;
+            }
+            cursor = (cursor + 2).min(bytes.len());
+            continue;
+        }
+        return cursor;
+    }
+}
+
+fn split_top_level_commas(input: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    for (idx, ch) in input.char_indices() {
+        match ch {
+            '(' | '[' | '<' => depth += 1,
+            ')' | ']' | '>' => depth = depth.saturating_sub(1),
+            ',' if depth == 0 => {
+                out.push(&input[start..idx]);
+                start = idx + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&input[start..]);
+    out
 }
 
 /// Convenience: build the header for a theme and compile it.
@@ -367,6 +760,21 @@ pub fn validate_hlsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> Sh
 
     for diagnostic in lint_structure(&expanded) {
         report.diagnostics.push(diagnostic);
+    }
+
+    // Also structurally verify the final bridged program (e.g. edge-feather
+    // entry wrapper) so generated wrapper code never introduces syntax errors,
+    // duplicate definitions, or unresolved macros.
+    if program.source != expanded {
+        for diagnostic in lint_unresolved_macros(&program.source) {
+            report.diagnostics.push(diagnostic);
+        }
+        for diagnostic in lint_hlsl_structure(&program.source) {
+            report.diagnostics.push(diagnostic);
+        }
+        for diagnostic in lint_structure(&program.source) {
+            report.diagnostics.push(diagnostic);
+        }
     }
 
     // No HLSL frontend exists in naga; a clean lint pass is the strongest
@@ -1088,5 +1496,98 @@ mod tests {
         assert!(bad_diags
             .iter()
             .any(|d| d.code == "shader.preprocessor.unsupported"));
+    }
+
+    #[test]
+    fn overlay_bridge_wraps_themes_and_aligns_padding() {
+        let padded = compile_hlsl_for(&theme(RenderingProfile::Balanced), NERV_EVA_HLSL);
+        assert!(padded
+            .source
+            .contains("float4 kiseki_theme_main(float4 pos, float2 tex) {"));
+        assert!(padded.source.contains("float4 main(float4 kiseki_pos : SV_POSITION, float2 kiseki_tex : TEXCOORD) : SV_TARGET {"));
+        assert!(padded.source.contains("kiseki_wt_scale = max(Scale, 1.0);"));
+        assert!(padded
+            .source
+            .contains("kiseki_wt_edge_fade(kiseki_pos.xy, kiseki_texSize, Scale)"));
+        assert!(padded.source.contains("kiseki_posNeed"));
+        assert!(padded.source.contains("kiseki_negNeed"));
+        assert!(lint_hlsl_structure(&padded.source).is_empty());
+        assert!(lint_structure(&padded.source).is_empty());
+        assert!(!crate::lint::lint_source(&padded.source).has_fatal());
+
+        // Zero-padding themes still use the transparent overlay bridge (so
+        // Acrylic never double-stacks), with padding & feather set to (0, 0).
+        let mut zero_pack = pack();
+        zero_pack
+            .tokens
+            .atmosphere
+            .as_mut()
+            .unwrap()
+            .window
+            .as_mut()
+            .unwrap()
+            .padding = Some(kiseki_schema::Padding { x: 0, y: 0 });
+        let zero_theme = ResolvedTheme::from_pack(&zero_pack, RenderingProfile::Balanced);
+        let unpadded = compile_hlsl_for(&zero_theme, NERV_EVA_HLSL);
+        assert!(unpadded.source.contains("kiseki_theme_main"));
+        assert!(unpadded
+            .source
+            .contains("float2(0.0, 0.0) * max(kiseki_wt_scale, 1.0)"));
+
+        // Kyoto Sakura defines `kiseki_sample_wall(float2, float2, float)` and
+        // the bridge reuses it so static pixels cancel cleanly to alpha 0.
+        let sakura_hlsl = include_str!("../../../themes/kyoto-sakura/shaders/live.hlsl");
+        let sakura_pack = ThemePack {
+            manifest: serde_json::from_str(include_str!(
+                "../../../themes/kyoto-sakura/manifest.json"
+            ))
+            .unwrap(),
+            tokens: serde_json::from_str(include_str!("../../../themes/kyoto-sakura/tokens.json"))
+                .unwrap(),
+        };
+        let sakura = ResolvedTheme::from_pack(&sakura_pack, RenderingProfile::Balanced);
+        let compiled_sakura = compile_hlsl_for(&sakura, sakura_hlsl);
+        assert!(compiled_sakura
+            .source
+            .contains("kiseki_sample_wall(kiseki_imgUV, kiseki_imgSize, kiseki_tpp)"));
+        assert!(lint_hlsl_structure(&compiled_sakura.source).is_empty());
+        assert!(!crate::lint::lint_source(&compiled_sakura.source).has_fatal());
+    }
+
+    #[test]
+    fn edge_feather_bridge_respects_manual_opt_in_and_alt_signatures() {
+        // Manual call to `kiseki_wt_edge_fade` inside the template must not double-wrap.
+        let manual = NERV_EVA_HLSL.replace(
+            "float4 bgPremul = float4(saturate(animBg) * KISEKI_WINDOW_ALPHA, KISEKI_WINDOW_ALPHA);",
+            "float ef = kiseki_wt_edge_fade(pos.xy, texSize, Scale);\n    float4 bgPremul = float4(saturate(animBg) * KISEKI_WINDOW_ALPHA * ef, KISEKI_WINDOW_ALPHA * ef);",
+        );
+        let compiled_manual = compile_hlsl_for(&theme(RenderingProfile::Balanced), &manual);
+        assert!(!compiled_manual.source.contains("kiseki_theme_main"));
+
+        // Reversed parameter order with TEXCOORD0 forwards arguments in matching order.
+        let reversed = NERV_EVA_HLSL.replace(
+            "float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {",
+            "float4 main(float2 tex : TEXCOORD0, float4 pos : SV_POSITION) : SV_TARGET {",
+        );
+        let compiled_rev = compile_hlsl_for(&theme(RenderingProfile::Balanced), &reversed);
+        assert!(compiled_rev
+            .source
+            .contains("float4 kiseki_theme_main(float2 tex, float4 pos) {"));
+        assert!(compiled_rev
+            .source
+            .contains("kiseki_theme_main(kiseki_tex, kiseki_pos)"));
+
+        // Single SV_POSITION parameter omits TEXCOORD from wrapper signature.
+        let pos_only = NERV_EVA_HLSL.replace(
+            "float4 main(float4 pos : SV_POSITION, float2 tex : TEXCOORD) : SV_TARGET {",
+            "float4 main(float4 pos : SV_POSITION) : SV_TARGET {",
+        );
+        let compiled_pos = compile_hlsl_for(&theme(RenderingProfile::Balanced), &pos_only);
+        assert!(compiled_pos
+            .source
+            .contains("float4 main(float4 kiseki_pos : SV_POSITION) : SV_TARGET {"));
+        assert!(compiled_pos
+            .source
+            .contains("kiseki_theme_main(kiseki_pos)"));
     }
 }
