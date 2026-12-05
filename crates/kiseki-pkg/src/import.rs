@@ -479,11 +479,18 @@ fn parse_opencode(raw: &str) -> Result<ExtractedTheme> {
         diff_removed_line_number_bg: color("diffRemovedLineNumberBg"),
         background_menu: color("backgroundMenu"),
         border_subtle: color("borderSubtle"),
+        selected_list_item_text: color("selectedListItemText"),
+        thinking_opacity: theme_obj
+            .get("thinkingOpacity")
+            .and_then(Value::as_f64)
+            .filter(|v| (0.0..=1.0).contains(v)),
     };
     if oc_ov.diff_added_line_number_bg.is_some()
         || oc_ov.diff_removed_line_number_bg.is_some()
         || oc_ov.background_menu.is_some()
         || oc_ov.border_subtle.is_some()
+        || oc_ov.selected_list_item_text.is_some()
+        || oc_ov.thinking_opacity.is_some()
     {
         ex.opencode_overrides = Some(oc_ov);
     }
@@ -537,8 +544,8 @@ fn parse_claude_code(raw: &str) -> Result<ExtractedTheme> {
             AgentTokenSurfaceMode::Solid
         },
         text_primary: color("text"),
-        text_secondary: color("secondaryText"),
-        text_muted: color("thinking"),
+        text_secondary: color("inactive"),
+        text_muted: color("subtle"),
         accent_primary: color("claude"),
         accent_secondary: color("bashBorder"),
         accent_tertiary: color("permission"),
@@ -559,23 +566,58 @@ fn parse_claude_code(raw: &str) -> Result<ExtractedTheme> {
     ex.agent = PartialAgentTokens {
         surface_mode: Some(ex.surface_mode),
         assistant_accent: color("claude"),
-        thinking_fg: color("thinking"),
+        thinking_fg: color("inactive"),
         permission_accent: color("permission"),
         prompt_border: color("promptBorder"),
         shell_border: color("bashBorder"),
         ..Default::default()
     };
+    // Every key Claude Code 2.1.335 actually reads is carried across, so a
+    // round-trip through `kiseki theme import` loses nothing. `secondaryText`
+    // and `thinking` are absent on purpose: the host does not define them.
     ex.claude_overrides = Some(ClaudeCodeOverrides {
         base: claude_base,
         claude: color("claude"),
-        prompt_border: color("promptBorder"),
-        bash_border: color("bashBorder"),
+        claude_shimmer: color("claudeShimmer"),
+        text: color("text"),
+        inverse_text: color("inverseText"),
+        inactive: color("inactive"),
+        inactive_shimmer: color("inactiveShimmer"),
+        subtle: color("subtle"),
+        suggestion: color("suggestion"),
+        remember: color("remember"),
         permission: color("permission"),
-        thinking: color("thinking"),
-        diff_added_word: color("diffAddedWord"),
-        diff_removed_word: color("diffRemovedWord"),
+        permission_shimmer: color("permissionShimmer"),
+        prompt_border: color("promptBorder"),
+        prompt_border_shimmer: color("promptBorderShimmer"),
+        bash_border: color("bashBorder"),
+        plan_mode: color("planMode"),
+        auto_accept: color("autoAccept"),
+        ide: color("ide"),
+        fast_mode: color("fastMode"),
+        fast_mode_shimmer: color("fastModeShimmer"),
+        effort_ultra: color("effortUltra"),
         success: color("success"),
         error: color("error"),
+        warning: color("warning"),
+        warning_shimmer: color("warningShimmer"),
+        merged: color("merged"),
+        diff_added: color("diffAdded"),
+        diff_removed: color("diffRemoved"),
+        diff_added_dimmed: color("diffAddedDimmed"),
+        diff_removed_dimmed: color("diffRemovedDimmed"),
+        diff_added_word: color("diffAddedWord"),
+        diff_removed_word: color("diffRemovedWord"),
+        user_message_background: color("userMessageBackground"),
+        user_message_background_hover: color("userMessageBackgroundHover"),
+        bash_message_background_color: color("bashMessageBackgroundColor"),
+        memory_background_color: color("memoryBackgroundColor"),
+        selection_bg: color("selectionBg"),
+        composer_sidebar_background: color("composerSidebarBackground"),
+        rate_limit_fill: color("rate_limit_fill"),
+        rate_limit_empty: color("rate_limit_empty"),
+        brief_label_you: color("briefLabelYou"),
+        brief_label_claude: color("briefLabelClaude"),
     });
 
     Ok(ex)

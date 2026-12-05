@@ -282,6 +282,8 @@ fn distinct_dark_pack() -> ThemePack {
             claude_code: None,
             opencode: None,
             pi: None,
+
+            ..Default::default()
         }),
     };
 
@@ -943,8 +945,9 @@ fn prompts_shells_and_tier2_tools_share_exact_syntax_diff_and_ui_semantics() {
             bat.contains(&format!("<string>{hex}</string>")),
             "bat {nvim_hl}"
         );
+        // OpenCode themes inline resolved hex values; `defs` stays empty.
         assert_eq!(
-            opencode["defs"][oc_key].as_str(),
+            opencode["theme"][oc_key].as_str(),
             Some(hex.as_str()),
             "opencode {oc_key}"
         );
@@ -976,7 +979,7 @@ fn prompts_shells_and_tier2_tools_share_exact_syntax_diff_and_ui_semantics() {
     assert!(lazygit.contains(&format!("- '{}'", u.border_focused)));
     assert!(btop.contains(&format!("theme[cpu_box]=\"{}\"", u.border_focused)));
     assert_eq!(
-        opencode["defs"]["borderActive"].as_str(),
+        opencode["theme"]["borderActive"].as_str(),
         Some(u.border_focused.to_hex().as_str())
     );
 }

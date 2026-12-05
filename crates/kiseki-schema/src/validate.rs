@@ -654,6 +654,34 @@ pub fn validate_overrides(overrides: &OverrideTokens) -> ValidationOutcome {
         }
     }
 
+    if let Some(crush) = &overrides.crush {
+        if let Some(base) = &crush.base {
+            if let Err(reason) = security::validate_crush_theme_name(base, "crush.base") {
+                outcome.error("security.theme-name", reason);
+            }
+        }
+    }
+
+    if let Some(minimax) = &overrides.minimax_code {
+        if let Some(description) = &minimax.description {
+            // MiniMax Code's schema caps `description` at 120 characters; a
+            // longer value would make Ajv reject the whole theme file.
+            if let Err(reason) =
+                security::validate_safe_text(description, "minimaxCode.description", 120)
+            {
+                outcome.error("security.text-injection", reason);
+            }
+        }
+    }
+
+    if let Some(passthrough) = &overrides.passthrough {
+        for (agent, document) in passthrough {
+            if let Err(reason) = security::validate_passthrough_document(agent, document) {
+                outcome.error("security.passthrough", reason);
+            }
+        }
+    }
+
     outcome
 }
 

@@ -55,7 +55,6 @@ impl AdapterRegistry {
                 Box::new(NativeThemeAdapter::KIMI),
                 Box::new(NativeThemeAdapter::MINIMAX_CODE),
                 Box::new(NativeThemeAdapter::STEPCODE),
-                Box::new(crate::tier2::PaletteAgentAdapter::ZCODE),
                 Box::new(crate::BatAdapter),
                 Box::new(crate::DeltaAdapter),
                 Box::new(crate::LazygitAdapter),

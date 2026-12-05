@@ -2163,6 +2163,8 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
             "agents/pi-hud.json",
             "agents/pi-kiseki-hud.ts",
             "agents/pi.json",
+            "agents/qoder.json",
+            "agents/qwen-code.json",
             "agents/stepcode.json",
             "agents/wezterm.lua",
             "agents/wt-profile.json",
@@ -3254,6 +3256,21 @@ fn declared_shader_profiles_enforce_selection_and_fallback_across_themes() {
     assert_eq!(after["state"]["rendering"]["profile"], "balanced");
 }
 
+/// Slice out the top-level `<key>settings</key>` dictionary of a `.tmTheme`
+/// plist, i.e. the *global* settings as opposed to the per-scope rules that
+/// follow it. Scope rules legitimately carry `<key>background</key>` (diff rows,
+/// inline code), so "no forced background" can only be asserted on this slice.
+fn codex_global_settings(tmtheme: &str) -> &str {
+    let start = tmtheme
+        .find("<key>settings</key>")
+        .expect(".tmTheme must carry a global settings dict");
+    let body = &tmtheme[start..];
+    let end = body
+        .find("</dict>")
+        .expect("global settings dict must close");
+    &body[..end]
+}
+
 #[test]
 fn coding_agent_theme_dual_slot_surface_and_targets_end_to_end() {
     let sandbox = Sandbox::new();
@@ -3341,17 +3358,26 @@ fn coding_agent_theme_dual_slot_surface_and_targets_end_to_end() {
     // All three agent drop-ins were written with solid surfaces by default.
     let oc_solid: Value =
         serde_json::from_str(&fs::read_to_string(&opencode_file).unwrap()).unwrap();
-    assert_eq!(oc_solid["theme"]["background"], "base");
-    assert_eq!(oc_solid["defs"]["base"], "#131722");
+    // OpenCode themes inline resolved hex values; `defs` stays empty.
+    assert_eq!(oc_solid["theme"]["background"], "#131722");
+    assert!(oc_solid["defs"].as_object().unwrap().is_empty());
     assert!(oc_solid["theme"]["markdownHeading"].is_string());
     assert!(oc_solid["theme"]["diffAddedBg"].is_string());
+    assert!(oc_solid["theme"]["selectedListItemText"].is_string());
 
     let cc_solid: Value = serde_json::from_str(&fs::read_to_string(&claude_file).unwrap()).unwrap();
     assert_eq!(cc_solid["base"], "dark");
     assert!(cc_solid["overrides"]["claude"].is_string());
 
     let codex_solid = fs::read_to_string(&codex_file).unwrap();
-    assert!(codex_solid.contains("<key>background</key>"));
+    // Codex never reads the global `settings.background`, so Kiseki omits it in
+    // every mode; the diff row backgrounds below are scope-level rules instead.
+    assert!(
+        !codex_global_settings(&codex_solid).contains("<key>background</key>"),
+        "Codex global settings must never force a canvas background:\n{codex_solid}"
+    );
+    assert!(codex_solid.contains("<string>markup.inserted</string>"));
+    assert!(codex_solid.contains("<string>codex.accent</string>"));
 
     // 4. Configure persistent targets and verify unchecking unhooks the removed agent cleanly.
     let set_two = json_with_agents(&[
@@ -3396,7 +3422,7 @@ fn coding_agent_theme_dual_slot_surface_and_targets_end_to_end() {
 
     let codex_trans = fs::read_to_string(&codex_file).unwrap();
     assert!(
-        !codex_trans.contains("<key>background</key>"),
+        !codex_global_settings(&codex_trans).contains("<key>background</key>"),
         "transparent Codex theme must omit forced background:\n{codex_trans}"
     );
 
@@ -3404,7 +3430,7 @@ fn coding_agent_theme_dual_slot_surface_and_targets_end_to_end() {
     assert_eq!(solid["effectiveSurface"], "solid");
     let oc_back: Value =
         serde_json::from_str(&fs::read_to_string(&opencode_file).unwrap()).unwrap();
-    assert_eq!(oc_back["theme"]["background"], "base");
+    assert_eq!(oc_back["theme"]["background"], "#131722");
 
     // 6. `kiseki agent follow` returns agent slot to follow `nerv-eva`.
     let followed = json_with_agents(&["agent", "follow", "--json"]);
@@ -3412,7 +3438,7 @@ fn coding_agent_theme_dual_slot_surface_and_targets_end_to_end() {
     assert_eq!(followed["activeTheme"], "nerv-eva");
     let oc_follow: Value =
         serde_json::from_str(&fs::read_to_string(&opencode_file).unwrap()).unwrap();
-    assert_eq!(oc_follow["defs"]["base"], "#0B090A");
+    assert_eq!(oc_follow["theme"]["background"], "#0B090A");
 
     // 7. `theme list --json` exposes category + tunedFor metadata.
     let list = json_with_agents(&["theme", "list", "--json"]);
@@ -3505,7 +3531,22 @@ fn coding_agent_phase2_pi_gemini_crush_agy_profile_and_phase3_import_end_to_end(
 
     let crush_json: Value =
         serde_json::from_str(&fs::read_to_string(&crush_file).unwrap()).unwrap();
-    assert_eq!(crush_json["theme"]["background"], "none");
+    // Crush themes are a flat 57-key palette document — no `defs`/`theme`
+    // wrapper — and `none`/`transparent` are illegal palette colours, so the
+    // see-through surface is switched in crush.json instead of in the theme.
+    assert!(crush_json["theme"].is_null());
+    assert!(crush_json["defs"].is_null());
+    assert!(crush_json["bg_base"].is_string());
+    assert!(crush_json["fg_base"].is_string());
+    let crush_settings = fs::read_to_string(sandbox.path(".config/crush/crush.json")).unwrap();
+    assert!(
+        crush_settings.contains("\"active_theme\": \"kiseki\""),
+        "{crush_settings}"
+    );
+    assert!(
+        crush_settings.contains("\"transparent\": true"),
+        "{crush_settings}"
+    );
 
     let gemini_raw = fs::read_to_string(&gemini_settings).unwrap();
     assert!(
@@ -3515,8 +3556,15 @@ fn coding_agent_phase2_pi_gemini_crush_agy_profile_and_phase3_import_end_to_end(
     assert!(gemini_raw.contains("\"selectedAuthType\""), "{gemini_raw}");
     assert!(gemini_raw.contains("\"MyOwn\""), "{gemini_raw}");
     assert!(gemini_raw.contains("\"Kiseki\""), "{gemini_raw}");
+    // Gemini CLI rejects `none`/`transparent` colours, so the theme always
+    // carries a real hex `Background`; see-through comes from turning off the
+    // background painting the input box and message bubbles do.
     assert!(
-        gemini_raw.contains("\"Background\": \"none\""),
+        !gemini_raw.contains("\"Background\": \"none\""),
+        "{gemini_raw}"
+    );
+    assert!(
+        gemini_raw.contains("\"useBackgroundColor\": false"),
         "{gemini_raw}"
     );
 
@@ -3829,7 +3877,17 @@ fn palette_agent_targets_generate_opt_in_hooks_and_preserve_model_settings() {
     }
     sandbox.run_ok(&["agent", "targets", "--set", "none", "--quiet"]);
     assert!(!hooks("env.ps1").contains("function global:qodercli {"));
-    assert_eq!(fs::read(settings).unwrap(), original);
+    // Qoder is a Tier 2 agent: its own `ui.customThemes.Kiseki` entry and the
+    // `ui.theme` activation key must be gone, and every user key must survive.
+    // (The fixture is a single-line object, which the JSONC patcher re-lays-out
+    // once, so this compares semantics rather than bytes.)
+    let restored: Value = serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+    let expected: Value = serde_json::from_slice(original).unwrap();
+    assert_eq!(
+        restored, expected,
+        "unhook must leave the user's settings semantically untouched"
+    );
+    assert!(!fs::read_to_string(&settings).unwrap().contains("Kiseki"));
 }
 
 #[cfg(windows)]
@@ -3864,7 +3922,7 @@ fn powershell_qoder_shim_receives_pipeline_arguments_and_preserves_exit_code() {
 #[test]
 fn new_agent_targets_install_only_selected_themes_and_remove_their_hooks() {
     let sandbox = Sandbox::new();
-    let targets = ["kimi", "minimax-code", "stepcode", "zcode"];
+    let targets = ["kimi", "minimax-code", "stepcode"];
     let agent_dirs = [
         ("KIMI_CODE_HOME", "kimi", "themes/kiseki.json"),
         ("MINIMAX_DATA_DIR", "minimax", "tui/themes/kiseki.json"),
@@ -3908,7 +3966,7 @@ fn new_agent_targets_install_only_selected_themes_and_remove_their_hooks() {
             ("env.fish", "function ", " --wraps="),
         ] {
             let hooks = fs::read_to_string(generated.join(file)).unwrap();
-            for cmd in ["kimi", "mcode", "step", "zcode"] {
+            for cmd in ["kimi", "mcode", "step"] {
                 assert_eq!(
                     hooks.contains(&format!("{prefix}{cmd}{suffix}")),
                     enabled,

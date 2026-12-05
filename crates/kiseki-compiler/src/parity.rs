@@ -246,7 +246,98 @@ pub const COVERAGE_MATRIX: &[CoverageEntry] = &[
     CoverageEntry { target: "helix", family: F::Syntax19, support: S::Exact, note: "Helix TOML scopes" },
     CoverageEntry { target: "bat", family: F::Syntax19, support: S::Exact, note: "TextMate .tmTheme XML scopes" },
     CoverageEntry { target: "delta", family: F::DiffAndInline, support: S::Exact, note: "plus/minus + inline emph backgrounds" },
-    CoverageEntry { target: "opencode", family: F::Syntax19, support: S::Adapted, note: "OpenCode JSON defs/theme" },
+    // --- Coding Agent TUIs (RFC-0007) ---
+    CoverageEntry { target: "opencode", family: F::CanvasAndText, support: S::Exact, note: "theme.background / text / textMuted / backgroundPanel / backgroundElement" },
+    CoverageEntry { target: "opencode", family: F::UiChrome, support: S::Exact, note: "theme.border / borderActive / borderSubtle / backgroundMenu / selectedListItemText" },
+    CoverageEntry { target: "opencode", family: F::Syntax19, support: S::Adapted, note: "theme.syntax* (9 slots; several syntax families collapse)" },
+    CoverageEntry { target: "opencode", family: F::DiffAndInline, support: S::Exact, note: "theme.diff* (12) + markdown* (14)" },
+    CoverageEntry { target: "opencode", family: F::CursorAndSelection, support: S::Adapted, note: "selectedListItemText only (no cursor token)" },
+    CoverageEntry { target: "opencode", family: F::Ansi16, support: S::Degraded, note: "no ANSI slots; host falls back to the terminal palette" },
+
+    CoverageEntry { target: "claude-code", family: F::CanvasAndText, support: S::Adapted, note: "overrides.text / inverseText + base preset background" },
+    CoverageEntry { target: "claude-code", family: F::Ansi16, support: S::Adapted, note: "dark-ansi / light-ansi base preset for transparent mode" },
+    CoverageEntry { target: "claude-code", family: F::UiChrome, support: S::Adapted, note: "promptBorder / bashBorder / permission / composerSidebarBackground / userMessageBackground" },
+    CoverageEntry { target: "claude-code", family: F::CursorAndSelection, support: S::Adapted, note: "overrides.selectionBg" },
+    CoverageEntry { target: "claude-code", family: F::DiffAndInline, support: S::Adapted, note: "diffAdded / diffRemoved / *Dimmed / *Word" },
+    CoverageEntry { target: "claude-code", family: F::Syntax19, support: S::Degraded, note: "no syntax tokens; host owns its highlighter" },
+
+    CoverageEntry { target: "codex", family: F::CanvasAndText, support: S::Adapted, note: "global foreground only; background omitted by design (host never reads it)" },
+    CoverageEntry { target: "codex", family: F::CursorAndSelection, support: S::Adapted, note: "caret / selection / selectionForeground / lineHighlight" },
+    CoverageEntry { target: "codex", family: F::UiChrome, support: S::Adapted, note: "codex.accent + 10 status-* scopes" },
+    CoverageEntry { target: "codex", family: F::Syntax19, support: S::Exact, note: "TextMate .tmTheme scopes (21 rules)" },
+    CoverageEntry { target: "codex", family: F::DiffAndInline, support: S::Adapted, note: "markup.inserted / markup.deleted line backgrounds" },
+    CoverageEntry { target: "codex", family: F::Ansi16, support: S::Degraded, note: "no ANSI slots in .tmTheme" },
+
+    CoverageEntry { target: "pi", family: F::CanvasAndText, support: S::Exact, note: "vars.base / text / textSecondary / muted / dim" },
+    CoverageEntry { target: "pi", family: F::CursorAndSelection, support: S::Adapted, note: "selectedBg / searchMatchBg / searchMatchText" },
+    CoverageEntry { target: "pi", family: F::UiChrome, support: S::Exact, note: "border / borderAccent / borderMuted / scrollbar* / bashMode" },
+    CoverageEntry { target: "pi", family: F::Syntax19, support: S::Adapted, note: "colors.syntax* (9 slots)" },
+    CoverageEntry { target: "pi", family: F::DiffAndInline, support: S::Exact, note: "toolDiff* + md* (incl. code block bg)" },
+    CoverageEntry { target: "pi", family: F::Ansi16, support: S::Degraded, note: "no ANSI slots; `\"\"` = terminal default is the transparency mechanism" },
+
+    CoverageEntry { target: "stepcode", family: F::CanvasAndText, support: S::Exact, note: "Pi-compatible vars (51) + colors (57)" },
+    CoverageEntry { target: "stepcode", family: F::CursorAndSelection, support: S::Adapted, note: "selectedBg / searchMatchBg / searchMatchText" },
+    CoverageEntry { target: "stepcode", family: F::UiChrome, support: S::Exact, note: "border* + scrollbarThumb + codeInlineBg + mdTableHeader" },
+    CoverageEntry { target: "stepcode", family: F::Syntax19, support: S::Adapted, note: "colors.syntax* (9 slots)" },
+    CoverageEntry { target: "stepcode", family: F::DiffAndInline, support: S::Exact, note: "toolDiff* + md*" },
+    CoverageEntry { target: "stepcode", family: F::Ansi16, support: S::Degraded, note: "no ANSI slots; `\"\"` = terminal default" },
+
+    CoverageEntry { target: "gemini-cli", family: F::CanvasAndText, support: S::Exact, note: "Background / Foreground (flat) or background.primary / text.primary (nested)" },
+    CoverageEntry { target: "gemini-cli", family: F::UiChrome, support: S::Adapted, note: "DarkGray / Comment / GradientColors / FocusBackground / InputBackground / MessageBackground" },
+    CoverageEntry { target: "gemini-cli", family: F::DiffAndInline, support: S::Adapted, note: "DiffAdded / DiffRemoved" },
+    CoverageEntry { target: "gemini-cli", family: F::Syntax19, support: S::Degraded, note: "no syntax tokens in ui.customThemes" },
+    CoverageEntry { target: "gemini-cli", family: F::Ansi16, support: S::Degraded, note: "no ANSI slots; `none` is not a legal colour (use ui.useBackgroundColor=false)" },
+    CoverageEntry { target: "gemini-cli", family: F::CursorAndSelection, support: S::Degraded, note: "no cursor/selection tokens" },
+
+    CoverageEntry { target: "qwen-code", family: F::CanvasAndText, support: S::Exact, note: "ui.customThemes.Kiseki Background / Foreground" },
+    CoverageEntry { target: "qwen-code", family: F::UiChrome, support: S::Adapted, note: "DarkGray / Comment / GradientColors" },
+    CoverageEntry { target: "qwen-code", family: F::DiffAndInline, support: S::Adapted, note: "DiffAdded / DiffRemoved / DiffModified" },
+    CoverageEntry { target: "qwen-code", family: F::Syntax19, support: S::Degraded, note: "no syntax tokens in ui.customThemes" },
+    CoverageEntry { target: "qwen-code", family: F::Ansi16, support: S::Degraded, note: "no ANSI slots; built-in ANSI themes are separate" },
+    CoverageEntry { target: "qwen-code", family: F::CursorAndSelection, support: S::Degraded, note: "no cursor/selection tokens" },
+
+    CoverageEntry { target: "qoder", family: F::CanvasAndText, support: S::Exact, note: "ui.customThemes.Kiseki flat Background/Foreground + nested text.primary/background.primary" },
+    CoverageEntry { target: "qoder", family: F::UiChrome, support: S::Exact, note: "nested border.default / border.focused / ui.comment / ui.symbol / ui.gradient + status.*" },
+    CoverageEntry { target: "qoder", family: F::DiffAndInline, support: S::Exact, note: "flat DiffAdded/DiffRemoved + nested background.diff.added/removed" },
+    CoverageEntry { target: "qoder", family: F::Syntax19, support: S::Degraded, note: "no syntax tokens in ui.customThemes" },
+    CoverageEntry { target: "qoder", family: F::Ansi16, support: S::Degraded, note: "ANSI themes are a separate built-in family" },
+    CoverageEntry { target: "qoder", family: F::CursorAndSelection, support: S::Degraded, note: "no cursor/selection tokens" },
+
+    CoverageEntry { target: "crush", family: F::CanvasAndText, support: S::Exact, note: "bg_base / fg_base / fg_subtle / fg_more_subtle / fg_most_subtle" },
+    CoverageEntry { target: "crush", family: F::Ansi16, support: S::Exact, note: "ansi_black..ansi_white + ansi_bright_* (16)" },
+    CoverageEntry { target: "crush", family: F::UiChrome, support: S::Adapted, note: "separator / button / button_subtle / button_inactive / button_hovered / bg_*_visible" },
+    CoverageEntry { target: "crush", family: F::DiffAndInline, support: S::Adapted, note: "diff_insert_*/diff_delete_* (fg + code_bg + gutter_bg); no diffContext" },
+    CoverageEntry { target: "crush", family: F::Syntax19, support: S::Degraded, note: "only `keyword`; the 30 chroma keys are host-API only" },
+    CoverageEntry { target: "crush", family: F::CursorAndSelection, support: S::Degraded, note: "no cursor/selection tokens; transparency is options.tui.transparent" },
+
+    CoverageEntry { target: "kimi", family: F::CanvasAndText, support: S::Adapted, note: "text / textStrong / textDim / textMuted (no background token at all)" },
+    CoverageEntry { target: "kimi", family: F::UiChrome, support: S::Adapted, note: "border / borderFocus / roleUser / shellMode" },
+    CoverageEntry { target: "kimi", family: F::DiffAndInline, support: S::Adapted, note: "diffAdded / diffRemoved / *Strong / diffGutter / diffMeta" },
+    CoverageEntry { target: "kimi", family: F::Syntax19, support: S::Degraded, note: "syntax highlighting is not themeable" },
+    CoverageEntry { target: "kimi", family: F::Ansi16, support: S::Degraded, note: "no ANSI slots; no `\"\"` form, so it is always see-through" },
+    CoverageEntry { target: "kimi", family: F::CursorAndSelection, support: S::Degraded, note: "no cursor/selection tokens" },
+
+    CoverageEntry { target: "minimax-code", family: F::CanvasAndText, support: S::Adapted, note: "text / muted / dim / border / line (background inherits the terminal)" },
+    CoverageEntry { target: "minimax-code", family: F::UiChrome, support: S::Adapted, note: "brand / wordmarkHighlight / wordmarkShadow / signal / orbit / accent" },
+    CoverageEntry { target: "minimax-code", family: F::Syntax19, support: S::Adapted, note: "syntax.* (13 fixed hue names)" },
+    CoverageEntry { target: "minimax-code", family: F::DiffAndInline, support: S::Adapted, note: "diffAddedBg / diffRemovedBg / markdown*" },
+    CoverageEntry { target: "minimax-code", family: F::Ansi16, support: S::Degraded, note: "no ANSI slots; `\"\"` is falsy in 0.8.2 so transparency is impossible" },
+    CoverageEntry { target: "minimax-code", family: F::CursorAndSelection, support: S::Degraded, note: "no cursor/selection tokens" },
+
+    CoverageEntry { target: "agy", family: F::CanvasAndText, support: S::Adapted, note: "colorScheme: terminal — inherits the terminal background/foreground" },
+    CoverageEntry { target: "agy", family: F::Ansi16, support: S::Exact, note: "16-colour terminal passthrough" },
+    CoverageEntry { target: "agy", family: F::Syntax19, support: S::Degraded, note: "no custom theme support at all" },
+    CoverageEntry { target: "agy", family: F::DiffAndInline, support: S::Degraded, note: "no custom theme support at all" },
+    CoverageEntry { target: "agy", family: F::UiChrome, support: S::Degraded, note: "no custom theme support at all" },
+    CoverageEntry { target: "agy", family: F::CursorAndSelection, support: S::Degraded, note: "no custom theme support at all" },
+
+    CoverageEntry { target: "copilot", family: F::CanvasAndText, support: S::Adapted, note: "`/theme default` — inherits the terminal background/foreground" },
+    CoverageEntry { target: "copilot", family: F::Ansi16, support: S::Adapted, note: "16-colour passthrough; non-`github` families derive from queried terminal colours" },
+    CoverageEntry { target: "copilot", family: F::Syntax19, support: S::Degraded, note: "`theme` is a closed enum; no custom theme files" },
+    CoverageEntry { target: "copilot", family: F::DiffAndInline, support: S::Degraded, note: "`theme` is a closed enum; no custom theme files" },
+    CoverageEntry { target: "copilot", family: F::UiChrome, support: S::Degraded, note: "`theme` is a closed enum; no custom theme files" },
+    CoverageEntry { target: "copilot", family: F::CursorAndSelection, support: S::Degraded, note: "`theme` is a closed enum; no custom theme files" },
+
     CoverageEntry { target: "tmux", family: F::UiChrome, support: S::Exact, note: "status/tab/border/selection styles" },
     CoverageEntry { target: "btop", family: F::UiChrome, support: S::Exact, note: "box/border/meter/gradient theme keys" },
 ];
@@ -295,6 +386,23 @@ mod tests {
                 "duplicate coverage entry ({}, {})",
                 entry.target,
                 entry.family.as_str()
+            );
+        }
+    }
+
+    /// Every coding agent Kiseki ships an adapter for must appear in the
+    /// coverage matrix, otherwise `status` / `doctor` silently under-report the
+    /// agent side and the matrix stops being an authoritative reference.
+    #[test]
+    fn every_known_coding_agent_has_coverage() {
+        for &agent in kiseki_types::policy::KNOWN_CODING_AGENTS {
+            let entries = COVERAGE_MATRIX
+                .iter()
+                .filter(|entry| entry.target == agent)
+                .count();
+            assert!(
+                entries > 0,
+                "coding agent `{agent}` has no coverage matrix entry"
             );
         }
     }

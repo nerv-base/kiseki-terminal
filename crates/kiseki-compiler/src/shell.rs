@@ -1550,34 +1550,6 @@ const AGENT_WRAPPER_SPECS: &[AgentWrapperSpec] = &[
         pi_inject_theme: false,
     },
     AgentWrapperSpec {
-        agent_id: "zcode",
-        cmd: "zcode",
-        skip_subcommands: &[],
-        flags: LaunchFlags::Interactive(InteractiveArgs {
-            switches: &[
-                "tui",
-                "-c",
-                "--continue",
-                "--force-mcs",
-                "--no-color",
-                "--verbose",
-            ],
-            required: &[
-                "--cwd",
-                "--resume",
-                "--locale",
-                "--mode",
-                "--toolsearch-mode",
-                "--workflow-mode",
-                "--browser-use",
-                "--browser-executable",
-            ],
-            multiple: &["--disallowed-tools", "--disallowedTools"],
-            ..InteractiveArgs::EMPTY
-        }),
-        pi_inject_theme: false,
-    },
-    AgentWrapperSpec {
         agent_id: "pi",
         cmd: "pi",
         skip_subcommands: &[

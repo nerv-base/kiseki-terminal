@@ -1034,6 +1034,26 @@ impl<'a> TransactionManager<'a> {
                 }
                 self.write_host(target, updated.as_bytes(), durability)
             }
+            FileOperation::PatchAgentSetting {
+                target,
+                format,
+                path,
+                value,
+                expect,
+            } => {
+                let original = self.platform.read_to_string(target)?.unwrap_or_default();
+                let updated = kiseki_adapters::patch_agent_setting(
+                    &original,
+                    *format,
+                    path,
+                    value.as_ref(),
+                    expect.as_ref(),
+                )?;
+                if updated == original && self.platform.exists(target) {
+                    return self.unchanged_host(target);
+                }
+                self.write_host(target, updated.as_bytes(), durability)
+            }
         }
     }
 
@@ -1447,7 +1467,8 @@ pub fn resolve_target(paths: &kiseki_platform::KisekiPaths, operation: &FileOper
         | FileOperation::PatchAlacrittyToml { target, .. }
         | FileOperation::UnhookAlacrittyToml { target, .. }
         | FileOperation::PatchGeminiCliSettings { target, .. }
-        | FileOperation::UnhookGeminiCliSettings { target } => target.clone(),
+        | FileOperation::UnhookGeminiCliSettings { target }
+        | FileOperation::PatchAgentSetting { target, .. } => target.clone(),
     }
 }
 

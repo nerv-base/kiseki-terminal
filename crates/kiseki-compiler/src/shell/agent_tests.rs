@@ -42,20 +42,6 @@ const CASES: &[(&str, bool)] = &[
     ("step --export file", false),
     ("step auth check", false),
     ("step --list-models", false),
-    ("zcode", true),
-    ("zcode tui --locale zh-CN", true),
-    ("zcode --resume sess_123", true),
-    ("zcode --resume --continue", false),
-    ("zcode --resume", false),
-    ("zcode --cwd 'a b' -c", true),
-    ("zcode tui --disallowed-tools Bash Edit --continue", true),
-    ("zcode --disallowedTools", false),
-    ("zcode --cwd app-server --continue", true),
-    ("zcode --cwd 'a b' app-server", false),
-    ("zcode --continue --target objective", false),
-    ("zcode -p x", false),
-    ("zcode --json", false),
-    ("zcode tui --help", false),
 ];
 
 fn fake_commands(root: &Path) {
@@ -66,7 +52,6 @@ fn fake_commands(root: &Path) {
     for path in [
         "kimi",
         "mcode",
-        "zcode",
         "stepcode/step",
         "smallstep/step",
         "relocated/step",
@@ -96,7 +81,7 @@ fn check_wrappers(shell: ShellKind) {
     }
     let dir = tempfile::tempdir().unwrap();
     fake_commands(dir.path());
-    let targets = ["kimi", "minimax-code", "stepcode", "zcode"].map(str::to_owned);
+    let targets = ["kimi", "minimax-code", "stepcode"].map(str::to_owned);
     let mut wrappers = String::new();
     match shell {
         ShellKind::Pwsh => append_pwsh_agent_wrappers(&mut wrappers, &targets),
