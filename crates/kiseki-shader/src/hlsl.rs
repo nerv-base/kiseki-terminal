@@ -6,11 +6,15 @@
 //! the required Windows Terminal contract symbols, reversed `smoothstep`,
 //! unguarded division, loop nesting and the TDR budgets.
 
+use std::collections::HashMap;
+
 use kiseki_types::{Diagnostic, RenderingProfile};
 
 use crate::budget::Budget;
 use crate::header::{HeaderParams, ShaderLanguage, HELPERS_HLSL};
-use crate::lint::{lint_with_budget, SourceLint};
+use crate::lint::{
+    lint_cleaned_with_budget, lint_with_budget, strip_comments_and_strings, SourceLint,
+};
 use crate::report::{ShaderReport, ShaderStage};
 
 /// Symbols Windows Terminal's pixel-shader contract requires.
@@ -45,18 +49,12 @@ impl HlslProgram {
 }
 
 fn assemble_hlsl(header: &str, template: &str) -> String {
-    let mut raw = String::with_capacity(header.len() + template.len() + 1024);
+    let mut raw = String::with_capacity(header.len() + template.len() + HELPERS_HLSL.len() + 128);
     raw.push_str(header);
     raw.push_str(HELPERS_HLSL);
     raw.push_str("\n// --- Theme template ------------------------------------------------\n");
     raw.push_str(template);
     raw
-}
-
-fn raw_hlsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> String {
-    let header =
-        crate::header::build_header(theme, HeaderParams::from_theme(theme), ShaderLanguage::Hlsl);
-    assemble_hlsl(&header, template)
 }
 
 /// Preprocesses a theme HLSL template into a complete, macro-expanded program.
@@ -72,7 +70,8 @@ pub fn compile_hlsl(header: &str, template: &str) -> HlslProgram {
     let raw = assemble_hlsl(header, template);
     let expanded = expand_macros(&raw);
     let source = if header_macro_value(header, "KISEKI_WT_OVERLAY_ENABLED") == Some("1") {
-        wrap_main_with_wt_overlay(header, &expanded).unwrap_or(expanded)
+        let cleaned = strip_comments_and_strings(&expanded);
+        wrap_main_with_wt_overlay_with_cleaned(header, &expanded, &cleaned).unwrap_or(expanded)
     } else {
         expanded
     };
@@ -131,23 +130,27 @@ fn has_function_signature(source: &str, expected_name: &str, expected_sig: &str)
 /// Returns `None` (leaving the shader untouched) when the template already
 /// invokes `kiseki_wt_edge_fade` itself, lacks required bindings, or uses a
 /// non-standard `main` signature (such as a custom struct input).
-fn wrap_main_with_wt_overlay(header: &str, source: &str) -> Option<String> {
+fn wrap_main_with_wt_overlay_with_cleaned(
+    header: &str,
+    source: &str,
+    cleaned: &str,
+) -> Option<String> {
     let base_bg = header_macro_value(header, "KISEKI_BASE_BG")?;
     let bg_opacity = header_macro_value(header, "KISEKI_BG_OPACITY")?;
     let has_wallpaper = header_macro_value(header, "KISEKI_WT_HAS_WALLPAPER") == Some("1");
 
-    let cleaned = strip_comments_and_strings(source);
     let template_marker = "// --- Theme template ------------------------------------------------";
-    let template_slice = source
-        .find(template_marker)
-        .map(|idx| &source[idx..])
-        .unwrap_or(source);
-    let template_cleaned = strip_comments_and_strings(template_slice);
+    let template_offset = source.find(template_marker).unwrap_or(0);
+    let template_cleaned = if cleaned.len() == source.len() {
+        &cleaned[template_offset..]
+    } else {
+        cleaned
+    };
 
-    if contains_identifier(&template_cleaned, "kiseki_wt_edge_fade")
-        || !contains_identifier(&cleaned, "kiseki_wt_edge_fade")
-        || !contains_identifier(&cleaned, "shaderTexture")
-        || !contains_identifier(&cleaned, "Scale")
+    if contains_identifier(template_cleaned, "kiseki_wt_edge_fade")
+        || !contains_identifier(cleaned, "kiseki_wt_edge_fade")
+        || !contains_identifier(cleaned, "shaderTexture")
+        || !contains_identifier(cleaned, "Scale")
     {
         return None;
     }
@@ -236,13 +239,13 @@ fn wrap_main_with_wt_overlay(header: &str, source: &str) -> Option<String> {
     };
 
     let sample_wallpaper = has_wallpaper
-        && contains_identifier(&cleaned, "imageTexture")
-        && contains_identifier(&cleaned, "samplerState")
-        && contains_identifier(&cleaned, "kiseki_wallpaper_uv");
+        && contains_identifier(cleaned, "imageTexture")
+        && contains_identifier(cleaned, "samplerState")
+        && contains_identifier(cleaned, "kiseki_wallpaper_uv");
 
     let static_bg_block = if sample_wallpaper {
         let wall_expr = if has_function_signature(
-            &template_cleaned,
+            template_cleaned,
             "kiseki_sample_wall",
             "float2,float2,float",
         ) {
@@ -481,10 +484,9 @@ const NON_FUNCTION_KEYWORDS: &[&str] = &[
 ];
 
 /// Rejects GLSL vector spellings, duplicate definitions and unexpanded macros
-/// in a fully preprocessed HLSL program.
-fn lint_hlsl_structure(source: &str) -> Vec<Diagnostic> {
+/// in a pre-stripped HLSL program.
+fn lint_hlsl_structure_cleaned(cleaned: &str) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    let cleaned = strip_comments_and_strings(source);
 
     for (index, line) in cleaned.lines().enumerate() {
         if line.trim_start().starts_with('#') {
@@ -506,7 +508,7 @@ fn lint_hlsl_structure(source: &str) -> Vec<Diagnostic> {
         }
     }
 
-    for (name, first_line) in duplicate_functions(&cleaned) {
+    for (name, first_line) in duplicate_functions(cleaned) {
         diagnostics.push(
             Diagnostic::error(
                 "shader.hlsl.duplicate-function",
@@ -670,11 +672,29 @@ fn line_number(source: &str, index: usize) -> usize {
 
 /// Validates a theme HLSL template at a rendering profile.
 pub fn validate_hlsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> ShaderReport {
+    validate_and_compile_hlsl(theme, template).0
+}
+
+/// Validates and compiles a theme HLSL template in a single preprocessing pass.
+pub fn validate_and_compile_hlsl(
+    theme: &kiseki_schema::ResolvedTheme,
+    template: &str,
+) -> (ShaderReport, HlslProgram) {
     let budget = Budget::for_profile(theme.profile);
-    let program = compile_hlsl_for(theme, template);
+    let header =
+        crate::header::build_header(theme, HeaderParams::from_theme(theme), ShaderLanguage::Hlsl);
+    let raw = assemble_hlsl(&header, template);
+    let (expanded, pp_diagnostics) = expand_macros_checked(&raw);
+    let expanded_cleaned = strip_comments_and_strings(&expanded);
+
+    let wrapped = if header_macro_value(&header, "KISEKI_WT_OVERLAY_ENABLED") == Some("1") {
+        wrap_main_with_wt_overlay_with_cleaned(&header, &expanded, &expanded_cleaned)
+    } else {
+        None
+    };
 
     let mut report = ShaderReport::new(ShaderStage::Hlsl, theme.profile);
-    report.bytes = program.source.len();
+    report.bytes = wrapped.as_ref().map_or(expanded.len(), String::len);
 
     // Structural contract checks run on the *template*, not the wrapper: the
     // wrapper cannot invent a missing `imageTexture` binding for WT.
@@ -741,48 +761,60 @@ pub fn validate_hlsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> Sh
         );
     }
 
-    let (expanded, pp_diagnostics) = expand_macros_checked(&raw_hlsl(theme, template));
     report.diagnostics.extend(pp_diagnostics);
 
-    let lint = lint_with_budget(&expanded, budget);
-    report.lint = lint.clone();
-    report.diagnostics.extend(lint.diagnostics.items.clone());
+    let lint = lint_cleaned_with_budget(&expanded_cleaned, expanded.len(), budget);
+    report
+        .diagnostics
+        .extend(lint.diagnostics.items.iter().cloned());
+    report.lint = lint;
 
     // A preprocessor pass that leaves unknown identifiers behind is a strong
     // signal of a typo'd macro, which HLSL compilers report far less clearly.
-    for diagnostic in lint_unresolved_macros(&expanded) {
+    for diagnostic in lint_unresolved_macros_cleaned(&expanded_cleaned) {
         report.diagnostics.push(diagnostic);
     }
 
-    for diagnostic in lint_hlsl_structure(&expanded) {
+    for diagnostic in lint_hlsl_structure_cleaned(&expanded_cleaned) {
         report.diagnostics.push(diagnostic);
     }
 
-    for diagnostic in lint_structure(&expanded) {
+    for diagnostic in lint_structure_cleaned(&expanded, &expanded_cleaned) {
         report.diagnostics.push(diagnostic);
     }
 
     // Also structurally verify the final bridged program (e.g. edge-feather
     // entry wrapper) so generated wrapper code never introduces syntax errors,
     // duplicate definitions, or unresolved macros.
-    if program.source != expanded {
-        for diagnostic in lint_unresolved_macros(&program.source) {
-            report.diagnostics.push(diagnostic);
+    let final_source = match wrapped {
+        Some(bridged) => {
+            let bridged_cleaned = strip_comments_and_strings(&bridged);
+            for diagnostic in lint_unresolved_macros_cleaned(&bridged_cleaned) {
+                report.diagnostics.push(diagnostic);
+            }
+            for diagnostic in lint_hlsl_structure_cleaned(&bridged_cleaned) {
+                report.diagnostics.push(diagnostic);
+            }
+            for diagnostic in lint_structure_cleaned(&bridged, &bridged_cleaned) {
+                report.diagnostics.push(diagnostic);
+            }
+            bridged
         }
-        for diagnostic in lint_hlsl_structure(&program.source) {
-            report.diagnostics.push(diagnostic);
-        }
-        for diagnostic in lint_structure(&program.source) {
-            report.diagnostics.push(diagnostic);
-        }
-    }
+        None => expanded,
+    };
 
     // No HLSL frontend exists in naga; a clean lint pass is the strongest
     // statement we can make, so record it explicitly.
     report.parsed = !report.has_fatal();
     report.validated = report.parsed;
 
-    report
+    (
+        report,
+        HlslProgram {
+            source: final_source,
+            header,
+        },
+    )
 }
 
 /// Expands object-like `#define NAME value` macros and evaluates `#if`/`#elif`.
@@ -798,10 +830,8 @@ pub fn expand_macros(source: &str) -> String {
 /// Like [`expand_macros`], also returning blocking diagnostics for any
 /// conditional directive or expression that could not be evaluated safely.
 pub(crate) fn expand_macros_checked(source: &str) -> (String, Vec<Diagnostic>) {
-    use std::collections::BTreeMap;
-
-    let mut macros: BTreeMap<String, String> = BTreeMap::new();
-    let mut out = String::with_capacity(source.len());
+    let mut macros: HashMap<&str, &str> = HashMap::with_capacity(32);
+    let mut out = String::with_capacity(source.len() + 256);
     let mut diagnostics = Vec::new();
     // Each entry is `(parent_active, branch_active, any_branch_taken)`.
     let mut conditionals: Vec<(bool, bool, bool)> = Vec::new();
@@ -815,106 +845,108 @@ pub(crate) fn expand_macros_checked(source: &str) -> (String, Vec<Diagnostic>) {
         let line_no = line_idx + 1;
         let trimmed = line.trim_start();
 
-        if let Some(rest) = trimmed.strip_prefix("#define ") {
-            if current_active(&conditionals) {
-                let rest = rest.trim();
-                let mut parts = rest.splitn(2, char::is_whitespace);
-                let name = parts.next().unwrap_or_default();
-                let value = parts.next().unwrap_or("1").trim().to_string();
-                if !name.contains('(') {
-                    macros.insert(name.to_string(), value);
-                }
-            }
-            out.push('\n');
-            continue;
-        }
-
-        if let Some(rest) = trimmed.strip_prefix("#if ") {
-            let parent = current_active(&conditionals);
-            let branch = if parent {
-                match eval_condition(rest.trim(), &macros) {
-                    Ok(value) => value,
-                    Err(reason) => {
-                        diagnostics.push(Diagnostic::error(
-                            "shader.preprocessor.unsupported",
-                            format!(
-                                "line {line_no}: unsupported `#if` expression `{}`: {reason}",
-                                rest.trim()
-                            ),
-                        ));
-                        // Fail-safe for linting: keep checking the body rather than silently skipping it.
-                        true
+        if trimmed.starts_with('#') {
+            if let Some(rest) = trimmed.strip_prefix("#define ") {
+                if current_active(&conditionals) {
+                    let rest = rest.trim();
+                    let mut parts = rest.splitn(2, char::is_whitespace);
+                    let name = parts.next().unwrap_or_default();
+                    let value = parts.next().unwrap_or("1").trim();
+                    if !name.contains('(') {
+                        macros.insert(name, value);
                     }
                 }
-            } else {
-                false
-            };
-            conditionals.push((parent, branch, branch));
-            out.push('\n');
-            continue;
-        }
-        if let Some(name) = trimmed.strip_prefix("#ifdef ") {
-            let parent = current_active(&conditionals);
-            let branch = parent && macros.contains_key(name.trim());
-            conditionals.push((parent, branch, branch));
-            out.push('\n');
-            continue;
-        }
-        if let Some(name) = trimmed.strip_prefix("#ifndef ") {
-            let parent = current_active(&conditionals);
-            let branch = parent && !macros.contains_key(name.trim());
-            conditionals.push((parent, branch, branch));
-            out.push('\n');
-            continue;
-        }
-        if let Some(rest) = trimmed.strip_prefix("#elif ") {
-            if let Some((parent, _branch, taken)) = conditionals.pop() {
-                let next_branch = if parent && !taken {
+                out.push('\n');
+                continue;
+            }
+
+            if let Some(rest) = trimmed.strip_prefix("#if ") {
+                let parent = current_active(&conditionals);
+                let branch = if parent {
                     match eval_condition(rest.trim(), &macros) {
                         Ok(value) => value,
                         Err(reason) => {
                             diagnostics.push(Diagnostic::error(
                                 "shader.preprocessor.unsupported",
                                 format!(
-                                    "line {line_no}: unsupported `#elif` expression `{}`: {reason}",
+                                    "line {line_no}: unsupported `#if` expression `{}`: {reason}",
                                     rest.trim()
                                 ),
                             ));
+                            // Fail-safe for linting: keep checking the body rather than silently skipping it.
                             true
                         }
                     }
                 } else {
                     false
                 };
-                conditionals.push((parent, next_branch, taken || next_branch));
+                conditionals.push((parent, branch, branch));
+                out.push('\n');
+                continue;
             }
-            out.push('\n');
-            continue;
-        }
-        if trimmed.starts_with("#elifdef ") || trimmed.starts_with("#elifndef ") {
-            diagnostics.push(Diagnostic::error(
-                "shader.preprocessor.unsupported",
-                format!(
-                    "line {line_no}: `{trimmed}` is not supported; use `#if` / `#elif` / `#else`"
-                ),
-            ));
-            if let Some((parent, _, taken)) = conditionals.pop() {
-                conditionals.push((parent, parent && !taken, true));
+            if let Some(name) = trimmed.strip_prefix("#ifdef ") {
+                let parent = current_active(&conditionals);
+                let branch = parent && macros.contains_key(name.trim());
+                conditionals.push((parent, branch, branch));
+                out.push('\n');
+                continue;
             }
-            out.push('\n');
-            continue;
-        }
-        if trimmed.starts_with("#else") {
-            if let Some((parent, _branch, taken)) = conditionals.pop() {
-                conditionals.push((parent, parent && !taken, true));
+            if let Some(name) = trimmed.strip_prefix("#ifndef ") {
+                let parent = current_active(&conditionals);
+                let branch = parent && !macros.contains_key(name.trim());
+                conditionals.push((parent, branch, branch));
+                out.push('\n');
+                continue;
             }
-            out.push('\n');
-            continue;
-        }
-        if trimmed.starts_with("#endif") {
-            conditionals.pop();
-            out.push('\n');
-            continue;
+            if let Some(rest) = trimmed.strip_prefix("#elif ") {
+                if let Some((parent, _branch, taken)) = conditionals.pop() {
+                    let next_branch = if parent && !taken {
+                        match eval_condition(rest.trim(), &macros) {
+                            Ok(value) => value,
+                            Err(reason) => {
+                                diagnostics.push(Diagnostic::error(
+                                    "shader.preprocessor.unsupported",
+                                    format!(
+                                        "line {line_no}: unsupported `#elif` expression `{}`: {reason}",
+                                        rest.trim()
+                                    ),
+                                ));
+                                true
+                            }
+                        }
+                    } else {
+                        false
+                    };
+                    conditionals.push((parent, next_branch, taken || next_branch));
+                }
+                out.push('\n');
+                continue;
+            }
+            if trimmed.starts_with("#elifdef ") || trimmed.starts_with("#elifndef ") {
+                diagnostics.push(Diagnostic::error(
+                    "shader.preprocessor.unsupported",
+                    format!(
+                        "line {line_no}: `{trimmed}` is not supported; use `#if` / `#elif` / `#else`"
+                    ),
+                ));
+                if let Some((parent, _, taken)) = conditionals.pop() {
+                    conditionals.push((parent, parent && !taken, true));
+                }
+                out.push('\n');
+                continue;
+            }
+            if trimmed.starts_with("#else") {
+                if let Some((parent, _branch, taken)) = conditionals.pop() {
+                    conditionals.push((parent, parent && !taken, true));
+                }
+                out.push('\n');
+                continue;
+            }
+            if trimmed.starts_with("#endif") {
+                conditionals.pop();
+                out.push('\n');
+                continue;
+            }
         }
 
         if !current_active(&conditionals) {
@@ -922,43 +954,49 @@ pub(crate) fn expand_macros_checked(source: &str) -> (String, Vec<Diagnostic>) {
             continue;
         }
 
-        out.push_str(&expand_identifiers(line, &macros));
+        if macros.is_empty() {
+            out.push_str(line);
+        } else {
+            expand_identifiers_into(line, &macros, &mut out);
+        }
         out.push('\n');
     }
 
     (out, diagnostics)
 }
 
-fn expand_identifiers(line: &str, macros: &std::collections::BTreeMap<String, String>) -> String {
-    let mut out = String::with_capacity(line.len());
-    let chars: Vec<char> = line.chars().collect();
+fn expand_identifiers_into(line: &str, macros: &HashMap<&str, &str>, out: &mut String) {
+    let bytes = line.as_bytes();
     let mut index = 0;
-    while index < chars.len() {
-        let ch = chars[index];
-        if ch.is_ascii_alphabetic() || ch == '_' {
+    let mut chunk_start = 0;
+    while index < bytes.len() {
+        let b = bytes[index];
+        if b.is_ascii_alphabetic() || b == b'_' {
             let start = index;
-            while index < chars.len()
-                && (chars[index].is_ascii_alphanumeric() || chars[index] == '_')
+            index += 1;
+            while index < bytes.len()
+                && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
             {
                 index += 1;
             }
-            let ident: String = chars[start..index].iter().collect();
-            match macros.get(&ident) {
-                Some(value) => out.push_str(value),
-                None => out.push_str(&ident),
+            let ident = &line[start..index];
+            if let Some(value) = macros.get(ident) {
+                if chunk_start < start {
+                    out.push_str(&line[chunk_start..start]);
+                }
+                out.push_str(value);
+                chunk_start = index;
             }
         } else {
-            out.push(ch);
             index += 1;
         }
     }
-    out
+    if chunk_start < bytes.len() {
+        out.push_str(&line[chunk_start..]);
+    }
 }
 
-fn eval_condition(
-    condition: &str,
-    macros: &std::collections::BTreeMap<String, String>,
-) -> Result<bool, String> {
+fn eval_condition(condition: &str, macros: &HashMap<&str, &str>) -> Result<bool, String> {
     let condition = strip_outer_parens(condition.trim());
     if condition.is_empty() {
         return Err("empty condition".to_string());
@@ -1071,10 +1109,7 @@ fn is_identifier(token: &str) -> bool {
         && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
 }
 
-fn resolve_number(
-    token: &str,
-    macros: &std::collections::BTreeMap<String, String>,
-) -> Result<i64, String> {
+fn resolve_number(token: &str, macros: &HashMap<&str, &str>) -> Result<i64, String> {
     let token = strip_outer_parens(token.trim());
     if let Ok(value) = token.parse::<i64>() {
         return Ok(value);
@@ -1094,20 +1129,20 @@ fn resolve_number(
 
 /// Flags `KISEKI_*` identifiers that survived preprocessing, which always means
 /// the macro name is misspelled.
-fn lint_unresolved_macros(source: &str) -> Vec<Diagnostic> {
+fn lint_unresolved_macros_cleaned(cleaned: &str) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    let source = strip_comments_and_strings(source);
-    for (index, line) in source.lines().enumerate() {
+    for (index, line) in cleaned.lines().enumerate() {
         if line.trim_start().starts_with('#') {
             continue;
         }
         let mut rest = line;
         while let Some(position) = rest.find("KISEKI_") {
             let tail = &rest[position + "KISEKI_".len()..];
-            let name: String = tail
-                .chars()
-                .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-                .collect();
+            let name_len = tail
+                .bytes()
+                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
+                .count();
+            let name = &tail[..name_len];
             diagnostics.push(Diagnostic::error(
                 "shader.hlsl.unresolved-macro",
                 format!(
@@ -1115,23 +1150,36 @@ fn lint_unresolved_macros(source: &str) -> Vec<Diagnostic> {
                     index + 1
                 ),
             ));
-            rest = &tail[name.len()..];
+            rest = &tail[name_len..];
         }
     }
     diagnostics
 }
 
-/// Structural checks that a lexical linter cannot express.
-fn lint_structure(source: &str) -> Vec<Diagnostic> {
+/// Structural checks that a lexical linter cannot express, using a pre-stripped
+/// buffer so braces and parens are counted in a single byte pass.
+fn lint_structure_cleaned(source: &str, cleaned: &str) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
 
-    if brace_balance(source) != 0 {
+    let mut brace_depth: i64 = 0;
+    let mut paren_depth: i64 = 0;
+    for &byte in cleaned.as_bytes() {
+        match byte {
+            b'{' => brace_depth += 1,
+            b'}' => brace_depth -= 1,
+            b'(' => paren_depth += 1,
+            b')' => paren_depth -= 1,
+            _ => {}
+        }
+    }
+
+    if brace_depth != 0 {
         diagnostics.push(Diagnostic::error(
             "shader.hlsl.unbalanced",
             "HLSL source has unbalanced braces",
         ));
     }
-    if paren_balance(source) != 0 {
+    if paren_depth != 0 {
         diagnostics.push(Diagnostic::error(
             "shader.hlsl.unbalanced",
             "HLSL source has unbalanced parentheses",
@@ -1160,73 +1208,41 @@ fn lint_structure(source: &str) -> Vec<Diagnostic> {
     diagnostics
 }
 
-fn brace_balance(source: &str) -> i64 {
-    let mut depth: i64 = 0;
-    for ch in strip_comments_and_strings(source).chars() {
-        match ch {
-            '{' => depth += 1,
-            '}' => depth -= 1,
-            _ => {}
-        }
-    }
-    depth
-}
-
-fn paren_balance(source: &str) -> i64 {
-    let mut depth: i64 = 0;
-    for ch in strip_comments_and_strings(source).chars() {
-        match ch {
-            '(' => depth += 1,
-            ')' => depth -= 1,
-            _ => {}
-        }
-    }
-    depth
-}
-
-/// Removes `//`, `/* */` comments and string literals so brace counting is not
-/// fooled by braces inside them.
-fn strip_comments_and_strings(source: &str) -> String {
-    let mut out = String::with_capacity(source.len());
-    let bytes = source.as_bytes();
-    let mut index = 0;
-    while index < bytes.len() {
-        match (bytes[index], bytes.get(index + 1)) {
-            (b'/', Some(b'/')) => {
-                while index < bytes.len() && bytes[index] != b'\n' {
-                    index += 1;
-                }
-            }
-            (b'/', Some(b'*')) => {
-                index += 2;
-                while index + 1 < bytes.len() && !(bytes[index] == b'*' && bytes[index + 1] == b'/')
-                {
-                    index += 1;
-                }
-                index = (index + 2).min(bytes.len());
-            }
-            (b'"', _) => {
-                index += 1;
-                while index < bytes.len() && bytes[index] != b'"' {
-                    if bytes[index] == b'\\' {
-                        index += 1;
-                    }
-                    index += 1;
-                }
-                index = (index + 1).min(bytes.len());
-            }
-            (byte, _) => {
-                out.push(byte as char);
-                index += 1;
-            }
-        }
-    }
-    out
-}
-
 /// Exposed for tests: lint a raw HLSL source without a theme.
 pub fn lint_hlsl_source(source: &str, budget: Budget) -> SourceLint {
     lint_with_budget(source, budget)
+}
+
+#[cfg(test)]
+fn lint_hlsl_structure(source: &str) -> Vec<Diagnostic> {
+    lint_hlsl_structure_cleaned(&strip_comments_and_strings(source))
+}
+
+#[cfg(test)]
+fn lint_structure(source: &str) -> Vec<Diagnostic> {
+    lint_structure_cleaned(source, &strip_comments_and_strings(source))
+}
+
+#[cfg(test)]
+fn brace_balance(source: &str) -> i64 {
+    strip_comments_and_strings(source)
+        .bytes()
+        .fold(0i64, |d, b| match b {
+            b'{' => d + 1,
+            b'}' => d - 1,
+            _ => d,
+        })
+}
+
+#[cfg(test)]
+fn paren_balance(source: &str) -> i64 {
+    strip_comments_and_strings(source)
+        .bytes()
+        .fold(0i64, |d, b| match b {
+            b'(' => d + 1,
+            b')' => d - 1,
+            _ => d,
+        })
 }
 
 #[cfg(test)]

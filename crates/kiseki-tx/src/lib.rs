@@ -17,8 +17,9 @@ pub mod iterm2;
 pub mod journal;
 mod vim;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use kiseki_adapters::{
@@ -361,24 +362,27 @@ impl<'a> TransactionManager<'a> {
         )?;
         journal::write_manifest_with_durability(self.platform, paths, &manifest, durability)?;
 
-        // Pinned runtime assets are shared across themes and transactions.
-        // Refresh them under the generation lock before emitting shell hooks.
-        if request
+        let need_zsh_assets = request
             .artifacts
-            .contains(kiseki_compiler::artifact_names::ENV_ZSH)
-        {
-            self.stage_zsh_assets(&mut diagnostics, durability);
-        }
+            .contains(kiseki_compiler::artifact_names::ENV_ZSH);
 
         // --- 4. Apply: generated first, then host targets --------------------
         let mut targets = Vec::new();
         let mut rollback_records = Vec::new();
+        let mut known_sha256_after: HashMap<PathBuf, String> = HashMap::new();
         let generated_sync = match durability {
             Durability::Full => SyncMode::Full,
             Durability::Batch | Durability::None => SyncMode::AtomicNoSync,
         };
         let mut generated_dirs_to_sync = BTreeSet::new();
 
+        // Collect all generated operations in deterministic order so we can
+        // pre-create unique parent directories once and write independent
+        // generated files in parallel across worker threads with dynamic
+        // work-stealing (preventing AV-scanned script files from stalling a chunk).
+        let mut gen_jobs: Vec<(&'static str, Option<&'static str>, PathBuf, &FileOperation)> =
+            Vec::new();
+        let mut gen_parents: BTreeSet<PathBuf> = BTreeSet::new();
         for plan in &plans {
             for operation in plan
                 .operations
@@ -386,44 +390,163 @@ impl<'a> TransactionManager<'a> {
                 .filter(|operation| !operation.is_host_write())
             {
                 let target = resolve_target(paths, operation);
-                let (mut status, mut notes) = self.apply_generated(operation, generated_sync);
-                if status == TargetStatus::Applied && durability == Durability::Batch {
-                    if let Some(parent) = target.parent() {
-                        generated_dirs_to_sync.insert(parent.to_path_buf());
-                    }
+                if let Some(parent) = target.parent() {
+                    gen_parents.insert(parent.to_path_buf());
                 }
-                if status == TargetStatus::Failed {
-                    // Generated files live under Kiseki's own directory, but a
-                    // failed atomic write can still have removed a Windows
-                    // destination; restore from the same journal backup if one exists.
-                    if let Some(entry) =
-                        manifest.entries.iter().find(|entry| entry.target == target)
-                    {
-                        if matches!(
-                            journal::restore_entry(
-                                self.platform,
-                                &paths.journal_dir().join(&tx_id),
-                                entry,
-                            ),
-                            Ok(true)
-                        ) {
-                            status = TargetStatus::RolledBack;
-                        }
-                    }
-                }
-                if let Some(reason) = plan.unresolved_host {
-                    if !status.is_failure() {
-                        status = TargetStatus::RenderOnly;
-                        notes.push(reason.to_string());
-                    }
-                }
-                targets.push(TargetResult {
-                    adapter: plan.adapter.to_string(),
-                    target,
-                    status,
-                    notes,
-                });
+                gen_jobs.push((plan.adapter, plan.unresolved_host, target, operation));
             }
+        }
+        for dir in &gen_parents {
+            let _ = self.platform.create_dir_all(dir);
+        }
+        let existed_generated: HashSet<&Path> = manifest
+            .entries
+            .iter()
+            .filter(|entry| entry.regenerable && entry.existed)
+            .map(|entry| entry.target.as_path())
+            .collect();
+
+        type GenOutcome = (
+            &'static str,
+            Option<&'static str>,
+            PathBuf,
+            TargetStatus,
+            Vec<String>,
+            Option<String>,
+        );
+        let (gen_outcomes, zsh_diags): (Vec<GenOutcome>, DiagnosticReport) = if gen_jobs.len() >= 4
+        {
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get().min(16))
+                .unwrap_or(1)
+                .min(gen_jobs.len());
+            if workers >= 2 {
+                let next_idx = AtomicUsize::new(0);
+                std::thread::scope(|scope| {
+                    let zsh_handle = need_zsh_assets.then(|| {
+                        scope.spawn(|| {
+                            let mut diags = DiagnosticReport::new();
+                            self.stage_zsh_assets(&mut diags, durability);
+                            diags
+                        })
+                    });
+                    let mut handles = Vec::with_capacity(workers);
+                    for _ in 0..workers {
+                        let jobs_ref = &gen_jobs;
+                        let existed_ref = &existed_generated;
+                        let next_ref = &next_idx;
+                        handles.push(scope.spawn(move || {
+                            let mut local = Vec::new();
+                            loop {
+                                let idx = next_ref.fetch_add(1, Ordering::Relaxed);
+                                if idx >= jobs_ref.len() {
+                                    break;
+                                }
+                                let (adapter, unresolved, target, operation) = &jobs_ref[idx];
+                                let may_exist = existed_ref.contains(target.as_path());
+                                let (status, notes, hash) = self.apply_generated_with_hash(
+                                    operation,
+                                    generated_sync,
+                                    may_exist,
+                                );
+                                local.push((
+                                    idx,
+                                    *adapter,
+                                    *unresolved,
+                                    target.clone(),
+                                    status,
+                                    notes,
+                                    hash,
+                                ));
+                            }
+                            local
+                        }));
+                    }
+                    let mut indexed = Vec::with_capacity(gen_jobs.len());
+                    for handle in handles {
+                        indexed.extend(handle.join().expect("generated writer worker panicked"));
+                    }
+                    indexed.sort_unstable_by_key(|entry| entry.0);
+                    let outcomes = indexed
+                        .into_iter()
+                        .map(|(_, a, u, t, s, n, h)| (a, u, t, s, n, h))
+                        .collect();
+                    let zsh_diags = zsh_handle
+                        .map(|h| h.join().expect("zsh asset staging thread panicked"))
+                        .unwrap_or_default();
+                    (outcomes, zsh_diags)
+                })
+            } else {
+                let mut zsh_diags = DiagnosticReport::new();
+                if need_zsh_assets {
+                    self.stage_zsh_assets(&mut zsh_diags, durability);
+                }
+                let outcomes = gen_jobs
+                    .into_iter()
+                    .map(|(adapter, unresolved, target, operation)| {
+                        let may_exist = existed_generated.contains(target.as_path());
+                        let (status, notes, hash) =
+                            self.apply_generated_with_hash(operation, generated_sync, may_exist);
+                        (adapter, unresolved, target, status, notes, hash)
+                    })
+                    .collect();
+                (outcomes, zsh_diags)
+            }
+        } else {
+            let mut zsh_diags = DiagnosticReport::new();
+            if need_zsh_assets {
+                self.stage_zsh_assets(&mut zsh_diags, durability);
+            }
+            let outcomes = gen_jobs
+                .into_iter()
+                .map(|(adapter, unresolved, target, operation)| {
+                    let may_exist = existed_generated.contains(target.as_path());
+                    let (status, notes, hash) =
+                        self.apply_generated_with_hash(operation, generated_sync, may_exist);
+                    (adapter, unresolved, target, status, notes, hash)
+                })
+                .collect();
+            (outcomes, zsh_diags)
+        };
+        diagnostics.extend(zsh_diags.items);
+
+        for (adapter, unresolved_host, target, mut status, mut notes, hash) in gen_outcomes {
+            if status == TargetStatus::Applied && durability == Durability::Batch {
+                if let Some(parent) = target.parent() {
+                    generated_dirs_to_sync.insert(parent.to_path_buf());
+                }
+            }
+            if status == TargetStatus::Failed {
+                // Generated files live under Kiseki's own directory, but a
+                // failed atomic write can still have removed a Windows
+                // destination; restore from the same journal backup if one exists.
+                if let Some(entry) = manifest.entries.iter().find(|entry| entry.target == target) {
+                    if matches!(
+                        journal::restore_entry(
+                            self.platform,
+                            &paths.journal_dir().join(&tx_id),
+                            entry,
+                        ),
+                        Ok(true)
+                    ) {
+                        status = TargetStatus::RolledBack;
+                    }
+                }
+            } else if let Some(sha) = hash {
+                known_sha256_after.insert(target.clone(), sha);
+            }
+            if let Some(reason) = unresolved_host {
+                if !status.is_failure() {
+                    status = TargetStatus::RenderOnly;
+                    notes.push(reason.to_string());
+                }
+            }
+            targets.push(TargetResult {
+                adapter: adapter.to_string(),
+                target,
+                status,
+                notes,
+            });
         }
         if durability == Durability::Batch {
             for dir in &generated_dirs_to_sync {
@@ -521,11 +644,12 @@ impl<'a> TransactionManager<'a> {
                 .any(|target| target.status.blocks_recovery(request.options.render_only));
             if has_blocking {
                 manifest.state_after = state_before.clone();
-                journal::finalize_manifest_with_durability(
+                journal::finalize_manifest_with_hashes(
                     self.platform,
                     paths,
                     &mut manifest,
                     &targets,
+                    &known_sha256_after,
                     durability,
                 )?;
                 drop(lock);
@@ -588,11 +712,12 @@ impl<'a> TransactionManager<'a> {
 
         // --- 7. Finalise the journal -----------------------------------------
         manifest.state_after = state.clone();
-        journal::finalize_manifest_with_durability(
+        journal::finalize_manifest_with_hashes(
             self.platform,
             paths,
             &mut manifest,
             &targets,
+            &known_sha256_after,
             durability,
         )?;
         post_commit()?;
@@ -681,11 +806,10 @@ impl<'a> TransactionManager<'a> {
         for &(relative, contents) in kiseki_compiler::zsh_assets::ASSETS {
             let path = root.join(relative);
             let update = (|| -> Result<bool> {
-                let desired = Sha256::digest(contents.as_bytes());
                 if self
                     .platform
                     .read_bytes(&path)?
-                    .is_some_and(|current| Sha256::digest(&current) == desired)
+                    .is_some_and(|current| current == contents.as_bytes())
                 {
                     return Ok(false);
                 }
@@ -724,49 +848,66 @@ impl<'a> TransactionManager<'a> {
         }
     }
 
+    #[cfg(test)]
     fn apply_generated(
         &self,
         operation: &FileOperation,
         sync: SyncMode,
     ) -> (TargetStatus, Vec<String>) {
+        let (status, notes, _) = self.apply_generated_with_hash(operation, sync, true);
+        (status, notes)
+    }
+
+    fn apply_generated_with_hash(
+        &self,
+        operation: &FileOperation,
+        sync: SyncMode,
+        may_exist: bool,
+    ) -> (TargetStatus, Vec<String>, Option<String>) {
         let FileOperation::WriteGenerated { relative, content } = operation else {
             return (
                 TargetStatus::Skipped,
                 vec!["not a generated write".to_string()],
+                None,
             );
         };
         let path = self.platform.paths().generated(relative.as_str());
-        if let Ok(Some(existing)) = self.platform.read_bytes(&path) {
-            if existing == content.as_bytes() {
-                if is_ps1_path(&path)
-                    && self.platform.has_motw(&path)
-                    && matches!(self.platform.clear_motw(&path), Ok(true))
-                {
-                    return (
-                        TargetStatus::Applied,
-                        vec!["unblocked Zone.Identifier".to_string()],
-                    );
+        let bytes = content.as_bytes();
+        if may_exist {
+            if let Ok(Some(existing)) = self.platform.read_bytes(&path) {
+                if existing == bytes {
+                    let hash = Some(sha256_hex(bytes));
+                    if is_ps1_path(&path)
+                        && self.platform.has_motw(&path)
+                        && matches!(self.platform.clear_motw(&path), Ok(true))
+                    {
+                        return (
+                            TargetStatus::Applied,
+                            vec!["unblocked Zone.Identifier".to_string()],
+                            hash,
+                        );
+                    }
+                    return (TargetStatus::Skipped, vec!["unchanged".to_string()], hash);
                 }
-                return (TargetStatus::Skipped, vec!["unchanged".to_string()]);
             }
         }
         match self
             .platform
-            .write_preserving_symlinks_with_sync(&path, content.as_bytes(), sync)
+            .write_preserving_symlinks_with_sync(&path, bytes, sync)
         {
             Ok(WriteOutcome::Written { path: written, .. }) => {
                 if is_ps1_path(&path) || is_ps1_path(&written) {
                     let _ = self.platform.clear_motw(&written);
                 }
-                (TargetStatus::Applied, Vec::new())
+                (TargetStatus::Applied, Vec::new(), Some(sha256_hex(bytes)))
             }
             // `generated/` is owned by Kiseki, not a user host config, so a
             // read-only destination is a real failure: silently degrading to
             // render-only would leave a stale live shader on disk.
             Ok(WriteOutcome::SkippedReadOnly { reason, .. }) => {
-                (TargetStatus::Failed, vec![reason])
+                (TargetStatus::Failed, vec![reason], None)
             }
-            Err(error) => (TargetStatus::Failed, vec![error.to_string()]),
+            Err(error) => (TargetStatus::Failed, vec![error.to_string()], None),
         }
     }
 
@@ -1474,10 +1615,12 @@ pub fn resolve_target(paths: &kiseki_platform::KisekiPaths, operation: &FileOper
 
 /// SHA-256 hex digest used by the journal.
 pub fn sha256_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let digest = Sha256::digest(bytes);
     let mut out = String::with_capacity(digest.len() * 2);
     for byte in digest {
-        out.push_str(&format!("{byte:02x}"));
+        out.push(HEX[(byte >> 4) as usize] as char);
+        out.push(HEX[(byte & 0x0f) as usize] as char);
     }
     out
 }

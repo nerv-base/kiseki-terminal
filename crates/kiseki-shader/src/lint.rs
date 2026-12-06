@@ -4,7 +4,7 @@
 //! `smoothstep` is undefined behaviour on real drivers, or that a loop will
 //! hang a GPU. Those checks live here and run on the raw source before parsing.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
 use kiseki_types::{Diagnostic, DiagnosticReport};
 use serde::{Deserialize, Serialize};
@@ -36,12 +36,12 @@ impl SourceLint {
 /// Supports decimal/hex literals, `+ - * /`, parentheses, unary minus, macro
 /// substitution and GLSL/HLSL float suffixes.
 #[derive(Debug, Clone, Default)]
-struct ConstEval {
-    macros: BTreeMap<String, f64>,
+struct ConstEval<'a> {
+    macros: HashMap<&'a str, f64>,
 }
 
-impl ConstEval {
-    fn new(macros: BTreeMap<String, f64>) -> Self {
+impl<'a> ConstEval<'a> {
+    fn new(macros: HashMap<&'a str, f64>) -> Self {
         Self { macros }
     }
 
@@ -62,10 +62,10 @@ impl ConstEval {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
-enum Token {
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Token<'a> {
     Number(f64),
-    Ident(String),
+    Ident(&'a str),
     Plus,
     Minus,
     Star,
@@ -74,65 +74,65 @@ enum Token {
     Close,
 }
 
-fn tokenize(expr: &str) -> Option<Vec<Token>> {
-    let chars: Vec<char> = expr.chars().collect();
-    let mut tokens = Vec::new();
+fn tokenize(expr: &str) -> Option<Vec<Token<'_>>> {
+    let bytes = expr.as_bytes();
+    let mut tokens = Vec::with_capacity(8);
     let mut index = 0;
-    while index < chars.len() {
-        let ch = chars[index];
-        match ch {
-            c if c.is_whitespace() => index += 1,
-            '+' => {
+    while index < bytes.len() {
+        let b = bytes[index];
+        match b {
+            b if b.is_ascii_whitespace() => index += 1,
+            b'+' => {
                 tokens.push(Token::Plus);
                 index += 1;
             }
-            '-' => {
+            b'-' => {
                 tokens.push(Token::Minus);
                 index += 1;
             }
-            '*' => {
+            b'*' => {
                 tokens.push(Token::Star);
                 index += 1;
             }
-            '/' => {
+            b'/' => {
                 tokens.push(Token::Slash);
                 index += 1;
             }
-            '(' => {
+            b'(' => {
                 tokens.push(Token::Open);
                 index += 1;
             }
-            ')' => {
+            b')' => {
                 tokens.push(Token::Close);
                 index += 1;
             }
-            c if c.is_ascii_digit() || c == '.' => {
+            b if b.is_ascii_digit() || b == b'.' => {
                 let start = index;
-                while index < chars.len()
-                    && (chars[index].is_ascii_digit()
-                        || chars[index] == '.'
-                        || chars[index] == 'e'
-                        || chars[index] == 'E')
+                while index < bytes.len()
+                    && (bytes[index].is_ascii_digit()
+                        || bytes[index] == b'.'
+                        || bytes[index] == b'e'
+                        || bytes[index] == b'E')
                 {
                     index += 1;
                 }
-                let literal: String = chars[start..index].iter().collect();
+                let literal = &expr[start..index];
                 // Skip a trailing float suffix (0.5f, 0.5F, 0.5lf).
-                while index < chars.len()
-                    && matches!(chars[index], 'f' | 'F' | 'l' | 'L' | 'u' | 'U')
+                while index < bytes.len()
+                    && matches!(bytes[index], b'f' | b'F' | b'l' | b'L' | b'u' | b'U')
                 {
                     index += 1;
                 }
                 tokens.push(Token::Number(literal.parse().ok()?));
             }
-            c if c.is_ascii_alphabetic() || c == '_' => {
+            b if b.is_ascii_alphabetic() || b == b'_' => {
                 let start = index;
-                while index < chars.len()
-                    && (chars[index].is_ascii_alphanumeric() || chars[index] == '_')
+                while index < bytes.len()
+                    && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
                 {
                     index += 1;
                 }
-                tokens.push(Token::Ident(chars[start..index].iter().collect()));
+                tokens.push(Token::Ident(&expr[start..index]));
             }
             _ => return None,
         }
@@ -140,15 +140,15 @@ fn tokenize(expr: &str) -> Option<Vec<Token>> {
     Some(tokens)
 }
 
-struct Parser<'a> {
-    tokens: &'a [Token],
+struct Parser<'a, 'b> {
+    tokens: &'a [Token<'a>],
     pos: usize,
-    macros: &'a BTreeMap<String, f64>,
+    macros: &'b HashMap<&'b str, f64>,
 }
 
-impl Parser<'_> {
-    fn peek(&self) -> Option<&Token> {
-        self.tokens.get(self.pos)
+impl<'a> Parser<'a, '_> {
+    fn peek(&self) -> Option<Token<'a>> {
+        self.tokens.get(self.pos).copied()
     }
 
     fn parse_expr(&mut self) -> Option<f64> {
@@ -204,7 +204,7 @@ impl Parser<'_> {
     }
 
     fn parse_primary(&mut self) -> Option<f64> {
-        match self.peek()?.clone() {
+        match self.peek()? {
             Token::Number(value) => {
                 self.pos += 1;
                 Some(value)
@@ -212,7 +212,7 @@ impl Parser<'_> {
             Token::Open => {
                 self.pos += 1;
                 let value = self.parse_expr()?;
-                if self.peek() != Some(&Token::Close) {
+                if self.peek() != Some(Token::Close) {
                     return None;
                 }
                 self.pos += 1;
@@ -220,7 +220,7 @@ impl Parser<'_> {
             }
             Token::Ident(name) => {
                 self.pos += 1;
-                self.macros.get(&name).copied()
+                self.macros.get(name).copied()
             }
             _ => None,
         }
@@ -229,8 +229,8 @@ impl Parser<'_> {
 
 /// Extracts `#define NAME <number>` macros so header-injected constants can be
 /// folded at lint time.
-fn collect_numeric_macros(source: &str) -> BTreeMap<String, f64> {
-    let mut macros = BTreeMap::new();
+fn collect_numeric_macros(source: &str) -> HashMap<&str, f64> {
+    let mut macros = HashMap::new();
     for line in source.lines() {
         let line = line.trim();
         let Some(rest) = line.strip_prefix("#define ") else {
@@ -245,7 +245,7 @@ fn collect_numeric_macros(source: &str) -> BTreeMap<String, f64> {
             continue;
         }
         if let Ok(number) = value.trim().parse::<f64>() {
-            macros.insert(name.to_string(), number);
+            macros.insert(name, number);
         }
     }
     macros
@@ -255,14 +255,19 @@ fn collect_numeric_macros(source: &str) -> BTreeMap<String, f64> {
 pub fn lint_source(source: &str) -> SourceLint {
     // Comments and string literals must not be scanned for `/` or `smoothstep`.
     let cleaned = strip_comments_and_strings(source);
-    let source = cleaned.as_str();
+    lint_cleaned_source(&cleaned)
+}
+
+/// Runs every source-level gate on source whose comments and string literals
+/// have already been replaced with spaces (preserving newlines).
+pub(crate) fn lint_cleaned_source(source: &str) -> SourceLint {
     let macros = collect_numeric_macros(source);
     let eval = ConstEval::new(macros);
     let mut lint = SourceLint::default();
 
     lint.smoothstep_calls = check_smoothstep(source, &eval, &mut lint);
     check_divisions(source, &eval, &mut lint);
-    check_loops(source, &mut lint);
+    check_loops(source, &eval, &mut lint);
     check_unsafe_directives(source, &mut lint);
     lint.texture_samples = count_texture_samples(source);
 
@@ -271,14 +276,24 @@ pub fn lint_source(source: &str) -> SourceLint {
 
 /// Runs the gates plus the TDR complexity budget for a profile.
 pub fn lint_with_budget(source: &str, budget: Budget) -> SourceLint {
-    let mut lint = lint_source(source);
+    let cleaned = strip_comments_and_strings(source);
+    lint_cleaned_with_budget(&cleaned, source.len(), budget)
+}
 
-    if source.len() > budget.max_source_bytes {
+/// Runs the gates plus the TDR complexity budget using a pre-stripped source
+/// buffer and the original raw byte length.
+pub(crate) fn lint_cleaned_with_budget(
+    cleaned: &str,
+    raw_len: usize,
+    budget: Budget,
+) -> SourceLint {
+    let mut lint = lint_cleaned_source(cleaned);
+
+    if raw_len > budget.max_source_bytes {
         lint.diagnostics.push(Diagnostic::error(
             "shader.budget.source-size",
             format!(
-                "shader source is {} bytes, exceeding the {} byte budget",
-                source.len(),
+                "shader source is {raw_len} bytes, exceeding the {} byte budget",
                 budget.max_source_bytes
             ),
         ));
@@ -315,7 +330,7 @@ pub fn lint_with_budget(source: &str, budget: Budget) -> SourceLint {
     lint
 }
 
-fn check_smoothstep(source: &str, eval: &ConstEval, lint: &mut SourceLint) -> usize {
+fn check_smoothstep(source: &str, eval: &ConstEval<'_>, lint: &mut SourceLint) -> usize {
     let mut count = 0;
     for (index, _) in source.match_indices("smoothstep") {
         // Reject `my_smoothstep(` style matches.
@@ -337,7 +352,7 @@ fn check_smoothstep(source: &str, eval: &ConstEval, lint: &mut SourceLint) -> us
             ));
             continue;
         }
-        let (Some(low), Some(high)) = (eval.eval(&args[0]), eval.eval(&args[1])) else {
+        let (Some(low), Some(high)) = (eval.eval(args[0]), eval.eval(args[1])) else {
             // Non-constant edges cannot be proven reversed; that is fine.
             continue;
         };
@@ -359,11 +374,12 @@ fn check_smoothstep(source: &str, eval: &ConstEval, lint: &mut SourceLint) -> us
     count
 }
 
-fn check_divisions(source: &str, eval: &ConstEval, lint: &mut SourceLint) {
+fn check_divisions(source: &str, eval: &ConstEval<'_>, lint: &mut SourceLint) {
     let (guarded, risky) = classify_identifiers(source);
 
     let bytes = source.as_bytes();
     let mut index = 0;
+    let mut divisor_buf = String::with_capacity(64);
     while index < bytes.len() {
         if bytes[index] != b'/' {
             index += 1;
@@ -379,13 +395,15 @@ fn check_divisions(source: &str, eval: &ConstEval, lint: &mut SourceLint) {
             cursor += 1;
         }
         let rest = &source[cursor..];
-        let divisor = read_divisor(rest);
+        divisor_buf.clear();
+        read_divisor_into(rest, &mut divisor_buf);
+        let divisor = divisor_buf.trim();
         if divisor.is_empty() {
             index += 1;
             continue;
         }
 
-        if !is_guarded_divisor(&divisor, eval, &guarded, &risky) {
+        if !is_guarded_divisor(divisor, eval, &guarded, &risky) {
             let line = line_of(source, index);
             lint.diagnostics.push(
                 Diagnostic::error(
@@ -401,114 +419,116 @@ fn check_divisions(source: &str, eval: &ConstEval, lint: &mut SourceLint) {
     }
 }
 
-/// Reads the full divisor expression starting at `rest`.
+/// Reads the full divisor expression starting at `rest` into `out` in O(divisor)
+/// time without scanning or allocating the remainder of the shader.
 ///
 /// Consumes a balanced primary expression including `*`, `/` and unary sign,
 /// so `/ (a * b)` and `/ KISEKI_PARAM * scale` are both judged as a whole.
-fn read_divisor(rest: &str) -> String {
-    let chars: Vec<char> = rest.chars().collect();
+fn read_divisor_into(rest: &str, out: &mut String) {
+    let bytes = rest.as_bytes();
     let mut index = 0;
-    let mut out = String::new();
     let mut depth = 0usize;
 
-    while index < chars.len() {
-        let ch = chars[index];
-        match ch {
-            '(' => {
+    while index < bytes.len() {
+        let b = bytes[index];
+        match b {
+            b'(' => {
                 depth += 1;
-                out.push(ch);
+                out.push('(');
                 index += 1;
             }
-            ')' => {
+            b')' => {
                 if depth == 0 {
                     break;
                 }
                 depth -= 1;
-                out.push(ch);
+                out.push(')');
                 index += 1;
                 if depth == 0 {
                     // A closed group may be followed by `* x` / `/ x`.
-                    let (extra, next) = read_operator_tail(&chars, index);
-                    out.push_str(&extra);
-                    index = next;
+                    index = read_operator_tail_into(rest, index, out);
                 }
             }
-            c if c.is_ascii_alphanumeric() || c == '_' => {
-                while index < chars.len()
-                    && (chars[index].is_ascii_alphanumeric() || chars[index] == '_')
+            b if b.is_ascii_alphanumeric() || b == b'_' => {
+                let start = index;
+                index += 1;
+                while index < bytes.len()
+                    && (bytes[index].is_ascii_alphanumeric() || bytes[index] == b'_')
                 {
-                    out.push(chars[index]);
                     index += 1;
                 }
+                out.push_str(&rest[start..index]);
             }
-            '.' => {
+            b'.' => {
                 out.push('.');
                 index += 1;
             }
-            '*' | '/' => {
+            b'*' | b'/' => {
                 // Only a multiply/divide tail is part of the divisor; a binary
                 // `+`/`-` starts the next term.
-                out.push(ch);
+                out.push(b as char);
                 index += 1;
-                while index < chars.len() && chars[index].is_ascii_whitespace() {
+                while index < bytes.len() && bytes[index].is_ascii_whitespace() {
                     index += 1;
                 }
             }
-            c if c.is_whitespace() => {
+            b if b.is_ascii_whitespace() => {
                 out.push(' ');
                 index += 1;
             }
             // Anything still inside a parenthesised group belongs to the
             // divisor: `max(Scale, 1.0)` must not be truncated at the comma.
             _ if depth > 0 => {
+                let ch = rest[index..].chars().next().unwrap();
                 out.push(ch);
-                index += 1;
+                index += ch.len_utf8();
             }
             _ => break,
         }
     }
-
-    out.trim().to_string()
 }
 
-fn read_operator_tail(chars: &[char], from: usize) -> (String, usize) {
+fn read_operator_tail_into(rest: &str, from: usize, out: &mut String) -> usize {
+    let bytes = rest.as_bytes();
     let mut index = from;
-    let mut out = String::new();
-    while index < chars.len() && chars[index].is_ascii_whitespace() {
+    while index < bytes.len() && bytes[index].is_ascii_whitespace() {
         index += 1;
     }
-    if !matches!(chars.get(index), Some('*') | Some('/')) {
-        return (out, from);
+    if !matches!(bytes.get(index), Some(b'*') | Some(b'/')) {
+        return from;
     }
+    let start_out = out.len();
     let mut depth = 0usize;
-    while index < chars.len() {
-        let ch = chars[index];
-        match ch {
-            '(' => {
+    while index < bytes.len() {
+        let b = bytes[index];
+        match b {
+            b'(' => {
                 depth += 1;
-                out.push(ch);
+                out.push('(');
             }
-            ')' => {
+            b')' => {
                 if depth == 0 {
                     break;
                 }
                 depth -= 1;
-                out.push(ch);
+                out.push(')');
             }
-            c if c.is_ascii_alphanumeric()
-                || c == '_'
-                || c == '.'
-                || c == '*'
-                || c == '/'
-                || c.is_whitespace() =>
+            b if b.is_ascii_alphanumeric()
+                || b == b'_'
+                || b == b'.'
+                || b == b'*'
+                || b == b'/'
+                || b.is_ascii_whitespace() =>
             {
-                out.push(c);
+                out.push(b as char);
             }
             _ => break,
         }
         index += 1;
     }
-    (out.trim_end().to_string(), index)
+    let trimmed_len = out[start_out..].trim_end().len();
+    out.truncate(start_out + trimmed_len);
+    index
 }
 
 /// True when a divisor expression is provably safe to divide by.
@@ -519,9 +539,9 @@ fn read_operator_tail(chars: &[char], from: usize) -> (String, usize) {
 /// access on a value that was never guarded.
 fn is_guarded_divisor(
     divisor: &str,
-    eval: &ConstEval,
-    guarded: &BTreeSet<String>,
-    risky: &BTreeSet<String>,
+    eval: &ConstEval<'_>,
+    guarded: &HashSet<&str>,
+    risky: &HashSet<&str>,
 ) -> bool {
     let divisor = divisor.trim();
     if divisor.is_empty() {
@@ -537,15 +557,16 @@ fn is_guarded_divisor(
     // safe as `a * b`, and treating the parentheses as opaque produced false
     // positives for `/ (KISEKI_PARAM_X * max(Scale, 1.0))`.
     let inner = strip_outer_parens(divisor);
-    if eval
-        .eval(inner)
-        .is_some_and(|value| value.abs() > f64::EPSILON)
+    if inner.len() != divisor.len()
+        && eval
+            .eval(inner)
+            .is_some_and(|value| value.abs() > f64::EPSILON)
     {
         return true;
     }
     // Arithmetic at the top level (`a * b`, `a / b`) is a computed scalar, not
     // a raw channel.
-    if split_multiplicative(inner).len() > 1 {
+    if has_top_level_multiplicative(inner) {
         return true;
     }
     let head = inner.trim();
@@ -593,38 +614,39 @@ fn strip_outer_parens(expr: &str) -> &str {
     }
 }
 
-/// Splits an expression on top-level `*` and `/` operators.
-fn split_multiplicative(expr: &str) -> Vec<String> {
-    let chars: Vec<char> = expr.chars().collect();
-    let mut factors = Vec::new();
-    let mut current = String::new();
+/// True when `expr` contains at least two non-empty factors separated by a
+/// top-level `*` or `/`. Zero allocations.
+fn has_top_level_multiplicative(expr: &str) -> bool {
+    let bytes = expr.as_bytes();
     let mut depth = 0usize;
-    for ch in chars {
-        match ch {
-            '(' => {
-                depth += 1;
-                current.push(ch);
+    let mut non_empty_factors = 0usize;
+    let mut start = 0usize;
+    for (index, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'(' => depth += 1,
+            b')' => depth = depth.saturating_sub(1),
+            b'*' | b'/' if depth == 0 => {
+                if !expr[start..index].trim().is_empty() {
+                    non_empty_factors += 1;
+                    if non_empty_factors > 1 {
+                        return true;
+                    }
+                }
+                start = index + 1;
             }
-            ')' => {
-                depth = depth.saturating_sub(1);
-                current.push(ch);
-            }
-            '*' | '/' if depth == 0 => {
-                factors.push(current.trim().to_string());
-                current.clear();
-            }
-            _ => current.push(ch),
+            _ => {}
         }
     }
-    factors.push(current.trim().to_string());
-    factors.retain(|factor| !factor.is_empty());
-    factors
+    if !expr[start..].trim().is_empty() {
+        non_empty_factors += 1;
+    }
+    non_empty_factors > 1
 }
 
 /// Classifies identifiers into `guarded` (provably safe) and `risky`
 /// (a raw channel that may be zero), following assignments transitively.
-fn classify_identifiers(source: &str) -> (BTreeSet<String>, BTreeSet<String>) {
-    let mut assignments: Vec<(String, String)> = Vec::new();
+fn classify_identifiers(source: &str) -> (HashSet<&str>, HashSet<&str>) {
+    let mut assignments: Vec<(&str, &str, bool)> = Vec::new();
     for line in source.lines() {
         let Some((lhs, rhs)) = line.split_once('=') else {
             continue;
@@ -654,33 +676,34 @@ fn classify_identifiers(source: &str) -> (BTreeSet<String>, BTreeSet<String>) {
         ) {
             continue;
         }
-        assignments.push((name.to_string(), rhs.trim().to_string()));
+        let rhs = rhs.trim();
+        let head = rhs.trim_start_matches('(').trim_end_matches(')').trim();
+        let guarded_rhs = rhs
+            .parse::<f64>()
+            .is_ok_and(|value| value.abs() > f64::EPSILON)
+            || ["max(", "max (", "abs(", "saturate(", "length(", "sqrt("]
+                .iter()
+                .any(|prefix| head.starts_with(prefix))
+            || has_top_level_multiplicative(rhs);
+        assignments.push((name, head, guarded_rhs));
     }
 
-    let mut guarded: BTreeSet<String> = BTreeSet::new();
-    let mut risky: BTreeSet<String> = BTreeSet::new();
+    let mut guarded: HashSet<&str> = HashSet::with_capacity(assignments.len());
+    let mut risky: HashSet<&str> = HashSet::new();
     for _ in 0..8 {
         let before = (guarded.len(), risky.len());
-        for (name, rhs) in &assignments {
-            let head = rhs.trim_start_matches('(').trim_end_matches(')').trim();
-            let guarded_rhs = rhs
-                .parse::<f64>()
-                .is_ok_and(|value| value.abs() > f64::EPSILON)
-                || ["max(", "max (", "abs(", "saturate(", "length(", "sqrt("]
-                    .iter()
-                    .any(|prefix| head.starts_with(prefix))
-                || split_multiplicative(rhs).len() > 1;
+        for &(name, head, guarded_rhs) in &assignments {
             if guarded_rhs {
-                guarded.insert(name.clone());
+                guarded.insert(name);
                 risky.remove(name);
                 continue;
             }
             if let Some((base, _)) = head.split_once('.') {
                 if !guarded.contains(base) {
-                    risky.insert(name.clone());
+                    risky.insert(name);
                 }
             } else if risky.contains(head) {
-                risky.insert(name.clone());
+                risky.insert(name);
             }
         }
         if (guarded.len(), risky.len()) == before {
@@ -736,8 +759,7 @@ fn loop_keyword_at(bytes: &[u8], index: usize) -> Option<(LoopKind, usize)> {
     None
 }
 
-fn check_loops(source: &str, lint: &mut SourceLint) {
-    let eval = ConstEval::new(collect_numeric_macros(source));
+fn check_loops(source: &str, eval: &ConstEval<'_>, lint: &mut SourceLint) {
     let mut max_depth = 0usize;
     let mut max_iterations: Option<u32> = None;
     let mut index = 0;
@@ -764,7 +786,7 @@ fn check_loops(source: &str, lint: &mut SourceLint) {
                 .find('{')
                 .map(|offset| after + offset)
                 .unwrap_or(after);
-            let (nested_depth, nested_iterations) = scan_nested(source, body_start);
+            let (nested_depth, nested_iterations) = scan_nested(source, body_start, eval);
             max_depth = max_depth.max(1 + nested_depth);
             if let Some(iterations) = nested_iterations {
                 max_iterations =
@@ -786,10 +808,7 @@ fn check_loops(source: &str, lint: &mut SourceLint) {
         };
 
         if kind == LoopKind::While {
-            let condition = head
-                .first()
-                .map(|clause| clause.trim().to_string())
-                .unwrap_or_default();
+            let condition = head.first().copied().unwrap_or_default().trim();
             lint.diagnostics.push(
                 Diagnostic::error(
                     "shader.loop.unbounded",
@@ -800,16 +819,13 @@ fn check_loops(source: &str, lint: &mut SourceLint) {
                 .with_hint("use a `for` loop with a compile-time constant bound"),
             );
         } else {
-            match for_trip_count(&head, &eval) {
+            match for_trip_count(&head, eval) {
                 Ok(iterations) => {
                     max_iterations =
                         Some(max_iterations.map_or(iterations, |current| current.max(iterations)));
                 }
                 Err(reason) => {
-                    let condition = head
-                        .get(1)
-                        .map(|clause| clause.trim().to_string())
-                        .unwrap_or_default();
+                    let condition = head.get(1).copied().unwrap_or_default().trim();
                     lint.diagnostics.push(
                         Diagnostic::error(
                             "shader.loop.unbounded",
@@ -825,7 +841,7 @@ fn check_loops(source: &str, lint: &mut SourceLint) {
 
         // Walk the body to find nested loops.
         let body_start = find_body_start(source, args_start);
-        let (nested_depth, nested_iterations) = scan_nested(source, body_start);
+        let (nested_depth, nested_iterations) = scan_nested(source, body_start, eval);
         max_depth = max_depth.max(1 + nested_depth);
         if let Some(iterations) = nested_iterations {
             max_iterations =
@@ -839,14 +855,13 @@ fn check_loops(source: &str, lint: &mut SourceLint) {
 }
 
 /// Extracts the variable name from one side of a `for` header clause.
-fn header_identifier(clause: &str) -> Option<String> {
+fn header_identifier(clause: &str) -> Option<&str> {
     clause
         .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .rfind(|token| !token.is_empty() && !token.chars().all(|c| c.is_ascii_digit()))
-        .map(str::to_string)
+        .rfind(|token| !token.is_empty() && !token.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn parse_init(clause: &str, eval: &ConstEval) -> Option<(String, f64)> {
+fn parse_init<'a>(clause: &'a str, eval: &ConstEval<'_>) -> Option<(&'a str, f64)> {
     let (lhs, rhs) = clause.split_once('=')?;
     // `==` / `<=` / `>=` are comparisons, not assignments.
     if rhs.trim_start().starts_with('=') {
@@ -857,7 +872,7 @@ fn parse_init(clause: &str, eval: &ConstEval) -> Option<(String, f64)> {
     Some((variable, start))
 }
 
-fn parse_condition(clause: &str) -> Option<(String, CmpOp, &str)> {
+fn parse_condition(clause: &str) -> Option<(&str, CmpOp, &str)> {
     // Compound conditions cannot be proven with a single constant bound.
     if clause.contains("&&") || clause.contains("||") {
         return None;
@@ -882,43 +897,42 @@ fn parse_condition(clause: &str) -> Option<(String, CmpOp, &str)> {
     Some((variable, op, operator.1))
 }
 
-fn parse_step(clause: &str, variable: &str, eval: &ConstEval) -> Option<Step> {
+fn parse_step(clause: &str, variable: &str, eval: &ConstEval<'_>) -> Option<Step> {
     let clause = clause.trim();
     for (suffix, step) in [("++", Step::Up(1.0)), ("--", Step::Down(1.0))] {
-        if clause == format!("{variable}{suffix}") || clause == format!("{suffix}{variable}") {
+        if clause.strip_prefix(variable) == Some(suffix)
+            || clause.strip_prefix(suffix) == Some(variable)
+        {
             return Some(step);
         }
     }
-    for (operator, up) in [("+=", true), ("-=", false)] {
-        let prefix = format!("{variable} {operator}");
-        let compact = format!("{variable}{operator}");
-        let Some(rest) = clause
-            .strip_prefix(&prefix)
-            .or_else(|| clause.strip_prefix(&compact))
-        else {
-            continue;
-        };
-        let magnitude = eval.eval(rest)?;
-        if magnitude <= 0.0 {
-            return None;
+    if let Some(after_var) = clause.strip_prefix(variable) {
+        let after_var = after_var.trim_start();
+        for (operator, up) in [("+=", true), ("-=", false)] {
+            if let Some(rest) = after_var.strip_prefix(operator) {
+                let magnitude = eval.eval(rest)?;
+                if magnitude <= 0.0 {
+                    return None;
+                }
+                return Some(if up {
+                    Step::Up(magnitude)
+                } else {
+                    Step::Down(magnitude)
+                });
+            }
         }
-        return Some(if up {
-            Step::Up(magnitude)
-        } else {
-            Step::Down(magnitude)
-        });
     }
     None
 }
 
 /// Computes the exact trip count of a `for (init; cond; step)` header.
-fn for_trip_count(header: &[String], eval: &ConstEval) -> std::result::Result<u32, String> {
+fn for_trip_count(header: &[&str], eval: &ConstEval<'_>) -> std::result::Result<u32, String> {
     if header.len() != 3 {
         return Err("the header must have init, condition and step clauses".to_string());
     }
-    let (variable, start) = parse_init(&header[0], eval)
+    let (variable, start) = parse_init(header[0], eval)
         .ok_or_else(|| "the initialiser is not a constant assignment".to_string())?;
-    let (condition_variable, op, bound_raw) = parse_condition(&header[1])
+    let (condition_variable, op, bound_raw) = parse_condition(header[1])
         .ok_or_else(|| "the condition is not a constant comparison".to_string())?;
     if condition_variable != variable {
         return Err(format!(
@@ -928,7 +942,7 @@ fn for_trip_count(header: &[String], eval: &ConstEval) -> std::result::Result<u3
     let bound = eval
         .eval(bound_raw)
         .ok_or_else(|| "the comparison bound is not a constant".to_string())?;
-    let step = parse_step(&header[2], &variable, eval)
+    let step = parse_step(header[2], variable, eval)
         .ok_or_else(|| "the step is not a constant `++`, `--`, `+= k` or `-= k`".to_string())?;
 
     let (magnitude, ascending) = match step {
@@ -975,17 +989,17 @@ fn for_trip_count(header: &[String], eval: &ConstEval) -> std::result::Result<u3
 }
 
 /// Scans a loop body for nested loops, returning `(extra_depth, max_iterations)`.
-fn scan_nested(source: &str, from: usize) -> (usize, Option<u32>) {
+fn scan_nested(source: &str, from: usize, eval: &ConstEval<'_>) -> (usize, Option<u32>) {
     let Some(body) = extract_balanced_block(source, from) else {
         return (0, None);
     };
     let mut nested = SourceLint::default();
-    check_loops(&body, &mut nested);
+    check_loops(body, eval, &mut nested);
     (nested.max_loop_depth, nested.max_loop_iterations)
 }
 
 /// Extracts the `{ ... }` block that begins at or after `from`.
-fn extract_balanced_block(source: &str, from: usize) -> Option<String> {
+fn extract_balanced_block(source: &str, from: usize) -> Option<&str> {
     let bytes = source.as_bytes();
     let start = source[from..].find('{')? + from;
     let mut depth = 0usize;
@@ -996,7 +1010,7 @@ fn extract_balanced_block(source: &str, from: usize) -> Option<String> {
             b'}' => {
                 depth -= 1;
                 if depth == 0 {
-                    return Some(source[start..=index].to_string());
+                    return Some(&source[start..=index]);
                 }
             }
             _ => {}
@@ -1059,17 +1073,20 @@ fn check_unsafe_directives(source: &str, lint: &mut SourceLint) {
 }
 
 fn count_texture_samples(source: &str) -> usize {
+    let bytes = source.as_bytes();
     let mut count = 0;
-    for needle in [
-        "texture(",
-        "textureLod(",
-        "textureGrad(",
-        "textureProj(",
-        ".Sample(",
-        ".SampleLevel(",
-        ".Load(",
-    ] {
-        count += source.matches(needle).count();
+    for (pos, _) in source.match_indices('(') {
+        let prefix = &bytes[..pos];
+        if prefix.ends_with(b"texture")
+            || prefix.ends_with(b"textureLod")
+            || prefix.ends_with(b"textureGrad")
+            || prefix.ends_with(b"textureProj")
+            || prefix.ends_with(b".Sample")
+            || prefix.ends_with(b".SampleLevel")
+            || prefix.ends_with(b".Load")
+        {
+            count += 1;
+        }
     }
     count
 }
@@ -1078,32 +1095,27 @@ fn count_texture_samples(source: &str) -> usize {
 ///
 /// The three clauses are init/condition/step; commas inside a clause (such as
 /// `int i = 0, j = 0`) stay with their clause.
-fn split_for_header(source: &str, start: usize) -> Option<Vec<String>> {
+fn split_for_header(source: &str, start: usize) -> Option<Vec<&str>> {
     let bytes = source.as_bytes();
     let mut depth = 1usize;
     let mut index = start;
-    let mut current = String::new();
-    let mut clauses = Vec::new();
+    let mut seg_start = start;
+    let mut clauses = Vec::with_capacity(3);
     while index < bytes.len() {
-        let ch = bytes[index] as char;
-        match ch {
-            '(' => {
-                depth += 1;
-                current.push(ch);
-            }
-            ')' => {
+        match bytes[index] {
+            b'(' => depth += 1,
+            b')' => {
                 depth -= 1;
                 if depth == 0 {
-                    clauses.push(current.trim().to_string());
+                    clauses.push(source[seg_start..index].trim());
                     return Some(clauses);
                 }
-                current.push(ch);
             }
-            ';' if depth == 1 => {
-                clauses.push(current.trim().to_string());
-                current.clear();
+            b';' if depth == 1 => {
+                clauses.push(source[seg_start..index].trim());
+                seg_start = index + 1;
             }
-            _ => current.push(ch),
+            _ => {}
         }
         index += 1;
     }
@@ -1112,32 +1124,27 @@ fn split_for_header(source: &str, start: usize) -> Option<Vec<String>> {
 
 /// Splits call arguments starting just after `(`, returning `None` when the
 /// parentheses are unbalanced.
-fn split_call_arguments(source: &str, start: usize) -> Option<Vec<String>> {
+fn split_call_arguments(source: &str, start: usize) -> Option<Vec<&str>> {
     let bytes = source.as_bytes();
     let mut depth = 1usize;
     let mut index = start;
-    let mut current = String::new();
-    let mut args = Vec::new();
+    let mut seg_start = start;
+    let mut args = Vec::with_capacity(4);
     while index < bytes.len() {
-        let ch = bytes[index] as char;
-        match ch {
-            '(' => {
-                depth += 1;
-                current.push(ch);
-            }
-            ')' => {
+        match bytes[index] {
+            b'(' => depth += 1,
+            b')' => {
                 depth -= 1;
                 if depth == 0 {
-                    args.push(current.trim().to_string());
+                    args.push(source[seg_start..index].trim());
                     return Some(args);
                 }
-                current.push(ch);
             }
-            ',' if depth == 1 => {
-                args.push(current.trim().to_string());
-                current.clear();
+            b',' if depth == 1 => {
+                args.push(source[seg_start..index].trim());
+                seg_start = index + 1;
             }
-            _ => current.push(ch),
+            _ => {}
         }
         index += 1;
     }
@@ -1146,7 +1153,7 @@ fn split_call_arguments(source: &str, start: usize) -> Option<Vec<String>> {
 
 /// Replaces `//`, `/* */` comments and string literals with spaces, keeping
 /// newlines so reported line numbers stay accurate.
-fn strip_comments_and_strings(source: &str) -> String {
+pub(crate) fn strip_comments_and_strings(source: &str) -> String {
     let bytes = source.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -1162,15 +1169,15 @@ fn strip_comments_and_strings(source: &str) -> String {
                 out.extend_from_slice(b"  ");
                 index += 2;
                 while index < bytes.len() {
-                    if bytes[index] == b'\n' {
-                        out.push(b'\n');
-                    } else {
-                        out.push(b' ');
-                    }
                     if index + 1 < bytes.len() && bytes[index] == b'*' && bytes[index + 1] == b'/' {
                         out.extend_from_slice(b"  ");
                         index += 2;
                         break;
+                    }
+                    if bytes[index] == b'\n' {
+                        out.push(b'\n');
+                    } else {
+                        out.push(b' ');
                     }
                     index += 1;
                 }
@@ -1179,14 +1186,20 @@ fn strip_comments_and_strings(source: &str) -> String {
                 out.push(b' ');
                 index += 1;
                 while index < bytes.len() && bytes[index] != b'"' {
+                    if bytes[index] == b'\\' && index + 1 < bytes.len() {
+                        out.push(b' ');
+                        out.push(if bytes[index + 1] == b'\n' {
+                            b'\n'
+                        } else {
+                            b' '
+                        });
+                        index += 2;
+                        continue;
+                    }
                     if bytes[index] == b'\n' {
                         out.push(b'\n');
                     } else {
                         out.push(b' ');
-                    }
-                    if bytes[index] == b'\\' {
-                        out.push(b' ');
-                        index += 1;
                     }
                     index += 1;
                 }
@@ -1229,8 +1242,8 @@ mod tests {
 
     #[test]
     fn const_eval_handles_arithmetic_and_macros() {
-        let mut macros = BTreeMap::new();
-        macros.insert("KISEKI_SAFE_ZONE_END_X".to_string(), 0.56);
+        let mut macros = HashMap::new();
+        macros.insert("KISEKI_SAFE_ZONE_END_X", 0.56);
         let eval = ConstEval::new(macros);
         assert_eq!(eval.eval("0.81"), Some(0.81));
         assert_eq!(eval.eval("KISEKI_SAFE_ZONE_END_X - 0.02"), Some(0.54));

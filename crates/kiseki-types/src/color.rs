@@ -6,7 +6,37 @@
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
+use crate::color_lut::{encode_linear_u8, SRGB_TO_LINEAR};
 use crate::error::{KisekiError, Result};
+
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
+
+#[inline]
+fn contrast_from_luminances(a: f64, b: f64) -> f64 {
+    let (lighter, darker) = if a >= b { (a, b) } else { (b, a) };
+    (lighter + 0.05) / (darker + 0.05)
+}
+
+#[inline]
+fn oklab_ab_to_color(l: f64, off_l: f64, off_m: f64, off_s: f64) -> Color {
+    let l_ = l + off_l;
+    let m_ = l + off_m;
+    let s_ = l + off_s;
+
+    let l3 = l_ * l_ * l_;
+    let m3 = m_ * m_ * m_;
+    let s3 = s_ * s_ * s_;
+
+    let lr = 4.076_741_662_1 * l3 - 3.307_711_591_3 * m3 + 0.230_969_929_2 * s3;
+    let lg = -1.268_438_004_6 * l3 + 2.609_757_401_1 * m3 - 0.341_319_396_5 * s3;
+    let lb = -0.004_196_086_3 * l3 - 0.703_418_614_7 * m3 + 1.707_614_701_0 * s3;
+
+    Color::from_rgb(
+        encode_linear_u8(lr),
+        encode_linear_u8(lg),
+        encode_linear_u8(lb),
+    )
+}
 
 /// An opaque 8-bit-per-channel sRGB color.
 ///
@@ -76,31 +106,44 @@ impl Color {
         (self.r, self.g, self.b)
     }
 
+    /// Renders the canonical uppercase `#RRGGBB` bytes on the stack without allocation.
+    #[inline]
+    pub const fn to_hex_bytes(self) -> [u8; 7] {
+        [
+            b'#',
+            HEX_UPPER[(self.r >> 4) as usize],
+            HEX_UPPER[(self.r & 0x0F) as usize],
+            HEX_UPPER[(self.g >> 4) as usize],
+            HEX_UPPER[(self.g & 0x0F) as usize],
+            HEX_UPPER[(self.b >> 4) as usize],
+            HEX_UPPER[(self.b & 0x0F) as usize],
+        ]
+    }
+
     /// Renders the canonical uppercase `#RRGGBB` representation.
+    #[inline]
     pub fn to_hex(self) -> String {
-        format!("#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+        let bytes = self.to_hex_bytes();
+        // SAFETY: `to_hex_bytes` only emits ASCII `#` and uppercase hex digits.
+        unsafe { String::from_utf8_unchecked(bytes.to_vec()) }
     }
 
     /// Normalized `(r, g, b)` channels in `0.0..=1.0`, as consumed by shaders.
+    #[inline]
     pub fn to_unit_rgb(self) -> (f64, f64, f64) {
         (
-            f64::from(self.r) / 255.0,
-            f64::from(self.g) / 255.0,
-            f64::from(self.b) / 255.0,
+            f64::from(self.r) * (1.0 / 255.0),
+            f64::from(self.g) * (1.0 / 255.0),
+            f64::from(self.b) * (1.0 / 255.0),
         )
     }
 
     /// Converts the color to OKLCH.
+    #[inline]
     pub fn to_oklch(self) -> Oklch {
-        let (r, g, b) = self.to_unit_rgb();
-        let to_linear = |c: f64| {
-            if c <= 0.040_45 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        let (lr, lg, lb) = (to_linear(r), to_linear(g), to_linear(b));
+        let lr = SRGB_TO_LINEAR[usize::from(self.r)];
+        let lg = SRGB_TO_LINEAR[usize::from(self.g)];
+        let lb = SRGB_TO_LINEAR[usize::from(self.b)];
 
         let l = 0.412_221_470_8 * lr + 0.536_332_536_3 * lg + 0.051_445_992_9 * lb;
         let m = 0.211_903_498_2 * lr + 0.680_699_545_1 * lg + 0.107_396_956_6 * lb;
@@ -128,24 +171,23 @@ impl Color {
     }
 
     /// WCAG 2.1 relative luminance in `0.0..=1.0`.
+    #[inline]
     pub fn relative_luminance(self) -> f64 {
-        let (r, g, b) = self.to_unit_rgb();
-        let channel = |c: f64| {
-            if c <= 0.039_28 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+        0.2126 * SRGB_TO_LINEAR[usize::from(self.r)]
+            + 0.7152 * SRGB_TO_LINEAR[usize::from(self.g)]
+            + 0.0722 * SRGB_TO_LINEAR[usize::from(self.b)]
     }
 
     /// WCAG 2.1 contrast ratio against `other`, in `1.0..=21.0`.
+    #[inline]
     pub fn contrast_ratio(self, other: Color) -> f64 {
-        let a = self.relative_luminance();
-        let b = other.relative_luminance();
-        let (lighter, darker) = if a >= b { (a, b) } else { (b, a) };
-        (lighter + 0.05) / (darker + 0.05)
+        contrast_from_luminances(self.relative_luminance(), other.relative_luminance())
+    }
+
+    /// WCAG 2.1 contrast ratio against a precomputed background luminance.
+    #[inline]
+    pub fn contrast_ratio_with_luminance(self, other_luminance: f64) -> f64 {
+        contrast_from_luminances(self.relative_luminance(), other_luminance)
     }
 
     /// Perceptual mix in OKLCH. `ratio` of `0.0` yields `self`, `1.0` yields `other`.
@@ -194,7 +236,8 @@ impl Color {
     /// Because the search runs on the OKLCH lightness axis the hue identity of
     /// the accent color survives accessibility adjustment.
     pub fn boost_contrast_to(self, against: Color, target: f64) -> Color {
-        if self.contrast_ratio(against) >= target {
+        let against_lum = against.relative_luminance();
+        if contrast_from_luminances(self.relative_luminance(), against_lum) >= target {
             return self;
         }
         let base = self.to_oklch();
@@ -202,15 +245,25 @@ impl Color {
         // reach, not from a luminance midpoint: a mid-grey background
         // (#AAAAAA) is dark enough to look "dark" while black still produces
         // far more contrast than white.
-        let brighten = Color::WHITE.contrast_ratio(against) >= Color::BLACK.contrast_ratio(against);
+        let brighten = contrast_from_luminances(1.0, against_lum)
+            >= contrast_from_luminances(0.0, against_lum);
         let mut low = if brighten { base.l } else { 0.0 };
         let mut high = if brighten { 1.0 } else { base.l };
 
+        // Hoist hue trig and OKLab chroma offsets out of the binary search.
+        let hue_rad = base.h.to_radians();
+        let (sin_h, cos_h) = hue_rad.sin_cos();
+        let a = base.c * cos_h;
+        let b = base.c * sin_h;
+        let off_l = 0.396_337_777_4 * a + 0.215_803_757_3 * b;
+        let off_m = -0.105_561_345_8 * a - 0.063_854_172_8 * b;
+        let off_s = -0.089_484_177_5 * a - 1.291_485_548_0 * b;
+
         let mut best = self;
         for _ in 0..24 {
-            let mid = (low + high) / 2.0;
-            let candidate = Oklch { l: mid, ..base }.to_color();
-            if candidate.contrast_ratio(against) >= target {
+            let mid = (low + high) * 0.5;
+            let candidate = oklab_ab_to_color(mid, off_l, off_m, off_s);
+            if contrast_from_luminances(candidate.relative_luminance(), against_lum) >= target {
                 best = candidate;
                 if brighten {
                     high = mid;
@@ -229,34 +282,16 @@ impl Color {
 
 impl Oklch {
     /// Converts back to sRGB, clipping out-of-gamut chroma.
+    #[inline]
     pub fn to_color(self) -> Color {
         let hue_rad = self.h.to_radians();
-        let a = self.c * hue_rad.cos();
-        let b = self.c * hue_rad.sin();
-
-        let l_ = self.l + 0.396_337_777_4 * a + 0.215_803_757_3 * b;
-        let m_ = self.l - 0.105_561_345_8 * a - 0.063_854_172_8 * b;
-        let s_ = self.l - 0.089_484_177_5 * a - 1.291_485_548_0 * b;
-
-        let l3 = l_ * l_ * l_;
-        let m3 = m_ * m_ * m_;
-        let s3 = s_ * s_ * s_;
-
-        let lr = 4.076_741_662_1 * l3 - 3.307_711_591_3 * m3 + 0.230_969_929_2 * s3;
-        let lg = -1.268_438_004_6 * l3 + 2.609_757_401_1 * m3 - 0.341_319_396_5 * s3;
-        let lb = -0.004_196_086_3 * l3 - 0.703_418_614_7 * m3 + 1.707_614_701_0 * s3;
-
-        let encode = |c: f64| {
-            let c = c.clamp(0.0, 1.0);
-            let srgb = if c <= 0.003_130_8 {
-                12.92 * c
-            } else {
-                1.055 * c.powf(1.0 / 2.4) - 0.055
-            };
-            (srgb.clamp(0.0, 1.0) * 255.0).round() as u8
-        };
-
-        Color::from_rgb(encode(lr), encode(lg), encode(lb))
+        let (sin_h, cos_h) = hue_rad.sin_cos();
+        let a = self.c * cos_h;
+        let b = self.c * sin_h;
+        let off_l = 0.396_337_777_4 * a + 0.215_803_757_3 * b;
+        let off_m = -0.105_561_345_8 * a - 0.063_854_172_8 * b;
+        let off_s = -0.089_484_177_5 * a - 1.291_485_548_0 * b;
+        oklab_ab_to_color(self.l, off_l, off_m, off_s)
     }
 }
 
@@ -270,8 +305,12 @@ fn hex_value(byte: u8) -> Option<u8> {
 }
 
 impl std::fmt::Display for Color {
+    #[inline]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "#{:02X}{:02X}{:02X}", self.r, self.g, self.b)
+        let bytes = self.to_hex_bytes();
+        // SAFETY: `to_hex_bytes` only emits ASCII bytes.
+        let s = unsafe { std::str::from_utf8_unchecked(&bytes) };
+        f.write_str(s)
     }
 }
 
@@ -284,15 +323,32 @@ impl std::str::FromStr for Color {
 }
 
 impl Serialize for Color {
+    #[inline]
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(&self.to_hex())
+        let bytes = self.to_hex_bytes();
+        // SAFETY: `to_hex_bytes` only emits ASCII bytes.
+        let s = unsafe { std::str::from_utf8_unchecked(&bytes) };
+        serializer.serialize_str(s)
     }
 }
 
 impl<'de> Deserialize<'de> for Color {
+    #[inline]
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        let raw = String::deserialize(deserializer)?;
-        Self::parse_hex(&raw).map_err(serde::de::Error::custom)
+        struct ColorVisitor;
+        impl serde::de::Visitor<'_> for ColorVisitor {
+            type Value = Color;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a #RRGGBB hex color string")
+            }
+
+            #[inline]
+            fn visit_str<E: serde::de::Error>(self, value: &str) -> std::result::Result<Color, E> {
+                Color::parse_hex(value).map_err(E::custom)
+            }
+        }
+        deserializer.deserialize_str(ColorVisitor)
     }
 }
 
@@ -435,5 +491,42 @@ mod tests {
         let color: Color = serde_json::from_str("\"#f06a22\"").unwrap();
         assert_eq!(serde_json::to_string(&color).unwrap(), "\"#F06A22\"");
         assert!(serde_json::from_str::<Color>("\"#F06A2\"").is_err());
+    }
+
+    #[test]
+    fn srgb_luts_match_reference_powf_formulas() {
+        for i in 0u8..=255 {
+            let c = f64::from(i) / 255.0;
+            let expected_wcag = if c <= 0.039_28 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            };
+            let expected_oklch = if c <= 0.040_45 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            };
+            let lut = SRGB_TO_LINEAR[usize::from(i)];
+            assert!((lut - expected_wcag).abs() < 1e-15, "wcag mismatch at {i}");
+            assert!(
+                (lut - expected_oklch).abs() < 1e-15,
+                "oklch mismatch at {i}"
+            );
+        }
+        // Sample across the entire [0, 1] linear domain plus out-of-range clamping.
+        for step in -10..=10_010 {
+            let c = f64::from(step) / 10_000.0;
+            let clamped = c.clamp(0.0, 1.0);
+            let srgb = if clamped <= 0.003_130_8 {
+                12.92 * clamped
+            } else {
+                1.055 * clamped.powf(1.0 / 2.4) - 0.055
+            };
+            let expected = (srgb.clamp(0.0, 1.0) * 255.0).round() as u8;
+            let got = encode_linear_u8(c);
+            assert_eq!(got, expected, "encode mismatch at c={c}");
+        }
+        assert_eq!(encode_linear_u8(f64::NAN), 0);
     }
 }

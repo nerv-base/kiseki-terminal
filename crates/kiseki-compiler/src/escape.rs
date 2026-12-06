@@ -14,8 +14,9 @@ use kiseki_types::{KisekiError, Result};
 /// correct behaviour is "show something safe", not "fail the switch".
 pub fn sanitize_text(raw: &str, max_len: usize) -> String {
     let mut out = String::with_capacity(raw.len().min(max_len));
+    let mut count = 0usize;
     for ch in raw.chars() {
-        if out.chars().count() >= max_len {
+        if count >= max_len {
             break;
         }
         if ch.is_control() {
@@ -28,8 +29,14 @@ pub fn sanitize_text(raw: &str, max_len: usize) -> String {
             continue;
         }
         out.push(ch);
+        count += 1;
     }
-    out.trim().to_string()
+    let trimmed = out.trim();
+    if trimmed.len() == out.len() {
+        out
+    } else {
+        trimmed.to_string()
+    }
 }
 
 /// Quotes a value for a POSIX shell single-quoted string.
@@ -37,8 +44,20 @@ pub fn sanitize_text(raw: &str, max_len: usize) -> String {
 /// Inside single quotes the shell expands nothing, so `$`, backticks and `;`
 /// are inert. The only character needing work is the single quote itself.
 pub fn shell_single_quote(raw: &str) -> String {
-    let cleaned = strip_control(raw);
-    format!("'{}'", cleaned.replace('\'', r"'\''"))
+    let mut out = String::with_capacity(raw.len() + 2);
+    out.push('\'');
+    for ch in raw.chars() {
+        if ch.is_control() {
+            continue;
+        }
+        if ch == '\'' {
+            out.push_str(r"'\''");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    out
 }
 
 /// Every character PowerShell treats as a single-quote string delimiter.
@@ -50,10 +69,12 @@ const POWERSHELL_QUOTE_DELIMITERS: &[char] =
 
 /// Quotes a value for a PowerShell single-quoted string.
 pub fn powershell_single_quote(raw: &str) -> String {
-    let cleaned = strip_control(raw);
-    let mut out = String::with_capacity(cleaned.len() + 2);
+    let mut out = String::with_capacity(raw.len() + 2);
     out.push('\'');
-    for ch in cleaned.chars() {
+    for ch in raw.chars() {
+        if ch.is_control() {
+            continue;
+        }
         if POWERSHELL_QUOTE_DELIMITERS.contains(&ch) {
             out.push(ch);
             out.push(ch);

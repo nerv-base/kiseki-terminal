@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use kiseki_platform::{Platform, SyncMode};
 use kiseki_schema::{ThemeManifest, ThemePack, ThemeTokens};
@@ -174,23 +175,86 @@ impl ThemeLibrary {
 
     /// Materialises every embedded theme into the official store.
     pub fn materialize_official(&self, platform: &dyn Platform) -> Result<usize> {
+        let official = platform.paths().official_themes_dir();
+        let versions_path = official.join(".versions.json");
+        let mut versions: BTreeMap<String, String> = platform
+            .read_to_string(&versions_path)?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+
         let mut written = 0;
+        let mut dirs_to_sync = BTreeSet::new();
         for theme in bundled_themes() {
-            if self.materialize_one(platform, theme)? {
+            if self.materialize_one_into(
+                platform,
+                &official,
+                theme,
+                &mut versions,
+                &mut dirs_to_sync,
+            )? {
                 written += 1;
             }
+        }
+        if written > 0 {
+            for dir in &dirs_to_sync {
+                platform.sync_dir(dir)?;
+            }
+            let encoded = serde_json::to_string_pretty(&versions)
+                .map_err(|error| KisekiError::Json(error.to_string()))?;
+            let mut payload = encoded.into_bytes();
+            payload.push(b'\n');
+            platform.write_preserving_symlinks_with_sync(
+                &versions_path,
+                &payload,
+                SyncMode::FileOnly,
+            )?;
+            platform.sync_dir(&official)?;
         }
         Ok(written)
     }
 
     fn materialize_one(&self, platform: &dyn Platform, theme: &BundledTheme) -> Result<bool> {
         let official = platform.paths().official_themes_dir();
-        let target = official.join(theme.id);
         let versions_path = official.join(".versions.json");
-        let mut versions: std::collections::BTreeMap<String, String> = platform
+        let mut versions: BTreeMap<String, String> = platform
             .read_to_string(&versions_path)?
             .and_then(|raw| serde_json::from_str(&raw).ok())
             .unwrap_or_default();
+        let mut dirs_to_sync = BTreeSet::new();
+        if !self.materialize_one_into(
+            platform,
+            &official,
+            theme,
+            &mut versions,
+            &mut dirs_to_sync,
+        )? {
+            return Ok(false);
+        }
+        for dir in &dirs_to_sync {
+            platform.sync_dir(dir)?;
+        }
+        let encoded = serde_json::to_string_pretty(&versions)
+            .map_err(|error| KisekiError::Json(error.to_string()))?;
+        let mut payload = encoded.into_bytes();
+        payload.push(b'\n');
+        platform.write_preserving_symlinks_with_sync(
+            &versions_path,
+            &payload,
+            SyncMode::FileOnly,
+        )?;
+        platform.sync_dir(&official)?;
+        Ok(true)
+    }
+
+    fn materialize_one_into(
+        &self,
+        platform: &dyn Platform,
+        official: &Path,
+        theme: &BundledTheme,
+        versions: &mut BTreeMap<String, String>,
+        dirs_to_sync: &mut BTreeSet<PathBuf>,
+    ) -> Result<bool> {
+        let target = official.join(theme.id);
         if versions
             .get(theme.id)
             .is_some_and(|version| version == theme.version)
@@ -199,7 +263,6 @@ impl ThemeLibrary {
             return Ok(false);
         }
         let expected: BTreeSet<&str> = theme.files.iter().map(|file| file.path).collect();
-        let mut dirs_to_sync = BTreeSet::new();
         for file in theme.files {
             let dest = target.join(file.path);
             platform.write_preserving_symlinks_with_sync(
@@ -226,18 +289,7 @@ impl ThemeLibrary {
             }
         }
         platform.remove_file(&target.join(".kiseki-bundled-version"))?;
-        for dir in &dirs_to_sync {
-            platform.sync_dir(dir)?;
-        }
         versions.insert(theme.id.to_string(), theme.version.to_string());
-        let encoded = serde_json::to_string_pretty(&versions)
-            .map_err(|error| KisekiError::Json(error.to_string()))?;
-        platform.write_preserving_symlinks_with_sync(
-            &versions_path,
-            format!("{encoded}\n").as_bytes(),
-            SyncMode::FileOnly,
-        )?;
-        platform.sync_dir(&official)?;
         Ok(true)
     }
 
@@ -248,25 +300,8 @@ impl ThemeLibrary {
     /// a short slug coexist cleanly.
     pub fn list(&self, platform: &dyn Platform) -> Result<Vec<ThemeEntry>> {
         let mut entries: BTreeMap<String, ThemeEntry> = BTreeMap::new();
-        for theme in bundled_themes() {
-            entries.insert(
-                theme.id.to_string(),
-                ThemeEntry {
-                    id: ThemeId::new(theme.id).expect("bundled theme id is valid"),
-                    name: theme.name.to_string(),
-                    name_i18n: theme.name_i18n(),
-                    version: theme.version.to_string(),
-                    appearance: bundled_appearance(theme),
-                    category: bundled_category(theme),
-                    tuned_for: bundled_tuned_for(theme),
-                    source: ThemeSource::Bundled,
-                    root: None,
-                    tagline: Some(theme.tagline.to_string()),
-                    tagline_i18n: theme.tagline_i18n(),
-                    layers: bundled_layers(theme),
-                    preview_path: None,
-                },
-            );
+        for entry in cached_bundled_entries() {
+            entries.insert(entry.id.as_str().to_string(), entry.clone());
         }
 
         // Lowest precedence first so later inserts shadow earlier ones.
@@ -335,6 +370,22 @@ impl ThemeLibrary {
     /// 3. Clear ambiguity error listing all matching `@<owner>/<slug>` IDs.
     pub fn resolve_id(&self, platform: &dyn Platform, raw: &str) -> Result<ThemeId> {
         let parsed = ThemeId::parse_normalized(raw)?;
+
+        // Fast path: an exact bundled ID or an exact on-disk pack match avoids
+        // listing every library root and parsing every installed manifest.
+        if !parsed.is_scoped() && bundled_theme(parsed.as_str()).is_some() {
+            return Ok(parsed);
+        }
+        let rel = parsed.store_rel_path();
+        for (_, root) in &self.roots {
+            if root.join(&rel).join("manifest.json").exists() {
+                return Ok(parsed);
+            }
+        }
+        if parsed.is_scoped() {
+            return Ok(parsed);
+        }
+
         let entries = self.list(platform)?;
 
         // 1. Exact ID match (including `@owner/slug` or flat `<slug>`).
@@ -343,24 +394,22 @@ impl ThemeLibrary {
         }
 
         // 2. If user supplied a short slug, check scoped community packs with that slug.
-        if !parsed.is_scoped() {
-            let matches: Vec<&ThemeEntry> = entries
-                .iter()
-                .filter(|entry| entry.id.is_scoped() && entry.id.slug() == parsed.slug())
-                .collect();
-            match matches.len() {
-                1 => return Ok(matches[0].id.clone()),
-                n if n > 1 => {
-                    let candidates: Vec<&str> = matches.iter().map(|e| e.id.as_str()).collect();
-                    return Err(KisekiError::other(format!(
-                        "ambiguous theme `{}`: installed from multiple authors ({}); specify one explicitly (e.g. `{}`)",
-                        parsed.slug(),
-                        candidates.join(", "),
-                        candidates[0],
-                    )));
-                }
-                _ => {}
+        let matches: Vec<&ThemeEntry> = entries
+            .iter()
+            .filter(|entry| entry.id.is_scoped() && entry.id.slug() == parsed.slug())
+            .collect();
+        match matches.len() {
+            1 => return Ok(matches[0].id.clone()),
+            n if n > 1 => {
+                let candidates: Vec<&str> = matches.iter().map(|e| e.id.as_str()).collect();
+                return Err(KisekiError::other(format!(
+                    "ambiguous theme `{}`: installed from multiple authors ({}); specify one explicitly (e.g. `{}`)",
+                    parsed.slug(),
+                    candidates.join(", "),
+                    candidates[0],
+                )));
             }
+            _ => {}
         }
 
         // Fall back to the parsed ID so downstream callers report ThemeNotFound consistently.
@@ -424,7 +473,7 @@ impl ThemeLibrary {
         id: &ThemeId,
         scope: ValidationScope,
     ) -> Result<LoadedTheme> {
-        self.load_with_validation_inner(platform, id, scope, true)
+        self.load_with_validation_core(platform, id, scope, true, false)
             .map(|(loaded, _)| loaded)
     }
 
@@ -438,34 +487,48 @@ impl ThemeLibrary {
         write_cache: bool,
     ) -> Result<(LoadedTheme, crate::validate::ThemeValidation)> {
         if write_cache {
-            self.load_with_validation_inner(platform, id, scope, true)
+            self.load_with_validation_core(platform, id, scope, true, true)
+                .map(|(loaded, validation)| (loaded, validation.expect("validation requested")))
         } else {
-            self.load_readonly_with_validation_inner(platform, id, scope)
+            self.load_readonly_core(platform, id, scope, true)
+                .map(|(loaded, validation)| (loaded, validation.expect("validation requested")))
         }
     }
 
-    fn load_with_validation_inner(
+    fn load_with_validation_core(
         &self,
         platform: &dyn Platform,
         id: &ThemeId,
         scope: ValidationScope,
         write_cache: bool,
-    ) -> Result<(LoadedTheme, crate::validate::ThemeValidation)> {
+        need_validation: bool,
+    ) -> Result<(LoadedTheme, Option<crate::validate::ThemeValidation>)> {
         let cache_dir = Some(platform.paths().cache_dir());
         let rel = id.store_rel_path();
         for (source, root) in &self.roots {
             let dir = root.join(&rel);
-            if *source == ThemeSource::Official && !id.is_scoped() {
+            let known_present = if *source == ThemeSource::Official && !id.is_scoped() {
                 if let Some(theme) = bundled_theme(id.as_str()) {
                     self.materialize_one(platform, theme)?;
+                    true
+                } else {
+                    false
                 }
-            }
-            if dir.join("manifest.json").exists() {
-                let (mut loaded, mut validation) =
-                    load_from_dir_with_validation(&dir, *source, cache_dir, scope, write_cache)?;
+            } else {
+                false
+            };
+            if known_present || dir.join("manifest.json").exists() {
+                let (mut loaded, mut validation) = load_from_dir_core(
+                    &dir,
+                    *source,
+                    cache_dir,
+                    scope,
+                    write_cache,
+                    need_validation,
+                )?;
                 if id.is_scoped() {
                     loaded.pack.manifest.id = id.clone();
-                    if let Some(pack) = validation.pack.as_mut() {
+                    if let Some(pack) = validation.as_mut().and_then(|v| v.pack.as_mut()) {
                         pack.manifest.id = id.clone();
                     }
                 }
@@ -476,12 +539,13 @@ impl ThemeLibrary {
             if let Some(theme) = bundled_theme(id.as_str()) {
                 self.materialize_one(platform, theme)?;
                 let dir = platform.paths().official_themes_dir().join(theme.id);
-                return load_from_dir_with_validation(
+                return load_from_dir_core(
                     &dir,
                     ThemeSource::Official,
                     cache_dir,
                     scope,
                     write_cache,
+                    need_validation,
                 );
             }
         }
@@ -500,7 +564,8 @@ impl ThemeLibrary {
     /// after materialisation. `--dry-run` uses this so a preview never creates
     /// `official/<id>` or `.versions.json`.
     pub fn load_readonly(&self, platform: &dyn Platform, id: &ThemeId) -> Result<LoadedTheme> {
-        self.load_readonly_inner(platform, id, ValidationScope::AllProfiles)
+        self.load_readonly_core(platform, id, ValidationScope::AllProfiles, false)
+            .map(|(loaded, _)| loaded)
     }
 
     /// Read-only load scoped to `profile` (never writes cache or theme store).
@@ -510,35 +575,27 @@ impl ThemeLibrary {
         id: &ThemeId,
         profile: RenderingProfile,
     ) -> Result<LoadedTheme> {
-        self.load_readonly_inner(platform, id, ValidationScope::Profile(profile))
-    }
-
-    fn load_readonly_inner(
-        &self,
-        platform: &dyn Platform,
-        id: &ThemeId,
-        scope: ValidationScope,
-    ) -> Result<LoadedTheme> {
-        self.load_readonly_with_validation_inner(platform, id, scope)
+        self.load_readonly_core(platform, id, ValidationScope::Profile(profile), false)
             .map(|(loaded, _)| loaded)
     }
 
-    fn load_readonly_with_validation_inner(
+    fn load_readonly_core(
         &self,
         platform: &dyn Platform,
         id: &ThemeId,
         scope: ValidationScope,
-    ) -> Result<(LoadedTheme, crate::validate::ThemeValidation)> {
+        need_validation: bool,
+    ) -> Result<(LoadedTheme, Option<crate::validate::ThemeValidation>)> {
         let cache_dir = Some(platform.paths().cache_dir());
         let rel = id.store_rel_path();
         for (source, root) in &self.roots {
             let dir = root.join(&rel);
             if dir.join("manifest.json").exists() {
                 let (mut loaded, mut validation) =
-                    load_from_dir_with_validation(&dir, *source, cache_dir, scope, false)?;
+                    load_from_dir_core(&dir, *source, cache_dir, scope, false, need_validation)?;
                 if id.is_scoped() {
                     loaded.pack.manifest.id = id.clone();
-                    if let Some(pack) = validation.pack.as_mut() {
+                    if let Some(pack) = validation.as_mut().and_then(|v| v.pack.as_mut()) {
                         pack.manifest.id = id.clone();
                     }
                 }
@@ -578,15 +635,20 @@ impl ThemeLibrary {
             .file(logo_relative)
             .and_then(BundledFile::text)
             .map(str::to_string);
-        let balanced = kiseki_schema::ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
-        let contrast = kiseki_schema::lint_contrast(&balanced.palette, Some(&balanced.syntax));
-        let validation = crate::validate::ThemeValidation {
-            pack: Some(pack.clone()),
-            diagnostics: contrast.to_diagnostics(),
-            shader_reports: Vec::new(),
-            contrast: Some(contrast),
-            file_count: theme.files.len(),
-            total_bytes: theme.files.iter().map(|file| file.bytes.len() as u64).sum(),
+        let validation = if need_validation {
+            let balanced =
+                kiseki_schema::ResolvedTheme::from_pack(&pack, RenderingProfile::Balanced);
+            let contrast = kiseki_schema::lint_contrast(&balanced.palette, Some(&balanced.syntax));
+            Some(crate::validate::ThemeValidation {
+                pack: Some(pack.clone()),
+                diagnostics: contrast.to_diagnostics(),
+                shader_reports: Vec::new(),
+                contrast: Some(contrast),
+                file_count: theme.files.len(),
+                total_bytes: theme.files.iter().map(|file| file.bytes.len() as u64).sum(),
+            })
+        } else {
+            None
         };
         let loaded = LoadedTheme {
             pack,
@@ -667,8 +729,23 @@ fn read_pack(dir: &Path) -> Result<ThemePack> {
     Ok(ThemePack { manifest, tokens })
 }
 
-/// Parses an embedded theme pack straight from the binary.
+/// Parses an embedded theme pack straight from the binary, caching the
+/// parsed static representation for the lifetime of the process.
 fn pack_from_bundled(theme: &BundledTheme) -> Result<ThemePack> {
+    static BUNDLED_PACKS: OnceLock<Vec<(&'static str, ThemePack)>> = OnceLock::new();
+    let packs = BUNDLED_PACKS.get_or_init(|| {
+        bundled_themes()
+            .iter()
+            .filter_map(|t| {
+                let manifest: ThemeManifest = serde_json::from_str(t.manifest_json()).ok()?;
+                let tokens: ThemeTokens = serde_json::from_str(t.tokens_json()).ok()?;
+                Some((t.id, ThemePack { manifest, tokens }))
+            })
+            .collect()
+    });
+    if let Some((_, pack)) = packs.iter().find(|(id, _)| *id == theme.id) {
+        return Ok(pack.clone());
+    }
     let manifest: ThemeManifest = serde_json::from_str(theme.manifest_json())
         .map_err(|error| KisekiError::Json(format!("bundled {}: {error}", theme.id)))?;
     let tokens: ThemeTokens = serde_json::from_str(theme.tokens_json())
@@ -688,17 +765,25 @@ fn read_manifest(dir: &Path) -> Result<Option<ThemeManifest>> {
 }
 
 fn load_from_dir(dir: &Path, source: ThemeSource) -> Result<LoadedTheme> {
-    load_from_dir_with_validation(dir, source, None, ValidationScope::AllProfiles, false)
-        .map(|(loaded, _)| loaded)
+    load_from_dir_core(
+        dir,
+        source,
+        None,
+        ValidationScope::AllProfiles,
+        false,
+        false,
+    )
+    .map(|(loaded, _)| loaded)
 }
 
-fn load_from_dir_with_validation(
+fn load_from_dir_core(
     dir: &Path,
     source: ThemeSource,
     cache_dir: Option<&Path>,
     scope: ValidationScope,
     write_cache: bool,
-) -> Result<(LoadedTheme, crate::validate::ThemeValidation)> {
+    need_validation: bool,
+) -> Result<(LoadedTheme, Option<crate::validate::ThemeValidation>)> {
     // Validation is the security gate *and* the only place pack files are
     // read: structural failures abort before a manifest is opened and every
     // content read is bounded, so a hostile pack cannot make `use` allocate
@@ -724,7 +809,9 @@ fn load_from_dir_with_validation(
             dir.display()
         )));
     };
-    validation.pack = Some(pack.clone());
+    if need_validation {
+        validation.pack = Some(pack.clone());
+    }
 
     let glsl = assets.glsl;
     let hlsl = assets.hlsl;
@@ -750,7 +837,11 @@ fn load_from_dir_with_validation(
             hlsl,
             logo,
         },
-        validation,
+        if need_validation {
+            Some(validation)
+        } else {
+            None
+        },
     ))
 }
 
@@ -766,34 +857,47 @@ fn read_optional(dir: &Path, relative: Option<&str>) -> Result<Option<String>> {
     }
 }
 
-fn bundled_appearance(theme: &BundledTheme) -> Appearance {
-    serde_json::from_str::<ThemeManifest>(theme.manifest_json())
-        .map(|manifest| manifest.appearance)
-        .unwrap_or(Appearance::Dark)
-}
-
-fn bundled_category(theme: &BundledTheme) -> ThemeCategory {
-    serde_json::from_str::<ThemeManifest>(theme.manifest_json())
-        .map(|manifest| manifest.category)
-        .unwrap_or(ThemeCategory::Terminal)
-}
-
-fn bundled_tuned_for(theme: &BundledTheme) -> Vec<String> {
-    serde_json::from_str::<ThemeManifest>(theme.manifest_json())
-        .map(|manifest| manifest.tuned_for)
-        .unwrap_or_default()
-}
-
-fn bundled_layers(theme: &BundledTheme) -> Vec<String> {
-    serde_json::from_str::<ThemeManifest>(theme.manifest_json())
-        .map(|manifest| {
-            manifest
-                .layers
-                .iter()
-                .map(|layer| layer.as_str().to_string())
-                .collect()
-        })
-        .unwrap_or_default()
+fn cached_bundled_entries() -> &'static [ThemeEntry] {
+    static BUNDLED_ENTRIES: OnceLock<Vec<ThemeEntry>> = OnceLock::new();
+    BUNDLED_ENTRIES.get_or_init(|| {
+        bundled_themes()
+            .iter()
+            .map(|theme| {
+                let manifest = serde_json::from_str::<ThemeManifest>(theme.manifest_json()).ok();
+                let appearance = manifest
+                    .as_ref()
+                    .map(|m| m.appearance)
+                    .unwrap_or(Appearance::Dark);
+                let category = manifest
+                    .as_ref()
+                    .map(|m| m.category)
+                    .unwrap_or(ThemeCategory::Terminal);
+                let tuned_for = manifest
+                    .as_ref()
+                    .map(|m| m.tuned_for.clone())
+                    .unwrap_or_default();
+                let layers = manifest
+                    .as_ref()
+                    .map(|m| m.layers.iter().map(|l| l.as_str().to_string()).collect())
+                    .unwrap_or_default();
+                ThemeEntry {
+                    id: ThemeId::new(theme.id).expect("bundled theme id is valid"),
+                    name: theme.name.to_string(),
+                    name_i18n: theme.name_i18n(),
+                    version: theme.version.to_string(),
+                    appearance,
+                    category,
+                    tuned_for,
+                    source: ThemeSource::Bundled,
+                    root: None,
+                    tagline: Some(theme.tagline.to_string()),
+                    tagline_i18n: theme.tagline_i18n(),
+                    layers,
+                    preview_path: None,
+                }
+            })
+            .collect()
+    })
 }
 
 /// The default theme used for first-run state and `recover --safe`.

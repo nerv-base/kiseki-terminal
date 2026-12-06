@@ -258,48 +258,27 @@ impl Platform for SystemPlatform {
     }
 
     fn which(&self, program: &str) -> Option<PathBuf> {
+        // A path-qualified program is already unambiguous.
+        if program.contains('\\') || program.contains('/') {
+            let candidate = Path::new(program);
+            return is_executable(candidate).then(|| candidate.to_path_buf());
+        }
         if cfg!(windows) {
-            // A path-qualified program is already unambiguous.
-            if program.contains('\\') || program.contains('/') {
-                let candidate = Path::new(program);
-                return is_executable(candidate).then(|| candidate.to_path_buf());
-            }
-            let path = self.env_var("PATH");
-            let pathext = self.env_var("PATHEXT");
             let index = self.which_index.get_or_init(|| {
+                let path = self.env_var("PATH");
+                let pathext = self.env_var("PATHEXT");
                 path.map(|path| build_which_index(&path, pathext.as_deref()))
                     .unwrap_or_default()
             });
             return index.get(&program.to_ascii_lowercase()).cloned();
         }
-        if let Some(path) = self.env_var("PATH") {
-            let separator = if cfg!(windows) { ';' } else { ':' };
-            for raw_dir in path.split(separator) {
-                let dir = raw_dir.trim().trim_matches('"');
-                if dir.is_empty() {
-                    continue;
-                }
-                if cfg!(windows) {
-                    if Path::new(program).extension().is_some() {
-                        let candidate = Path::new(dir).join(program);
-                        if is_executable(&candidate) {
-                            return Some(candidate);
-                        }
-                    } else {
-                        for ext in [".exe", ".com", ".cmd", ".bat"] {
-                            let candidate = Path::new(dir).join(format!("{program}{ext}"));
-                            if is_executable(&candidate) {
-                                return Some(candidate);
-                            }
-                        }
-                    }
-                } else {
-                    let candidate = Path::new(dir).join(program);
-                    if is_executable(&candidate) {
-                        return Some(candidate);
-                    }
-                }
-            }
+        let index = self.which_index.get_or_init(|| {
+            self.env_var("PATH")
+                .map(|path| build_unix_which_index(&path))
+                .unwrap_or_default()
+        });
+        if let Some(found) = index.get(program) {
+            return Some(found.clone());
         }
         // On macOS, Ghostty is typically installed as an `.app` bundle without
         // symlinking its CLI binary onto PATH.
@@ -410,6 +389,89 @@ fn detect_native_os_appearance() -> Option<Appearance> {
 fn detect_native_os_appearance() -> Option<Appearance> {
     const HKEY_CURRENT_USER: isize = -2147483647; // 0x8000_0001
     const RRF_RT_REG_DWORD: u32 = 0x0000_0010;
+    const SUBKEY: &[u16] = &[
+        b'S' as u16,
+        b'o' as u16,
+        b'f' as u16,
+        b't' as u16,
+        b'w' as u16,
+        b'a' as u16,
+        b'r' as u16,
+        b'e' as u16,
+        b'\\' as u16,
+        b'M' as u16,
+        b'i' as u16,
+        b'c' as u16,
+        b'r' as u16,
+        b'o' as u16,
+        b's' as u16,
+        b'o' as u16,
+        b'f' as u16,
+        b't' as u16,
+        b'\\' as u16,
+        b'W' as u16,
+        b'i' as u16,
+        b'n' as u16,
+        b'd' as u16,
+        b'o' as u16,
+        b'w' as u16,
+        b's' as u16,
+        b'\\' as u16,
+        b'C' as u16,
+        b'u' as u16,
+        b'r' as u16,
+        b'r' as u16,
+        b'e' as u16,
+        b'n' as u16,
+        b't' as u16,
+        b'V' as u16,
+        b'e' as u16,
+        b'r' as u16,
+        b's' as u16,
+        b'i' as u16,
+        b'o' as u16,
+        b'n' as u16,
+        b'\\' as u16,
+        b'T' as u16,
+        b'h' as u16,
+        b'e' as u16,
+        b'm' as u16,
+        b'e' as u16,
+        b's' as u16,
+        b'\\' as u16,
+        b'P' as u16,
+        b'e' as u16,
+        b'r' as u16,
+        b's' as u16,
+        b'o' as u16,
+        b'n' as u16,
+        b'a' as u16,
+        b'l' as u16,
+        b'i' as u16,
+        b'z' as u16,
+        b'e' as u16,
+        0,
+    ];
+    const VALUE: &[u16] = &[
+        b'A' as u16,
+        b'p' as u16,
+        b'p' as u16,
+        b's' as u16,
+        b'U' as u16,
+        b's' as u16,
+        b'e' as u16,
+        b'L' as u16,
+        b'i' as u16,
+        b'g' as u16,
+        b'h' as u16,
+        b't' as u16,
+        b'T' as u16,
+        b'h' as u16,
+        b'e' as u16,
+        b'm' as u16,
+        b'e' as u16,
+        0,
+    ];
     #[link(name = "advapi32")]
     extern "system" {
         fn RegGetValueW(
@@ -422,18 +484,14 @@ fn detect_native_os_appearance() -> Option<Appearance> {
             pcb_data: *mut u32,
         ) -> i32;
     }
-    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\0"
-        .encode_utf16()
-        .collect();
-    let value: Vec<u16> = "AppsUseLightTheme\0".encode_utf16().collect();
     let mut data: u32 = 0;
     let mut size: u32 = std::mem::size_of::<u32>() as u32;
     // SAFETY: valid null-terminated UTF-16 strings and properly sized DWORD output buffer.
     let status = unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            value.as_ptr(),
+            SUBKEY.as_ptr(),
+            VALUE.as_ptr(),
             RRF_RT_REG_DWORD,
             std::ptr::null_mut(),
             (&mut data as *mut u32).cast(),
@@ -557,61 +615,168 @@ fn is_executable(path: &Path) -> bool {
     }
 }
 
+/// Pre-parsed Windows `PATHEXT` executable ranking.
+struct WindowsPathExt {
+    /// Ordered list of bare-stem executable extensions (subset of `exe`, `com`, `bat`, `cmd`).
+    bare_ranks: Vec<String>,
+    /// All extensions accepted for exact-filename queries (includes `PATHEXT` entries + `.ps1`).
+    exact_exts: Vec<String>,
+}
+
+impl WindowsPathExt {
+    fn parse(pathext: Option<&str>) -> Self {
+        let configured = pathext
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or(".COM;.EXE;.BAT;.CMD");
+        let mut bare_ranks = Vec::with_capacity(4);
+        let mut exact_exts = Vec::with_capacity(12);
+        for candidate in configured.split(';') {
+            let ext = candidate
+                .trim()
+                .trim_start_matches('.')
+                .to_ascii_lowercase();
+            if ext.is_empty() {
+                continue;
+            }
+            if matches!(ext.as_str(), "exe" | "com" | "bat" | "cmd") && !bare_ranks.contains(&ext) {
+                bare_ranks.push(ext.clone());
+            }
+            if !exact_exts.contains(&ext) {
+                exact_exts.push(ext);
+            }
+        }
+        for extra in ["exe", "com", "bat", "cmd", "ps1"] {
+            if !exact_exts.iter().any(|e| e == extra) {
+                exact_exts.push(extra.to_string());
+            }
+        }
+        Self {
+            bare_ranks,
+            exact_exts,
+        }
+    }
+
+    fn bare_rank(&self, extension: &str) -> Option<u16> {
+        self.bare_ranks
+            .iter()
+            .position(|e| e == extension)
+            .map(|idx| idx as u16)
+    }
+
+    fn is_exact_indexable(&self, extension: &str) -> bool {
+        self.exact_exts.iter().any(|e| e == extension)
+    }
+}
+
+type WindowsDirScan = (Vec<(String, PathBuf)>, HashMap<String, (u16, PathBuf)>);
+
+fn scan_windows_path_dir(dir: &str, exts: &WindowsPathExt) -> WindowsDirScan {
+    let mut exact = Vec::new();
+    let mut local: HashMap<String, (u16, PathBuf)> = HashMap::new();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return (exact, local);
+    };
+    for entry in entries.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        // Preserve Windows Store App Execution Aliases (`IO_REPARSE_TAG_APPEXECLINK`,
+        // which report `is_dir() == false`, `is_file() == false`, `is_symlink() == false`).
+        if file_type.is_dir() {
+            continue;
+        }
+        #[cfg(not(windows))]
+        if !file_type.is_file() && !file_type.is_symlink() {
+            continue;
+        }
+        let file_name_os = entry.file_name();
+        let file_name_cow = file_name_os.to_string_lossy();
+        let Some((stem_raw, ext_raw)) = file_name_cow.rsplit_once('.') else {
+            continue;
+        };
+        let ext_lower = ext_raw.to_ascii_lowercase();
+        let rank = exts.bare_rank(&ext_lower);
+        if rank.is_none() && !exts.is_exact_indexable(&ext_lower) {
+            // Skip `.dll`, `.mui`, `.sys`, `.nls`, etc. (95% of `System32`).
+            continue;
+        }
+        let path = entry.path();
+        let full_lower = file_name_cow.to_ascii_lowercase();
+        if let Some(rank) = rank {
+            let stem_lower = stem_raw.to_ascii_lowercase();
+            match local.get(&stem_lower) {
+                Some((current, _)) if *current <= rank => {}
+                _ => {
+                    local.insert(stem_lower, (rank, path.clone()));
+                }
+            }
+        }
+        exact.push((full_lower, path));
+    }
+    (exact, local)
+}
+
 /// Builds a lowercase filename -> path index of every executable on `PATH`.
 ///
 /// The Windows adapter detector asks for roughly two dozen distinct programs
 /// in one command. Probing each one with its own directory walk costs several
-/// milliseconds per adapter; scanning each `PATH` directory once removes that
-/// repeated work.
+/// milliseconds per adapter; scanning each `PATH` directory once (in parallel,
+/// merging in `PATH` order) removes that repeated work.
 fn build_which_index(path_env: &str, pathext: Option<&str>) -> HashMap<String, PathBuf> {
-    let mut index = HashMap::new();
+    let exts = WindowsPathExt::parse(pathext);
+    let mut dirs: Vec<&str> = Vec::new();
+    let mut seen: BTreeSet<String> = BTreeSet::new();
     for raw_dir in path_env.split(if cfg!(windows) { ';' } else { ':' }) {
         let dir = raw_dir.trim().trim_matches('"');
         if dir.is_empty() {
             continue;
         }
-        let Ok(entries) = fs::read_dir(dir) else {
-            continue;
-        };
-        let mut local: HashMap<String, (u16, PathBuf)> = HashMap::new();
-        for entry in entries.flatten() {
-            let Ok(file_type) = entry.file_type() else {
-                continue;
-            };
-            // On Windows, Store App Execution Aliases (`IO_REPARSE_TAG_APPEXECLINK`,
-            // e.g. `wt.exe`, `winget.exe`, `pwsh.exe` in `WindowsApps`) report
-            // `is_file() == false` and `is_symlink() == false` while also reporting
-            // `is_dir() == false`. Skipping directories rather than requiring
-            // `is_file() || is_symlink()` preserves Store aliases.
-            if file_type.is_dir() {
-                continue;
-            }
-            #[cfg(not(windows))]
-            if !file_type.is_file() && !file_type.is_symlink() {
-                continue;
-            }
-            let file_name = entry.file_name();
-            let file_name = file_name.to_string_lossy().to_ascii_lowercase();
-            let path = entry.path();
-            let Some((stem, extension)) = file_name.rsplit_once('.') else {
-                // A bare `which("name")` probe only ever tries the executable
-                // extensions below; an extensionless file must not satisfy it.
-                continue;
-            };
-            // A query that already carries an extension (for example
-            // `tool.ps1`) resolves by exact filename.
-            index
-                .entry(file_name.clone())
-                .or_insert_with(|| path.clone());
-            let Some(rank) = windows_extension_rank(extension, pathext) else {
-                continue;
-            };
-            match local.get(stem) {
-                Some((current, _)) if *current <= rank => {}
-                _ => {
-                    local.insert(stem.to_string(), (rank, path));
+        let key = dir.trim_end_matches(['\\', '/']).to_ascii_lowercase();
+        if seen.insert(key) {
+            dirs.push(dir);
+        }
+    }
+
+    let scanned: Vec<WindowsDirScan> = if dirs.len() >= 4 {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().min(8))
+            .unwrap_or(1)
+            .min(dirs.len());
+        if workers >= 2 {
+            let chunk_size = dirs.len().div_ceil(workers);
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers);
+                for chunk in dirs.chunks(chunk_size) {
+                    let exts = &exts;
+                    handles.push(scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|dir| scan_windows_path_dir(dir, exts))
+                            .collect::<Vec<_>>()
+                    }));
                 }
-            }
+                let mut out = Vec::with_capacity(dirs.len());
+                for handle in handles {
+                    out.extend(handle.join().expect("PATH scanner thread panicked"));
+                }
+                out
+            })
+        } else {
+            dirs.iter()
+                .map(|dir| scan_windows_path_dir(dir, &exts))
+                .collect()
+        }
+    } else {
+        dirs.iter()
+            .map(|dir| scan_windows_path_dir(dir, &exts))
+            .collect()
+    };
+
+    let mut index = HashMap::with_capacity(512);
+    for (exact, local) in scanned {
+        for (full, path) in exact {
+            index.entry(full).or_insert(path);
         }
         for (stem, (_, path)) in local {
             index.entry(stem).or_insert(path);
@@ -620,25 +785,47 @@ fn build_which_index(path_env: &str, pathext: Option<&str>) -> HashMap<String, P
     index
 }
 
-fn windows_extension_rank(extension: &str, pathext: Option<&str>) -> Option<u16> {
-    let configured = pathext
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .unwrap_or(".COM;.EXE;.BAT;.CMD");
-    let mut rank = 0u16;
-    for candidate in configured.split(';') {
-        let candidate = candidate
-            .trim()
-            .trim_start_matches('.')
-            .to_ascii_lowercase();
-        if matches!(candidate.as_str(), "exe" | "com" | "bat" | "cmd") {
-            if candidate == extension {
-                return Some(rank);
-            }
-            rank += 1;
+#[allow(dead_code)]
+fn build_unix_which_index(path_env: &str) -> HashMap<String, PathBuf> {
+    let mut dirs: Vec<&str> = Vec::new();
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    for raw_dir in path_env.split(':') {
+        let dir = raw_dir.trim().trim_matches('"');
+        if !dir.is_empty() && seen.insert(dir) {
+            dirs.push(dir);
         }
     }
-    None
+    let mut index = HashMap::with_capacity(512);
+    for dir in dirs {
+        let Ok(entries) = fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(file_type) = entry.file_type() else {
+                continue;
+            };
+            if file_type.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let Some(name_str) = name.to_str() else {
+                continue;
+            };
+            if index.contains_key(name_str) {
+                continue;
+            }
+            let path = entry.path();
+            if is_executable(&path) {
+                index.insert(name_str.to_string(), path);
+            }
+        }
+    }
+    index
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn windows_extension_rank(extension: &str, pathext: Option<&str>) -> Option<u16> {
+    WindowsPathExt::parse(pathext).bare_rank(extension)
 }
 
 /// A platform backed by a real temporary directory that records every command.

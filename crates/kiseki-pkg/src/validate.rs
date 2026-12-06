@@ -37,10 +37,12 @@ pub const MAX_SHADER_BYTES: usize = 256 * 1024;
 pub const MAX_JSON_BYTES: usize = 1024 * 1024;
 /// Maximum number of bytes read to parse an image header.
 pub const MAX_IMAGE_HEADER_BYTES: usize = 64 * 1024;
+/// Initial image header probe size; PNG (24 B), WebP (30 B) and most JPEGs fit easily.
+const IMAGE_FAST_HEAD_BYTES: usize = 4 * 1024;
 /// Largest width or height a pack image may declare.
 pub const MAX_IMAGE_DIMENSION: u32 = 8192;
 /// Bump whenever validation rules or cache serialization change.
-const VALIDATION_CACHE_VERSION: u32 = 4;
+const VALIDATION_CACHE_VERSION: u32 = 5;
 
 /// Which rendering profiles `naga` should validate during a pack check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,18 +166,22 @@ pub fn collect_files(root: &Path) -> Result<Vec<ThemeFile>> {
         entries.sort_by_key(|entry| entry.file_name());
         for entry in entries {
             let path = entry.path();
-            let metadata =
-                std::fs::symlink_metadata(&path).map_err(|error| KisekiError::io(&path, error))?;
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
+            // `DirEntry::metadata` never traverses symlinks (`lstat` on Unix,
+            // cached `WIN32_FIND_DATAW` with zero extra syscalls on Windows).
+            let metadata = entry
+                .metadata()
+                .map_err(|error| KisekiError::io(&path, error))?;
+            let rel_lossy = path.strip_prefix(root).unwrap_or(&path).to_string_lossy();
+            let relative = if rel_lossy.contains('\\') {
+                rel_lossy.replace('\\', "/")
+            } else {
+                rel_lossy.into_owned()
+            };
             let is_symlink = metadata.file_type().is_symlink();
             let is_dir = metadata.is_dir();
             let is_file = metadata.is_file();
             files.push(ThemeFile {
-                relative: relative.clone(),
+                relative,
                 bytes: if is_dir { 0 } else { metadata.len() },
                 is_symlink,
                 is_dir: is_dir && !is_symlink,
@@ -373,9 +379,118 @@ pub(crate) fn validate_theme_dir_with_assets(
     }
 
     // --- 3. Bounded reads + single-pass content SHA-256 --------------------
-    let mut hasher = Sha256::new();
-    hasher.update(b"kiseki-validation\0");
-    hasher.update(VALIDATION_CACHE_VERSION.to_le_bytes());
+    let mut hasher = cache_dir.map(|_| {
+        let mut h = Sha256::new();
+        h.update(b"kiseki-validation\0");
+        h.update(VALIDATION_CACHE_VERSION.to_le_bytes());
+        h
+    });
+
+    enum FileReadKind {
+        Manifest,
+        Tokens,
+        Logo,
+        Shader,
+        Image,
+        Skip,
+    }
+
+    let regular_list: Vec<(&str, u64, FileReadKind)> = regular
+        .iter()
+        .map(|relative| {
+            let size = sizes.get(relative).copied().unwrap_or(0);
+            let kind = if relative == "manifest.json" {
+                FileReadKind::Manifest
+            } else if relative == "tokens.json" {
+                FileReadKind::Tokens
+            } else if relative == "assets/logo.txt" {
+                FileReadKind::Logo
+            } else if relative.starts_with("shaders/") {
+                FileReadKind::Shader
+            } else if (relative.starts_with("assets/") || relative.starts_with("previews/"))
+                && is_allowed_image_path(relative)
+            {
+                FileReadKind::Image
+            } else {
+                FileReadKind::Skip
+            };
+            (relative.as_str(), size, kind)
+        })
+        .collect();
+
+    let read_one =
+        |relative: &str, size: u64, kind: &FileReadKind| -> Option<Result<Option<Vec<u8>>>> {
+            match kind {
+                FileReadKind::Manifest | FileReadKind::Tokens => Some(read_bounded_known(
+                    &root.join(relative),
+                    size,
+                    MAX_JSON_BYTES,
+                )),
+                FileReadKind::Logo => {
+                    if size > MAX_LOGO_BYTES as u64 {
+                        None
+                    } else {
+                        Some(read_bounded_known(
+                            &root.join(relative),
+                            size,
+                            MAX_LOGO_BYTES,
+                        ))
+                    }
+                }
+                FileReadKind::Shader => Some(read_bounded_known(
+                    &root.join(relative),
+                    size,
+                    MAX_SHADER_BYTES,
+                )),
+                FileReadKind::Image => Some(read_image_head_known(&root.join(relative), size)),
+                FileReadKind::Skip => None,
+            }
+        };
+
+    let io_count = regular_list
+        .iter()
+        .filter(|(_, size, kind)| match kind {
+            FileReadKind::Skip => false,
+            FileReadKind::Logo => *size <= MAX_LOGO_BYTES as u64,
+            _ => true,
+        })
+        .count();
+
+    let read_results: Vec<Option<Result<Option<Vec<u8>>>>> = if io_count >= 4 {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().min(4))
+            .unwrap_or(1)
+            .min(regular_list.len());
+        if workers >= 2 {
+            let chunk_size = regular_list.len().div_ceil(workers);
+            std::thread::scope(|scope| {
+                let mut handles = Vec::with_capacity(workers);
+                for chunk in regular_list.chunks(chunk_size) {
+                    handles.push(scope.spawn(move || {
+                        chunk
+                            .iter()
+                            .map(|(rel, size, kind)| read_one(rel, *size, kind))
+                            .collect::<Vec<_>>()
+                    }));
+                }
+                let mut out = Vec::with_capacity(regular_list.len());
+                for handle in handles {
+                    out.extend(handle.join().expect("pack reader thread panicked"));
+                }
+                out
+            })
+        } else {
+            regular_list
+                .iter()
+                .map(|(rel, size, kind)| read_one(rel, *size, kind))
+                .collect()
+        }
+    } else {
+        regular_list
+            .iter()
+            .map(|(rel, size, kind)| read_one(rel, *size, kind))
+            .collect()
+    };
 
     let mut manifest_raw: Option<String> = None;
     let mut tokens_raw: Option<String> = None;
@@ -383,16 +498,19 @@ pub(crate) fn validate_theme_dir_with_assets(
     let mut shader_files: BTreeMap<String, std::result::Result<String, String>> = BTreeMap::new();
     let mut image_heads: Vec<(String, std::result::Result<Vec<u8>, String>)> = Vec::new();
 
-    for relative in &regular {
-        let size = sizes.get(relative).copied().unwrap_or(0);
-        hasher.update(relative.as_bytes());
-        hasher.update([0u8]);
-        hasher.update(size.to_le_bytes());
+    for ((relative, size, kind), read_res) in regular_list.into_iter().zip(read_results) {
+        if let Some(h) = hasher.as_mut() {
+            h.update(relative.as_bytes());
+            h.update([0u8]);
+            h.update(size.to_le_bytes());
+        }
 
-        if relative == "manifest.json" {
-            match read_bounded(&root.join(relative), MAX_JSON_BYTES) {
+        match kind {
+            FileReadKind::Manifest => match read_res.expect("manifest read") {
                 Ok(Some(bytes)) => {
-                    hasher.update(&bytes);
+                    if let Some(h) = hasher.as_mut() {
+                        h.update(&bytes);
+                    }
                     match String::from_utf8(bytes) {
                         Ok(text) => manifest_raw = Some(text),
                         Err(_) => {
@@ -418,11 +536,12 @@ pub(crate) fn validate_theme_dir_with_assets(
                     ));
                     return Ok((validation, LoadedPackAssets::default()));
                 }
-            }
-        } else if relative == "tokens.json" {
-            match read_bounded(&root.join(relative), MAX_JSON_BYTES) {
+            },
+            FileReadKind::Tokens => match read_res.expect("tokens read") {
                 Ok(Some(bytes)) => {
-                    hasher.update(&bytes);
+                    if let Some(h) = hasher.as_mut() {
+                        h.update(&bytes);
+                    }
                     match String::from_utf8(bytes) {
                         Ok(text) => tokens_raw = Some(text),
                         Err(_) => {
@@ -448,43 +567,49 @@ pub(crate) fn validate_theme_dir_with_assets(
                     ));
                     return Ok((validation, LoadedPackAssets::default()));
                 }
-            }
-        } else if relative == "assets/logo.txt" {
-            if size > MAX_LOGO_BYTES as u64 {
-                validation.diagnostics.push(Diagnostic::error(
-                    "security.logo-size",
-                    format!("assets/logo.txt exceeds the {MAX_LOGO_BYTES} byte limit"),
-                ));
-            } else {
-                match read_bounded(&root.join(relative), MAX_LOGO_BYTES) {
-                    Ok(Some(bytes)) => {
-                        hasher.update(&bytes);
-                        match String::from_utf8(bytes) {
-                            Ok(text) => logo_text = Some(text),
-                            Err(error) => validation.diagnostics.push(Diagnostic::error(
-                                "security.logo-text",
-                                format!("assets/logo.txt cannot be read as UTF-8 text: {error}"),
-                            )),
+            },
+            FileReadKind::Logo => {
+                if size > MAX_LOGO_BYTES as u64 {
+                    validation.diagnostics.push(Diagnostic::error(
+                        "security.logo-size",
+                        format!("assets/logo.txt exceeds the {MAX_LOGO_BYTES} byte limit"),
+                    ));
+                } else if let Some(res) = read_res {
+                    match res {
+                        Ok(Some(bytes)) => {
+                            if let Some(h) = hasher.as_mut() {
+                                h.update(&bytes);
+                            }
+                            match String::from_utf8(bytes) {
+                                Ok(text) => logo_text = Some(text),
+                                Err(error) => validation.diagnostics.push(Diagnostic::error(
+                                    "security.logo-text",
+                                    format!(
+                                        "assets/logo.txt cannot be read as UTF-8 text: {error}"
+                                    ),
+                                )),
+                            }
                         }
+                        Ok(None) => {}
+                        Err(error) => validation.diagnostics.push(Diagnostic::error(
+                            "security.logo-text",
+                            format!("assets/logo.txt cannot be read as UTF-8 text: {error}"),
+                        )),
                     }
-                    Ok(None) => {}
-                    Err(error) => validation.diagnostics.push(Diagnostic::error(
-                        "security.logo-text",
-                        format!("assets/logo.txt cannot be read as UTF-8 text: {error}"),
-                    )),
                 }
             }
-        } else if relative.starts_with("shaders/") {
-            match read_bounded(&root.join(relative), MAX_SHADER_BYTES) {
+            FileReadKind::Shader => match read_res.expect("shader read") {
                 Ok(Some(bytes)) => {
-                    hasher.update(&bytes);
+                    if let Some(h) = hasher.as_mut() {
+                        h.update(&bytes);
+                    }
                     match String::from_utf8(bytes) {
                         Ok(text) => {
-                            shader_files.insert(relative.clone(), Ok(text));
+                            shader_files.insert(relative.to_string(), Ok(text));
                         }
                         Err(_) => {
                             shader_files.insert(
-                                relative.clone(),
+                                relative.to_string(),
                                 Err(format!("{relative} is not valid UTF-8")),
                             );
                         }
@@ -492,22 +617,22 @@ pub(crate) fn validate_theme_dir_with_assets(
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    shader_files.insert(relative.clone(), Err(error.to_string()));
+                    shader_files.insert(relative.to_string(), Err(error.to_string()));
                 }
-            }
-        } else if (relative.starts_with("assets/") || relative.starts_with("previews/"))
-            && is_allowed_image_path(relative)
-        {
-            match read_head(&root.join(relative), MAX_IMAGE_HEADER_BYTES) {
+            },
+            FileReadKind::Image => match read_res.expect("image read") {
                 Ok(Some(head)) => {
-                    hasher.update(&head);
-                    image_heads.push((relative.clone(), Ok(head)));
+                    if let Some(h) = hasher.as_mut() {
+                        h.update(&head);
+                    }
+                    image_heads.push((relative.to_string(), Ok(head)));
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    image_heads.push((relative.clone(), Err(error.to_string())));
+                    image_heads.push((relative.to_string(), Err(error.to_string())));
                 }
-            }
+            },
+            FileReadKind::Skip => {}
         }
     }
 
@@ -561,26 +686,26 @@ pub(crate) fn validate_theme_dir_with_assets(
         .and_then(|atmosphere| atmosphere.shader.as_ref())
         .and_then(|shader| shader.hlsl.as_deref());
 
-    let glsl = take_shader_asset(&shader_files, &regular, glsl_rel, &mut validation);
-    let hlsl = take_shader_asset(&shader_files, &regular, hlsl_rel, &mut validation);
-    let assets = LoadedPackAssets {
-        glsl: glsl.clone(),
-        hlsl: hlsl.clone(),
-        logo: logo_text.clone(),
-    };
+    let glsl = take_shader_asset(&mut shader_files, &regular, glsl_rel, &mut validation);
+    let hlsl = take_shader_asset(&mut shader_files, &regular, hlsl_rel, &mut validation);
 
-    let cache_path = cache_dir.map(|dir| {
-        let digest = hasher.finalize();
-        let mut hex = String::with_capacity(digest.len() * 2);
-        for byte in digest {
-            hex.push_str(&format!("{byte:02x}"));
-        }
-        dir.join("validation").join(format!("{hex}.json"))
+    let cache_path = cache_dir.zip(hasher).map(|(dir, h)| {
+        let digest = h.finalize();
+        let hex = hex_encode_32(&digest);
+        let mut filename = String::with_capacity(hex.len() + 5);
+        filename.push_str(&hex);
+        filename.push_str(".json");
+        dir.join("validation").join(filename)
     });
 
     if !validation.diagnostics.has_fatal() {
         if let Some(path) = cache_path.as_deref() {
             if let Some(cached) = read_validation_cache(path).filter(|c| c.covers(scope)) {
+                let assets = LoadedPackAssets {
+                    glsl,
+                    hlsl,
+                    logo: logo_text,
+                };
                 return Ok((cached.into_validation(pack), assets));
             }
         }
@@ -590,8 +715,8 @@ pub(crate) fn validate_theme_dir_with_assets(
     let outcome = validate_pack(
         &pack,
         &PackAssets {
-            logo_text,
-            file_listing: listing.clone(),
+            logo_text: logo_text.clone(),
+            file_listing: listing,
         },
     );
     validation.diagnostics.extend(outcome.diagnostics.items);
@@ -605,7 +730,11 @@ pub(crate) fn validate_theme_dir_with_assets(
         validation.diagnostics.extend(parity);
     }
 
-    let pack_diagnostics = validation.diagnostics.clone();
+    let pack_diagnostics = if write_cache && cache_path.is_some() {
+        Some(validation.diagnostics.clone())
+    } else {
+        None
+    };
 
     // --- 6. Shaders: validate declared profiles or only the active profile ---
     let declared_profiles = pack.declared_shader_profiles();
@@ -613,88 +742,201 @@ pub(crate) fn validate_theme_dir_with_assets(
         ValidationScope::AllProfiles => declared_profiles.clone(),
         ValidationScope::Profile(profile) => vec![profile],
     };
-    let mut seen_shader_diags: BTreeSet<(String, String)> = BTreeSet::new();
-    let mut validated_profiles = Vec::with_capacity(profiles.len());
-    for profile in profiles {
-        let theme = ResolvedTheme::from_pack(&pack, profile);
+
+    enum ShaderJob<'a> {
+        Glsl(&'a ResolvedTheme, &'a str),
+        Hlsl(&'a ResolvedTheme, &'a str),
+        MissingGlsl(String),
+        MissingHlsl(String),
+    }
+
+    let resolved_profiles: Vec<ResolvedTheme> = profiles
+        .iter()
+        .map(|&profile| {
+            if profile == RenderingProfile::Balanced {
+                balanced.clone()
+            } else {
+                ResolvedTheme::from_pack(&pack, profile)
+            }
+        })
+        .collect();
+
+    let mut jobs: Vec<ShaderJob<'_>> = Vec::with_capacity(resolved_profiles.len() * 2);
+    for theme in &resolved_profiles {
         if theme.shader_enabled {
             if let Some(path) = theme.glsl_path() {
                 match glsl.as_deref() {
-                    Some(template) => {
-                        let report = kiseki_shader::validate_glsl(&theme, template);
-                        for diag in &report.diagnostics {
-                            if seen_shader_diags.insert((diag.code.clone(), diag.message.clone())) {
-                                validation.diagnostics.push(diag.clone());
-                            }
-                        }
-                        validation.shader_reports.push(report);
-                    }
-                    None => validation.diagnostics.push(Diagnostic::error(
-                        "validation.shader.missing-glsl",
-                        format!("{path} is declared but missing"),
-                    )),
+                    Some(template) => jobs.push(ShaderJob::Glsl(theme, template)),
+                    None => jobs.push(ShaderJob::MissingGlsl(path.to_string())),
                 }
             }
             if let Some(path) = theme.hlsl_path() {
                 match hlsl.as_deref() {
-                    Some(template) => {
-                        let report = kiseki_shader::validate_hlsl(&theme, template);
-                        for diag in &report.diagnostics {
-                            if seen_shader_diags.insert((diag.code.clone(), diag.message.clone())) {
-                                validation.diagnostics.push(diag.clone());
-                            }
-                        }
-                        validation.shader_reports.push(report);
-                    }
-                    None => validation.diagnostics.push(Diagnostic::error(
-                        "validation.shader.missing-hlsl",
-                        format!("{path} is declared but missing"),
-                    )),
+                    Some(template) => jobs.push(ShaderJob::Hlsl(theme, template)),
+                    None => jobs.push(ShaderJob::MissingHlsl(path.to_string())),
                 }
             }
         }
-        validated_profiles.push(profile);
     }
 
-    // --- 7. Contrast -------------------------------------------------------
-    let mut contrast = lint_contrast(&balanced.palette, Some(&balanced.syntax));
-    if pack.manifest.category != ThemeCategory::Terminal
-        || pack.tokens.markdown.is_some()
-        || pack.tokens.agent.is_some()
-    {
-        let agent_contrast =
-            lint_agent_contrast(&balanced.palette, &balanced.markdown, &balanced.agent);
-        contrast.checks.extend(agent_contrast.checks);
-    }
-    validation
-        .diagnostics
-        .extend(contrast.to_diagnostics().items);
-    validation.contrast = Some(contrast.clone());
+    let compute_job_count = jobs
+        .iter()
+        .filter(|j| matches!(j, ShaderJob::Glsl(..) | ShaderJob::Hlsl(..)))
+        .count();
 
-    if write_cache && validation.is_valid() {
-        if let Some(path) = cache_path.as_deref() {
-            write_validation_cache(
-                path,
-                scope,
-                &declared_profiles,
-                validated_profiles,
-                validation.file_count,
-                validation.total_bytes,
-                pack_diagnostics,
-                &validation.shader_reports,
-                Some(contrast),
-            );
+    enum ShaderJobResult {
+        Report(kiseki_shader::ShaderReport),
+        MissingGlsl(String),
+        MissingHlsl(String),
+    }
+
+    let (job_results, contrast) = if compute_job_count >= 2 {
+        std::thread::scope(|s| {
+            let contrast_handle = s.spawn(|| {
+                let mut contrast = lint_contrast(&balanced.palette, Some(&balanced.syntax));
+                if pack.manifest.category != ThemeCategory::Terminal
+                    || pack.tokens.markdown.is_some()
+                    || pack.tokens.agent.is_some()
+                {
+                    let agent_contrast =
+                        lint_agent_contrast(&balanced.palette, &balanced.markdown, &balanced.agent);
+                    contrast.checks.extend(agent_contrast.checks);
+                }
+                contrast
+            });
+            let handles: Vec<_> = jobs
+                .into_iter()
+                .map(|job| match job {
+                    ShaderJob::Glsl(theme, template) => Some(s.spawn(move || {
+                        ShaderJobResult::Report(kiseki_shader::validate_glsl(theme, template))
+                    })),
+                    ShaderJob::Hlsl(theme, template) => Some(s.spawn(move || {
+                        ShaderJobResult::Report(kiseki_shader::validate_hlsl(theme, template))
+                    })),
+                    ShaderJob::MissingGlsl(path) => {
+                        Some(s.spawn(move || ShaderJobResult::MissingGlsl(path)))
+                    }
+                    ShaderJob::MissingHlsl(path) => {
+                        Some(s.spawn(move || ShaderJobResult::MissingHlsl(path)))
+                    }
+                })
+                .collect();
+            let results: Vec<ShaderJobResult> = handles
+                .into_iter()
+                .map(|h| {
+                    h.unwrap()
+                        .join()
+                        .expect("shader validation thread panicked")
+                })
+                .collect();
+            let contrast = contrast_handle.join().expect("contrast thread panicked");
+            (results, contrast)
+        })
+    } else {
+        let results: Vec<ShaderJobResult> = jobs
+            .into_iter()
+            .map(|job| match job {
+                ShaderJob::Glsl(theme, template) => {
+                    ShaderJobResult::Report(kiseki_shader::validate_glsl(theme, template))
+                }
+                ShaderJob::Hlsl(theme, template) => {
+                    ShaderJobResult::Report(kiseki_shader::validate_hlsl(theme, template))
+                }
+                ShaderJob::MissingGlsl(path) => ShaderJobResult::MissingGlsl(path),
+                ShaderJob::MissingHlsl(path) => ShaderJobResult::MissingHlsl(path),
+            })
+            .collect();
+        let mut contrast = lint_contrast(&balanced.palette, Some(&balanced.syntax));
+        if pack.manifest.category != ThemeCategory::Terminal
+            || pack.tokens.markdown.is_some()
+            || pack.tokens.agent.is_some()
+        {
+            let agent_contrast =
+                lint_agent_contrast(&balanced.palette, &balanced.markdown, &balanced.agent);
+            contrast.checks.extend(agent_contrast.checks);
+        }
+        (results, contrast)
+    };
+
+    let mut seen_shader_diags: BTreeSet<(String, String)> = BTreeSet::new();
+    for result in job_results {
+        match result {
+            ShaderJobResult::Report(report) => {
+                for diag in &report.diagnostics {
+                    if seen_shader_diags.insert((diag.code.clone(), diag.message.clone())) {
+                        validation.diagnostics.push(diag.clone());
+                    }
+                }
+                validation.shader_reports.push(report);
+            }
+            ShaderJobResult::MissingGlsl(path) => {
+                validation.diagnostics.push(Diagnostic::error(
+                    "validation.shader.missing-glsl",
+                    format!("{path} is declared but missing"),
+                ));
+            }
+            ShaderJobResult::MissingHlsl(path) => {
+                validation.diagnostics.push(Diagnostic::error(
+                    "validation.shader.missing-hlsl",
+                    format!("{path} is declared but missing"),
+                ));
+            }
         }
     }
 
+    // --- 7. Contrast -------------------------------------------------------
+    validation
+        .diagnostics
+        .extend(contrast.to_diagnostics().items);
+    let contrast_for_cache = if write_cache && validation.is_valid() && cache_path.is_some() {
+        Some(contrast.clone())
+    } else {
+        None
+    };
+    validation.contrast = Some(contrast);
+
+    if let (Some(path), Some(pack_diags)) = (
+        cache_path
+            .as_deref()
+            .filter(|_| write_cache && validation.is_valid()),
+        pack_diagnostics,
+    ) {
+        write_validation_cache(
+            path,
+            scope,
+            &declared_profiles,
+            profiles,
+            validation.file_count,
+            validation.total_bytes,
+            pack_diags,
+            &validation.shader_reports,
+            contrast_for_cache,
+        );
+    }
+
     validation.pack = Some(pack);
+    let assets = LoadedPackAssets {
+        glsl,
+        hlsl,
+        logo: logo_text,
+    };
 
     Ok((validation, assets))
 }
 
+fn hex_encode_32(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        out.push(HEX[(b >> 4) as usize] as char);
+        out.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    out
+}
+
 fn read_validation_cache(path: &Path) -> Option<CachedValidation> {
-    let raw = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&raw).ok()
+    let raw = std::fs::read(path).ok()?;
+    serde_json::from_slice(&raw).ok()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -750,14 +992,16 @@ fn write_validation_cache(
 }
 
 fn is_allowed_image_path(relative: &str) -> bool {
-    let lower = relative.to_ascii_lowercase();
+    let Some((_, ext)) = relative.rsplit_once('.') else {
+        return false;
+    };
     security::ALLOWED_ASSET_EXTENSIONS
         .iter()
-        .any(|extension| lower.ends_with(&format!(".{extension}")))
+        .any(|extension| ext.eq_ignore_ascii_case(extension))
 }
 
 fn take_shader_asset(
-    shader_files: &BTreeMap<String, std::result::Result<String, String>>,
+    shader_files: &mut BTreeMap<String, std::result::Result<String, String>>,
     regular: &BTreeSet<String>,
     relative: Option<&str>,
     validation: &mut ThemeValidation,
@@ -766,8 +1010,8 @@ fn take_shader_asset(
     if security::validate_relative_path(relative).is_err() || !regular.contains(relative) {
         return None;
     }
-    match shader_files.get(relative)? {
-        Ok(text) => Some(text.clone()),
+    match shader_files.remove(relative)? {
+        Ok(text) => Some(text),
         Err(error) => {
             validation.diagnostics.push(Diagnostic::error(
                 "validation.asset.read",
@@ -801,6 +1045,57 @@ fn check_regular_file(path: &Path) -> Result<bool> {
     Ok(true)
 }
 
+/// Reads at most `limit` bytes from a path already verified regular by `collect_files`.
+fn read_bounded_known(path: &Path, known_size: u64, limit: usize) -> Result<Option<Vec<u8>>> {
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(KisekiError::io(path, error)),
+    };
+    let cap = (known_size as usize).min(limit) + 1;
+    let mut buffer = Vec::with_capacity(cap);
+    file.take(limit as u64 + 1)
+        .read_to_end(&mut buffer)
+        .map_err(|error| KisekiError::io(path, error))?;
+    if buffer.len() > limit {
+        return Err(KisekiError::security(format!(
+            "{} exceeds the {limit} byte limit",
+            path.display()
+        )));
+    }
+    Ok(Some(buffer))
+}
+
+/// Reads the header of an already-verified regular image file.
+///
+/// Reads up to `IMAGE_FAST_HEAD_BYTES` (4 KiB) first, which covers PNG IHDR
+/// (24 B), WebP (30 B), and standard JPEGs; only extends up to
+/// `MAX_IMAGE_HEADER_BYTES` (64 KiB) for JPEGs whose SOF sits past 4 KiB.
+fn read_image_head_known(path: &Path, known_size: u64) -> Result<Option<Vec<u8>>> {
+    let mut file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(KisekiError::io(path, error)),
+    };
+    let initial = (known_size as usize).min(IMAGE_FAST_HEAD_BYTES);
+    let mut buffer = Vec::with_capacity(initial);
+    file.by_ref()
+        .take(IMAGE_FAST_HEAD_BYTES as u64)
+        .read_to_end(&mut buffer)
+        .map_err(|error| KisekiError::io(path, error))?;
+    if buffer.len() == IMAGE_FAST_HEAD_BYTES
+        && known_size > IMAGE_FAST_HEAD_BYTES as u64
+        && buffer.starts_with(&[0xFF, 0xD8])
+        && jpeg_dimensions(&buffer).is_err()
+    {
+        let remaining = (MAX_IMAGE_HEADER_BYTES - IMAGE_FAST_HEAD_BYTES) as u64;
+        file.take(remaining)
+            .read_to_end(&mut buffer)
+            .map_err(|error| KisekiError::io(path, error))?;
+    }
+    Ok(Some(buffer))
+}
+
 /// Reads at most `limit` bytes, returning `None` when the file is absent.
 ///
 /// Exceeding the limit is an error rather than a truncated read.
@@ -823,23 +1118,6 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
             path.display()
         )));
     }
-    Ok(Some(buffer))
-}
-
-/// Reads the first `limit` bytes without failing on large files (image headers).
-fn read_head(path: &Path, limit: usize) -> Result<Option<Vec<u8>>> {
-    if !check_regular_file(path)? {
-        return Ok(None);
-    }
-    let file = match std::fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(KisekiError::io(path, error)),
-    };
-    let mut buffer = Vec::new();
-    file.take(limit as u64)
-        .read_to_end(&mut buffer)
-        .map_err(|error| KisekiError::io(path, error))?;
     Ok(Some(buffer))
 }
 
@@ -917,12 +1195,12 @@ fn check_image_headers_from_heads(
 
 /// The image format a pack-relative path's extension promises.
 fn expected_image_format(relative: &str) -> Option<ImageFormat> {
-    let lower = relative.to_ascii_lowercase();
-    if lower.ends_with(".png") {
+    let (_, ext) = relative.rsplit_once('.')?;
+    if ext.eq_ignore_ascii_case("png") {
         Some(ImageFormat::Png)
-    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+    } else if ext.eq_ignore_ascii_case("jpg") || ext.eq_ignore_ascii_case("jpeg") {
         Some(ImageFormat::Jpeg)
-    } else if lower.ends_with(".webp") {
+    } else if ext.eq_ignore_ascii_case("webp") {
         Some(ImageFormat::Webp)
     } else {
         None

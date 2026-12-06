@@ -4,7 +4,8 @@
 //! leaves enough information for `kiseki rollback <tx-id>` to reconstruct the
 //! previous state of every file the transaction intended to touch.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use kiseki_adapters::FileOperation;
@@ -106,13 +107,14 @@ pub struct JournalSummary {
 pub fn next_tx_id(platform: &dyn Platform, paths: &kiseki_platform::KisekiPaths) -> Result<String> {
     let now = platform.now_rfc3339();
     let stamp = compact_timestamp(&now);
+    let prefix = format!("{stamp}-tx");
     let existing = platform.list_dir(&paths.journal_dir())?;
     let count = existing
         .iter()
         .filter(|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| name.starts_with(&format!("{stamp}-tx")))
+                .is_some_and(|name| name.starts_with(prefix.as_str()))
         })
         .count();
     Ok(format!("{stamp}-tx{:04}", count + 1))
@@ -158,15 +160,41 @@ pub fn build_manifest(
 
     // Deduplicate targets while remembering which adapter planned them and
     // whether any operation writes outside `generated/`.
-    let mut targets = Vec::new();
+    let mut targets: Vec<(PathBuf, String, bool, &FileOperation)> = Vec::new();
+    let mut target_indices: HashMap<PathBuf, usize> = HashMap::new();
     for plan in plans {
         for operation in &plan.operations {
             let target = crate::resolve_target(paths, operation);
             let is_host = operation.is_host_write();
-            if let Some(existing) = targets.iter_mut().find(|(path, _, _, _)| path == &target) {
-                existing.2 |= is_host;
+            if let Some(&idx) = target_indices.get(&target) {
+                targets[idx].2 |= is_host;
             } else {
+                let idx = targets.len();
+                target_indices.insert(target.clone(), idx);
                 targets.push((target, plan.adapter.to_string(), is_host, operation));
+            }
+        }
+    }
+
+    // Batch-check existence of regenerable generated targets by listing each
+    // unique parent directory once instead of 45+ sequential `stat` syscalls.
+    let mut dir_cache: HashMap<PathBuf, HashSet<OsString>> = HashMap::new();
+    if context.durability != Durability::Full {
+        let mut unique_parents: BTreeSet<PathBuf> = BTreeSet::new();
+        for (target, _, is_host, _) in &targets {
+            if !*is_host {
+                if let Some(parent) = target.parent() {
+                    unique_parents.insert(parent.to_path_buf());
+                }
+            }
+        }
+        for parent in unique_parents {
+            if let Ok(children) = platform.list_dir(&parent) {
+                let names: HashSet<OsString> = children
+                    .into_iter()
+                    .filter_map(|p| p.file_name().map(|n| n.to_os_string()))
+                    .collect();
+                dir_cache.insert(parent, names);
             }
         }
     }
@@ -177,7 +205,7 @@ pub fn build_manifest(
     };
     let mut backups_dir_created = false;
     let mut wrote_backup = false;
-    let mut entries = Vec::new();
+    let mut entries = Vec::with_capacity(targets.len());
     for (index, (target, adapter, is_host, operation)) in targets.into_iter().enumerate() {
         let regenerable = !is_host;
         let apple_profile = match operation {
@@ -192,7 +220,15 @@ pub fn build_manifest(
             _ => None,
         };
         if apple_profile.is_some() || (regenerable && context.durability != Durability::Full) {
-            let existed = platform.exists(&target);
+            let existed = if regenerable && apple_profile.is_none() {
+                target
+                    .parent()
+                    .and_then(|parent| dir_cache.get(parent))
+                    .and_then(|names| target.file_name().map(|n| names.contains(n)))
+                    .unwrap_or_else(|| platform.exists(&target))
+            } else {
+                platform.exists(&target)
+            };
             entries.push(JournalEntry {
                 target,
                 adapter,
@@ -356,28 +392,61 @@ pub fn finalize_manifest_with_durability(
     targets: &[TargetResult],
     durability: Durability,
 ) -> Result<()> {
+    finalize_manifest_with_hashes(
+        platform,
+        paths,
+        manifest,
+        targets,
+        &HashMap::new(),
+        durability,
+    )
+}
+
+/// Like [`finalize_manifest_with_durability`], reusing already-computed
+/// `sha256_after` digests for targets written in this transaction instead of
+/// re-reading every generated file back from disk.
+pub(crate) fn finalize_manifest_with_hashes(
+    platform: &dyn Platform,
+    paths: &kiseki_platform::KisekiPaths,
+    manifest: &mut JournalManifest,
+    targets: &[TargetResult],
+    known_hashes: &HashMap<PathBuf, String>,
+    durability: Durability,
+) -> Result<()> {
+    let mut targets_by_path: HashMap<&Path, Vec<&TargetResult>> =
+        HashMap::with_capacity(targets.len());
+    for target in targets {
+        targets_by_path
+            .entry(target.target.as_path())
+            .or_default()
+            .push(target);
+    }
+
     for entry in &mut manifest.entries {
         if entry.iterm2_profile.is_none() && entry.apple_profile.is_none() {
-            entry.sha256_after = platform
-                .read_bytes(&entry.target)
-                .ok()
-                .flatten()
-                .as_deref()
-                .map(sha256_hex);
+            if let Some(hash) = known_hashes.get(&entry.target) {
+                entry.sha256_after = Some(hash.clone());
+            } else {
+                entry.sha256_after = platform
+                    .read_bytes(&entry.target)
+                    .ok()
+                    .flatten()
+                    .as_deref()
+                    .map(sha256_hex);
+            }
         }
-        for target in targets
-            .iter()
-            .filter(|target| target.target == entry.target)
-        {
-            entry.notes.push(format!(
-                "{}: {}",
-                target.status.as_str(),
-                target.notes.join(", ")
-            ));
-            if target.status == TargetStatus::RenderOnly {
-                entry
-                    .notes
-                    .push("host write skipped (render-only)".to_string());
+        if let Some(matched) = targets_by_path.get(entry.target.as_path()) {
+            for target in matched {
+                entry.notes.push(format!(
+                    "{}: {}",
+                    target.status.as_str(),
+                    target.notes.join(", ")
+                ));
+                if target.status == TargetStatus::RenderOnly {
+                    entry
+                        .notes
+                        .push("host write skipped (render-only)".to_string());
+                }
             }
         }
     }

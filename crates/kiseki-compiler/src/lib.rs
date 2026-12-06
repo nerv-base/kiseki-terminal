@@ -349,59 +349,120 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
     }
 
     // --- shaders ---------------------------------------------------------
+    let generated_dir = options.config_dir.join("generated");
     let mut glsl_artifact: Option<PathBuf> = None;
     let mut hlsl_artifact: Option<PathBuf> = None;
     if theme.shader_enabled {
-        if theme.glsl_path().is_some() {
-            let template = input.glsl_template.ok_or_else(|| {
+        let glsl_template = if theme.glsl_path().is_some() {
+            Some(input.glsl_template.ok_or_else(|| {
                 KisekiError::compiler(format!(
                     "theme '{}' declares {} but no GLSL template was loaded",
                     theme.id,
                     theme.glsl_path().unwrap_or_default()
                 ))
-            })?;
-            if !options.skip_shader_validation {
-                let report = kiseki_shader::validate_glsl(theme, template);
-                if report.has_fatal() {
-                    return Err(KisekiError::shader(format!(
-                        "GLSL template rejected at {}: {}",
-                        theme.profile,
-                        summarize(&report.diagnostics)
-                    )));
-                }
-            }
-            let program =
-                kiseki_shader::compile_glsl_for_origin(theme, template, options.glsl_y_origin);
-            artifacts.insert(artifact::names::SHADER_GLSL, program.source)?;
-            glsl_artifact = Some(join_relative(
-                &options.config_dir.join("generated"),
-                artifact::names::SHADER_GLSL,
-            ));
-        }
-        if theme.hlsl_path().is_some() {
-            let template = input.hlsl_template.ok_or_else(|| {
+            })?)
+        } else {
+            None
+        };
+        let hlsl_template = if theme.hlsl_path().is_some() {
+            Some(input.hlsl_template.ok_or_else(|| {
                 KisekiError::compiler(format!(
                     "theme '{}' declares {} but no HLSL template was loaded",
                     theme.id,
                     theme.hlsl_path().unwrap_or_default()
                 ))
-            })?;
-            if !options.skip_shader_validation {
-                let report = kiseki_shader::validate_hlsl(theme, template);
-                if report.has_fatal() {
+            })?)
+        } else {
+            None
+        };
+
+        let (glsl_source, hlsl_source) = match (glsl_template, hlsl_template) {
+            (Some(glsl_tpl), Some(hlsl_tpl)) if !options.skip_shader_validation => {
+                let (glsl_res, hlsl_res) = std::thread::scope(|s| {
+                    let g = s.spawn(|| {
+                        kiseki_shader::validate_and_compile_glsl(
+                            theme,
+                            glsl_tpl,
+                            options.glsl_y_origin,
+                        )
+                    });
+                    let h = kiseki_shader::validate_and_compile_hlsl(theme, hlsl_tpl);
+                    (g.join().expect("GLSL validation thread panicked"), h)
+                });
+                if glsl_res.0.has_fatal() {
+                    return Err(KisekiError::shader(format!(
+                        "GLSL template rejected at {}: {}",
+                        theme.profile,
+                        summarize(&glsl_res.0.diagnostics)
+                    )));
+                }
+                if hlsl_res.0.has_fatal() {
                     return Err(KisekiError::shader(format!(
                         "HLSL template rejected at {}: {}",
                         theme.profile,
-                        summarize(&report.diagnostics)
+                        summarize(&hlsl_res.0.diagnostics)
                     )));
                 }
+                (Some(glsl_res.1.source), Some(hlsl_res.1.source))
             }
-            let program = kiseki_shader::compile_hlsl_for(theme, template);
-            artifacts.insert(artifact::names::SHADER_HLSL, program.source)?;
-            hlsl_artifact = Some(join_relative(
-                &options.config_dir.join("generated"),
-                artifact::names::SHADER_HLSL,
-            ));
+            (glsl_opt, hlsl_opt) => {
+                let g = if let Some(template) = glsl_opt {
+                    if !options.skip_shader_validation {
+                        let (report, program) = kiseki_shader::validate_and_compile_glsl(
+                            theme,
+                            template,
+                            options.glsl_y_origin,
+                        );
+                        if report.has_fatal() {
+                            return Err(KisekiError::shader(format!(
+                                "GLSL template rejected at {}: {}",
+                                theme.profile,
+                                summarize(&report.diagnostics)
+                            )));
+                        }
+                        Some(program.source)
+                    } else {
+                        Some(
+                            kiseki_shader::compile_glsl_for_origin(
+                                theme,
+                                template,
+                                options.glsl_y_origin,
+                            )
+                            .source,
+                        )
+                    }
+                } else {
+                    None
+                };
+                let h = if let Some(template) = hlsl_opt {
+                    if !options.skip_shader_validation {
+                        let (report, program) =
+                            kiseki_shader::validate_and_compile_hlsl(theme, template);
+                        if report.has_fatal() {
+                            return Err(KisekiError::shader(format!(
+                                "HLSL template rejected at {}: {}",
+                                theme.profile,
+                                summarize(&report.diagnostics)
+                            )));
+                        }
+                        Some(program.source)
+                    } else {
+                        Some(kiseki_shader::compile_hlsl_for(theme, template).source)
+                    }
+                } else {
+                    None
+                };
+                (g, h)
+            }
+        };
+
+        if let Some(source) = glsl_source {
+            artifacts.insert_known(artifact::names::SHADER_GLSL, source);
+            glsl_artifact = Some(join_relative(&generated_dir, artifact::names::SHADER_GLSL));
+        }
+        if let Some(source) = hlsl_source {
+            artifacts.insert_known(artifact::names::SHADER_HLSL, source);
+            hlsl_artifact = Some(join_relative(&generated_dir, artifact::names::SHADER_HLSL));
         }
     } else {
         diagnostics.push(Diagnostic::info(
@@ -409,6 +470,9 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
             format!("profile {} mounts no dynamic shader", theme.profile),
         ));
     }
+
+    let agent_theme = input.agent_theme.unwrap_or(theme);
+    let same_agent_theme = std::ptr::eq(agent_theme, theme);
 
     // --- terminal configs ------------------------------------------------
     let ghostty = ghostty::render_with_scale(
@@ -419,7 +483,10 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         options.macos_font_scale,
     )?;
     diagnostics.extend(ghostty::lint(&ghostty));
-    artifacts.insert(artifact::names::GHOSTTY_CONF, ghostty)?;
+    if same_agent_theme {
+        artifacts.insert_known(artifact::names::AGENTS_GHOSTTY_CONF, ghostty.clone());
+    }
+    artifacts.insert_known(artifact::names::GHOSTTY_CONF, ghostty);
 
     let kitty = kitty::render_with_scale(
         theme,
@@ -428,7 +495,10 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         options.macos_font_scale,
     )?;
     diagnostics.extend(kitty::lint(&kitty));
-    artifacts.insert(artifact::names::KITTY_CONF, kitty)?;
+    if same_agent_theme {
+        artifacts.insert_known(artifact::names::AGENTS_KITTY_CONF, kitty.clone());
+    }
+    artifacts.insert_known(artifact::names::KITTY_CONF, kitty);
 
     let wezterm = wezterm::render(
         theme,
@@ -437,7 +507,10 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         options.macos_font_scale,
     );
     diagnostics.extend(wezterm::lint(&wezterm));
-    artifacts.insert(artifact::names::WEZTERM_LUA, wezterm)?;
+    if same_agent_theme {
+        artifacts.insert_known(artifact::names::AGENTS_WEZTERM_LUA, wezterm.clone());
+    }
+    artifacts.insert_known(artifact::names::WEZTERM_LUA, wezterm);
 
     let iterm2 = iterm2::render(
         theme,
@@ -446,16 +519,19 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         options.macos_font_scale,
         None,
     )?;
-    diagnostics.extend(iterm2::lint(&iterm2));
-    artifacts.insert(artifact::names::ITERM2_DYNAMIC_PROFILE, iterm2)?;
+    if same_agent_theme {
+        artifacts.insert_known(artifact::names::AGENTS_ITERM2_VISUAL_JSON, iterm2.clone());
+    }
+    artifacts.insert_known(artifact::names::ITERM2_DYNAMIC_PROFILE, iterm2);
 
     let alacritty = alacritty::render(theme, &families, options.macos_font_scale);
-    diagnostics.extend(alacritty::lint(&alacritty));
-    artifacts.insert(artifact::names::ALACRITTY_TOML, alacritty)?;
+    if same_agent_theme {
+        artifacts.insert_known(artifact::names::AGENTS_ALACRITTY_TOML, alacritty.clone());
+    }
+    artifacts.insert_known(artifact::names::ALACRITTY_TOML, alacritty);
 
     let apple_terminal = apple_terminal::render(theme, &families, options.macos_font_scale)?;
-    diagnostics.extend(apple_terminal::lint(&apple_terminal));
-    artifacts.insert(artifact::names::APPLE_TERMINAL_VISUAL, apple_terminal)?;
+    artifacts.insert_known(artifact::names::APPLE_TERMINAL_VISUAL, apple_terminal);
 
     let payload = windows_terminal::build(
         theme,
@@ -464,11 +540,12 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         hlsl_artifact.as_deref(),
     );
     diagnostics.extend(payload.lint());
-    artifacts.insert(
-        artifact::names::WT_VISUAL,
-        serde_json::to_string_pretty(&payload)
-            .map_err(|error| KisekiError::Json(error.to_string()))?,
-    )?;
+    let wt_visual_json = serde_json::to_string_pretty(&payload)
+        .map_err(|error| KisekiError::Json(error.to_string()))?;
+    if same_agent_theme {
+        artifacts.insert_known(artifact::names::AGENTS_WT_VISUAL, wt_visual_json.clone());
+    }
+    artifacts.insert_known(artifact::names::WT_VISUAL, wt_visual_json);
 
     // --- shell environments ---------------------------------------------
     let switch_targets: &[String] = if options.agent_auto_switch {
@@ -484,7 +561,7 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         switch_targets,
     );
     diagnostics.extend(shell::lint_shell_artifacts(&zsh));
-    artifacts.insert(artifact::names::ENV_ZSH, zsh)?;
+    artifacts.insert_known(artifact::names::ENV_ZSH, zsh);
 
     let bash = shell::env_bash_with_agent_switch(
         theme,
@@ -494,7 +571,7 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         switch_targets,
     );
     diagnostics.extend(shell::lint_shell_artifacts(&bash));
-    artifacts.insert(artifact::names::ENV_BASH, bash)?;
+    artifacts.insert_known(artifact::names::ENV_BASH, bash);
 
     let fish = shell::env_fish_with_agent_switch(
         theme,
@@ -504,7 +581,7 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         switch_targets,
     );
     diagnostics.extend(shell::lint_shell_artifacts(&fish));
-    artifacts.insert(artifact::names::ENV_FISH, fish)?;
+    artifacts.insert_known(artifact::names::ENV_FISH, fish);
 
     let default_vendor_bin = options.config_dir.join("vendor/bin");
     let vendor_bin = options
@@ -520,7 +597,7 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         switch_targets,
     );
     diagnostics.extend(shell::lint_shell_artifacts(&ps1));
-    artifacts.insert(artifact::names::ENV_PS1, ps1)?;
+    artifacts.insert_known(artifact::names::ENV_PS1, ps1);
 
     // --- prompt ----------------------------------------------------------
     match options.prompt_policy {
@@ -540,218 +617,268 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
 
     // --- fastfetch -------------------------------------------------------
     let fastfetch = fastfetch::render(theme, logo_path.as_deref());
-    artifacts.insert(artifact::names::FASTFETCH, fastfetch)?;
+    artifacts.insert_known(artifact::names::FASTFETCH, fastfetch);
 
     // --- Tier 2 ecosystem artefacts --------------------------------------
-    artifacts.insert(artifact::names::NVIM_LUA, tier2::render_neovim(theme))?;
-    artifacts.insert(artifact::names::VIM_VIM, tier2::render_vim(theme))?;
-    artifacts.insert(artifact::names::HELIX_TOML, tier2::render_helix(theme))?;
-    artifacts.insert(artifact::names::TMUX_CONF, tier2::render_tmux(theme))?;
-    artifacts.insert(artifact::names::ZELLIJ_KDL, tier2::render_zellij(theme))?;
-    artifacts.insert(
+    artifacts.insert_known(artifact::names::NVIM_LUA, tier2::render_neovim(theme));
+    artifacts.insert_known(artifact::names::VIM_VIM, tier2::render_vim(theme));
+    artifacts.insert_known(artifact::names::HELIX_TOML, tier2::render_helix(theme));
+    artifacts.insert_known(artifact::names::TMUX_CONF, tier2::render_tmux(theme));
+    artifacts.insert_known(artifact::names::ZELLIJ_KDL, tier2::render_zellij(theme));
+    artifacts.insert_known(
         artifact::names::BAT_TMTHEME,
         tier2::render_bat_tmtheme(theme),
-    )?;
-    artifacts.insert(artifact::names::DELTA_GITCONFIG, tier2::render_delta(theme))?;
-    artifacts.insert(artifact::names::LAZYGIT_YML, tier2::render_lazygit(theme))?;
-    artifacts.insert(artifact::names::BTOP_THEME, tier2::render_btop(theme))?;
+    );
+    artifacts.insert_known(artifact::names::DELTA_GITCONFIG, tier2::render_delta(theme));
+    artifacts.insert_known(artifact::names::LAZYGIT_YML, tier2::render_lazygit(theme));
+    artifacts.insert_known(artifact::names::BTOP_THEME, tier2::render_btop(theme));
 
     // --- Coding Agent TUI artefacts (RFC-0007 §7) ------------------------
-    let agent_theme = input.agent_theme.unwrap_or(theme);
-    let same_agent_theme = std::ptr::eq(agent_theme, theme);
     let agent_logo = if same_agent_theme {
         input.logo_text
     } else {
         input.agent_logo_text
     };
     let opencode_json = tier2::render_opencode(agent_theme);
-    artifacts.insert(artifact::names::OPENCODE_JSON, opencode_json.clone())?;
-    artifacts.insert(artifact::names::AGENTS_OPENCODE_JSON, opencode_json)?;
-    artifacts.insert(
+    artifacts.insert_known(artifact::names::OPENCODE_JSON, opencode_json.clone());
+    artifacts.insert_known(artifact::names::AGENTS_OPENCODE_JSON, opencode_json);
+    artifacts.insert_known(
         artifact::names::AGENTS_CLAUDE_CODE_JSON,
         tier2::render_claude_code(agent_theme),
-    )?;
-    artifacts.insert(
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_CODEX_TMTHEME,
         tier2::render_codex_tmtheme(agent_theme),
-    )?;
-    artifacts.insert(
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_PI_JSON,
         tier2::render_pi(agent_theme),
-    )?;
-    artifacts.insert(
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_PI_HUD_JSON,
         tier2::render_pi_hud_json(agent_theme, agent_logo),
-    )?;
-    artifacts.insert(
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_PI_HUD_TS,
         tier2::render_pi_hud_extension(&options.config_dir),
-    )?;
-    artifacts.insert(
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_GEMINI_CLI_JSON,
         tier2::render_gemini_cli(agent_theme),
-    )?;
-    artifacts.insert(
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_QWEN_CODE_JSON,
         tier2::render_qwen_code(agent_theme),
-    )?;
-    artifacts.insert(
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_QODER_JSON,
         tier2::render_qoder(agent_theme),
-    )?;
-    artifacts.insert(
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_CRUSH_JSON,
         tier2::render_crush(agent_theme),
-    )?;
-    artifacts.insert(
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_KIMI_JSON,
         tier2::render_kimi(agent_theme),
-    )?;
-    artifacts.insert(
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_MINIMAX_CODE_JSON,
         tier2::render_minimax_code(agent_theme),
-    )?;
-    artifacts.insert(
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_STEPCODE_JSON,
         tier2::render_stepcode(agent_theme),
-    )?;
+    );
 
     // --- Coding Agent visual & side-by-side profile artefacts (RFC-0007 §5.3) ---
-    let agent_families = if same_agent_theme {
-        families.clone()
-    } else {
-        options.effective_agent_families(agent_theme)
-    };
-    let agent_wallpaper = if same_agent_theme {
-        wallpaper.clone()
-    } else {
-        agent_theme
-            .wallpaper_path()
-            .map(|path| join_relative(options.agent_atmosphere_root(), path))
-    };
-    let mut agent_glsl: Option<PathBuf> = None;
-    let mut agent_hlsl: Option<PathBuf> = None;
     if same_agent_theme {
-        agent_glsl = glsl_artifact.clone();
-        agent_hlsl = hlsl_artifact.clone();
-    } else if agent_theme.shader_enabled {
-        if agent_theme.glsl_path().is_some() {
-            if let Some(template) = input.agent_glsl_template {
-                if !options.skip_shader_validation {
-                    let report = kiseki_shader::validate_glsl(agent_theme, template);
-                    if report.has_fatal() {
+        let wt_agent_payload = windows_terminal::build_agent_profile_from(payload, agent_theme);
+        artifacts.insert_known(
+            artifact::names::AGENTS_WT_PROFILE_JSON,
+            serde_json::to_string_pretty(&wt_agent_payload)
+                .map_err(|error| KisekiError::Json(error.to_string()))?,
+        );
+        let iterm2_agent = iterm2::render_agent_profile(
+            agent_theme,
+            &families,
+            wallpaper.as_deref(),
+            options.macos_font_scale,
+            None,
+        )?;
+        artifacts.insert_known(artifact::names::AGENTS_ITERM2_PROFILE_JSON, iterm2_agent);
+    } else {
+        let agent_families = options.effective_agent_families(agent_theme);
+        let agent_wallpaper = agent_theme
+            .wallpaper_path()
+            .map(|path| join_relative(options.agent_atmosphere_root(), path));
+        let mut agent_glsl: Option<PathBuf> = None;
+        let mut agent_hlsl: Option<PathBuf> = None;
+        if agent_theme.shader_enabled {
+            let ag_glsl_tpl = agent_theme.glsl_path().and(input.agent_glsl_template);
+            let ag_hlsl_tpl = agent_theme.hlsl_path().and(input.agent_hlsl_template);
+            let (ag_g, ag_h) = match (ag_glsl_tpl, ag_hlsl_tpl) {
+                (Some(gt), Some(ht)) if !options.skip_shader_validation => {
+                    let (gr, hr) = std::thread::scope(|s| {
+                        let g = s.spawn(|| {
+                            kiseki_shader::validate_and_compile_glsl(
+                                agent_theme,
+                                gt,
+                                options.glsl_y_origin,
+                            )
+                        });
+                        let h = kiseki_shader::validate_and_compile_hlsl(agent_theme, ht);
+                        (g.join().expect("Agent GLSL validation thread panicked"), h)
+                    });
+                    if gr.0.has_fatal() {
                         return Err(KisekiError::shader(format!(
                             "Agent GLSL template rejected at {}: {}",
                             agent_theme.profile,
-                            summarize(&report.diagnostics)
+                            summarize(&gr.0.diagnostics)
                         )));
                     }
-                }
-                let program = kiseki_shader::compile_glsl_for_origin(
-                    agent_theme,
-                    template,
-                    options.glsl_y_origin,
-                );
-                artifacts.insert(artifact::names::AGENTS_SHADER_GLSL, program.source)?;
-                agent_glsl = Some(join_relative(
-                    &options.config_dir.join("generated"),
-                    artifact::names::AGENTS_SHADER_GLSL,
-                ));
-            }
-        }
-        if agent_theme.hlsl_path().is_some() {
-            if let Some(template) = input.agent_hlsl_template {
-                if !options.skip_shader_validation {
-                    let report = kiseki_shader::validate_hlsl(agent_theme, template);
-                    if report.has_fatal() {
+                    if hr.0.has_fatal() {
                         return Err(KisekiError::shader(format!(
                             "Agent HLSL template rejected at {}: {}",
                             agent_theme.profile,
-                            summarize(&report.diagnostics)
+                            summarize(&hr.0.diagnostics)
                         )));
                     }
+                    (Some(gr.1.source), Some(hr.1.source))
                 }
-                let program = kiseki_shader::compile_hlsl_for(agent_theme, template);
-                artifacts.insert(artifact::names::AGENTS_SHADER_HLSL, program.source)?;
+                (g_opt, h_opt) => {
+                    let g = if let Some(template) = g_opt {
+                        if !options.skip_shader_validation {
+                            let (report, program) = kiseki_shader::validate_and_compile_glsl(
+                                agent_theme,
+                                template,
+                                options.glsl_y_origin,
+                            );
+                            if report.has_fatal() {
+                                return Err(KisekiError::shader(format!(
+                                    "Agent GLSL template rejected at {}: {}",
+                                    agent_theme.profile,
+                                    summarize(&report.diagnostics)
+                                )));
+                            }
+                            Some(program.source)
+                        } else {
+                            Some(
+                                kiseki_shader::compile_glsl_for_origin(
+                                    agent_theme,
+                                    template,
+                                    options.glsl_y_origin,
+                                )
+                                .source,
+                            )
+                        }
+                    } else {
+                        None
+                    };
+                    let h = if let Some(template) = h_opt {
+                        if !options.skip_shader_validation {
+                            let (report, program) =
+                                kiseki_shader::validate_and_compile_hlsl(agent_theme, template);
+                            if report.has_fatal() {
+                                return Err(KisekiError::shader(format!(
+                                    "Agent HLSL template rejected at {}: {}",
+                                    agent_theme.profile,
+                                    summarize(&report.diagnostics)
+                                )));
+                            }
+                            Some(program.source)
+                        } else {
+                            Some(kiseki_shader::compile_hlsl_for(agent_theme, template).source)
+                        }
+                    } else {
+                        None
+                    };
+                    (g, h)
+                }
+            };
+            if let Some(source) = ag_g {
+                artifacts.insert_known(artifact::names::AGENTS_SHADER_GLSL, source);
+                agent_glsl = Some(join_relative(
+                    &generated_dir,
+                    artifact::names::AGENTS_SHADER_GLSL,
+                ));
+            }
+            if let Some(source) = ag_h {
+                artifacts.insert_known(artifact::names::AGENTS_SHADER_HLSL, source);
                 agent_hlsl = Some(join_relative(
-                    &options.config_dir.join("generated"),
+                    &generated_dir,
                     artifact::names::AGENTS_SHADER_HLSL,
                 ));
             }
         }
+        let ghostty_agent = ghostty::render_with_scale(
+            agent_theme,
+            &agent_families,
+            agent_wallpaper.as_deref(),
+            agent_glsl.as_deref(),
+            options.macos_font_scale,
+        )?;
+        diagnostics.extend(ghostty::lint(&ghostty_agent));
+        artifacts.insert_known(artifact::names::AGENTS_GHOSTTY_CONF, ghostty_agent);
+
+        let alacritty_agent =
+            alacritty::render(agent_theme, &agent_families, options.macos_font_scale);
+        artifacts.insert_known(artifact::names::AGENTS_ALACRITTY_TOML, alacritty_agent);
+
+        let iterm2_agent_visual = iterm2::render(
+            agent_theme,
+            &agent_families,
+            agent_wallpaper.as_deref(),
+            options.macos_font_scale,
+            None,
+        )?;
+        artifacts.insert_known(
+            artifact::names::AGENTS_ITERM2_VISUAL_JSON,
+            iterm2_agent_visual,
+        );
+
+        let wt_agent_visual = windows_terminal::build(
+            agent_theme,
+            &agent_families,
+            agent_wallpaper.as_deref(),
+            agent_hlsl.as_deref(),
+        );
+        diagnostics.extend(wt_agent_visual.lint());
+        artifacts.insert_known(
+            artifact::names::AGENTS_WT_VISUAL,
+            serde_json::to_string_pretty(&wt_agent_visual)
+                .map_err(|error| KisekiError::Json(error.to_string()))?,
+        );
+        let wt_agent_payload =
+            windows_terminal::build_agent_profile_from(wt_agent_visual, agent_theme);
+        artifacts.insert_known(
+            artifact::names::AGENTS_WT_PROFILE_JSON,
+            serde_json::to_string_pretty(&wt_agent_payload)
+                .map_err(|error| KisekiError::Json(error.to_string()))?,
+        );
+        let iterm2_agent = iterm2::render_agent_profile(
+            agent_theme,
+            &agent_families,
+            agent_wallpaper.as_deref(),
+            options.macos_font_scale,
+            None,
+        )?;
+        artifacts.insert_known(artifact::names::AGENTS_ITERM2_PROFILE_JSON, iterm2_agent);
+        let wezterm_agent = wezterm::render(
+            agent_theme,
+            &agent_families,
+            agent_wallpaper.as_deref(),
+            options.macos_font_scale,
+        );
+        artifacts.insert_known(artifact::names::AGENTS_WEZTERM_LUA, wezterm_agent);
+        let kitty_agent = kitty::render_with_scale(
+            agent_theme,
+            &agent_families,
+            agent_wallpaper.as_deref(),
+            options.macos_font_scale,
+        )?;
+        artifacts.insert_known(artifact::names::AGENTS_KITTY_CONF, kitty_agent);
     }
-    let ghostty_agent = ghostty::render_with_scale(
-        agent_theme,
-        &agent_families,
-        agent_wallpaper.as_deref(),
-        agent_glsl.as_deref(),
-        options.macos_font_scale,
-    )?;
-    diagnostics.extend(ghostty::lint(&ghostty_agent));
-    artifacts.insert(artifact::names::AGENTS_GHOSTTY_CONF, ghostty_agent)?;
-
-    let alacritty_agent = alacritty::render(agent_theme, &agent_families, options.macos_font_scale);
-    diagnostics.extend(alacritty::lint(&alacritty_agent));
-    artifacts.insert(artifact::names::AGENTS_ALACRITTY_TOML, alacritty_agent)?;
-
-    let iterm2_agent_visual = iterm2::render(
-        agent_theme,
-        &agent_families,
-        agent_wallpaper.as_deref(),
-        options.macos_font_scale,
-        None,
-    )?;
-    diagnostics.extend(iterm2::lint(&iterm2_agent_visual));
-    artifacts.insert(
-        artifact::names::AGENTS_ITERM2_VISUAL_JSON,
-        iterm2_agent_visual,
-    )?;
-
-    let wt_agent_visual = windows_terminal::build(
-        agent_theme,
-        &agent_families,
-        agent_wallpaper.as_deref(),
-        agent_hlsl.as_deref(),
-    );
-    diagnostics.extend(wt_agent_visual.lint());
-    artifacts.insert(
-        artifact::names::AGENTS_WT_VISUAL,
-        serde_json::to_string_pretty(&wt_agent_visual)
-            .map_err(|error| KisekiError::Json(error.to_string()))?,
-    )?;
-    let wt_agent_payload = windows_terminal::build_agent_profile(
-        agent_theme,
-        &agent_families,
-        agent_wallpaper.as_deref(),
-        agent_hlsl.as_deref(),
-    );
-    artifacts.insert(
-        artifact::names::AGENTS_WT_PROFILE_JSON,
-        serde_json::to_string_pretty(&wt_agent_payload)
-            .map_err(|error| KisekiError::Json(error.to_string()))?,
-    )?;
-    let iterm2_agent = iterm2::render_agent_profile(
-        agent_theme,
-        &agent_families,
-        agent_wallpaper.as_deref(),
-        options.macos_font_scale,
-        None,
-    )?;
-    artifacts.insert(artifact::names::AGENTS_ITERM2_PROFILE_JSON, iterm2_agent)?;
-    let wezterm_agent = wezterm::render(
-        agent_theme,
-        &agent_families,
-        agent_wallpaper.as_deref(),
-        options.macos_font_scale,
-    );
-    artifacts.insert(artifact::names::AGENTS_WEZTERM_LUA, wezterm_agent)?;
-    let kitty_agent = kitty::render_with_scale(
-        agent_theme,
-        &agent_families,
-        agent_wallpaper.as_deref(),
-        options.macos_font_scale,
-    )?;
-    artifacts.insert(artifact::names::AGENTS_KITTY_CONF, kitty_agent)?;
 
     Ok(CompileOutput {
         artifacts,

@@ -106,10 +106,43 @@ impl AdapterRegistry {
         platform: &dyn Platform,
         options: &PlanOptions,
     ) -> Vec<(String, Result<DetectionReport>)> {
-        self.iter()
+        let selected: Vec<&dyn Adapter> = self
+            .iter()
             .filter(|adapter| options.allows(adapter.id()))
-            .map(|adapter| (adapter.id().to_string(), adapter.detect(env, platform)))
-            .collect()
+            .collect();
+        if selected.len() < 4 {
+            return selected
+                .into_iter()
+                .map(|adapter| (adapter.id().to_string(), adapter.detect(env, platform)))
+                .collect();
+        }
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get().min(8))
+            .unwrap_or(1)
+            .min(selected.len());
+        if workers < 2 {
+            return selected
+                .into_iter()
+                .map(|adapter| (adapter.id().to_string(), adapter.detect(env, platform)))
+                .collect();
+        }
+        let chunk_size = selected.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            let mut handles = Vec::with_capacity(workers);
+            for chunk in selected.chunks(chunk_size) {
+                handles.push(scope.spawn(move || {
+                    chunk
+                        .iter()
+                        .map(|adapter| (adapter.id().to_string(), adapter.detect(env, platform)))
+                        .collect::<Vec<_>>()
+                }));
+            }
+            let mut out = Vec::with_capacity(selected.len());
+            for handle in handles {
+                out.extend(handle.join().expect("adapter detection thread panicked"));
+            }
+            out
+        })
     }
 }
 

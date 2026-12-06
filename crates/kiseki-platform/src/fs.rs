@@ -120,7 +120,7 @@ pub fn inspect_path(path: &Path) -> PathKind {
         }
     } else if metadata.permissions().readonly()
         || is_protected_prefix(path)
-        || !target_is_writable(path)
+        || !regular_file_is_writable(path, &metadata)
     {
         PathKind::ReadOnlyFile
     } else {
@@ -148,41 +148,72 @@ pub fn resolve_symlink(path: &Path) -> PathBuf {
 /// included so a hostile theme cannot trick the engine into writing into
 /// `/System`, `/usr`, or Windows system directories.
 pub fn is_protected_prefix(path: &Path) -> bool {
-    const UNIX_PREFIXES: &[&str] = &[
-        "/nix/store",
-        "/System",
-        "/usr",
-        "/bin",
-        "/sbin",
-        "/etc",
-        "/Library",
+    const UNIX_PREFIXES: &[&[u8]] = &[
+        b"/nix/store",
+        b"/System",
+        b"/usr",
+        b"/bin",
+        b"/sbin",
+        b"/etc",
+        b"/Library",
     ];
-    const WIN_SUFFIXES: &[&str] = &[
-        "windows",
-        "program files",
-        "program files (x86)",
-        "programdata/microsoft",
+    const WIN_SUFFIXES: &[&[u8]] = &[
+        b"windows",
+        b"program files",
+        b"program files (x86)",
+        b"programdata/microsoft",
     ];
     let raw = path.to_string_lossy();
     let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
-    if UNIX_PREFIXES
-        .iter()
-        .any(|prefix| stripped == *prefix || stripped.starts_with(&format!("{prefix}/")))
-    {
-        return true;
+    let bytes = stripped.as_bytes();
+    if bytes.first() == Some(&b'/') {
+        for &prefix in UNIX_PREFIXES {
+            if bytes.len() >= prefix.len()
+                && &bytes[..prefix.len()] == prefix
+                && (bytes.len() == prefix.len() || bytes[prefix.len()] == b'/')
+            {
+                return true;
+            }
+        }
+        return false;
     }
-    let normalized = stripped.replace('\\', "/").to_ascii_lowercase();
-    let bytes = normalized.as_bytes();
-    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
-        let rest = &normalized[3..];
-        if WIN_SUFFIXES
-            .iter()
-            .any(|suffix| rest == *suffix || rest.starts_with(&format!("{suffix}/")))
-        {
-            return true;
+    if bytes.len() >= 3
+        && bytes[0].is_ascii_alphabetic()
+        && bytes[1] == b':'
+        && (bytes[2] == b'\\' || bytes[2] == b'/')
+    {
+        let rest = &bytes[3..];
+        for &suffix in WIN_SUFFIXES {
+            if rest.len() >= suffix.len()
+                && rest[..suffix.len()]
+                    .iter()
+                    .zip(suffix.iter())
+                    .all(|(&a, &b)| {
+                        let norm_a = if a == b'\\' {
+                            b'/'
+                        } else {
+                            a.to_ascii_lowercase()
+                        };
+                        norm_a == b
+                    })
+                && (rest.len() == suffix.len()
+                    || rest[suffix.len()] == b'\\'
+                    || rest[suffix.len()] == b'/')
+            {
+                return true;
+            }
         }
     }
     false
+}
+
+fn regular_file_is_writable(path: &Path, metadata: &fs::Metadata) -> bool {
+    if metadata.is_dir() {
+        return tempfile::NamedTempFile::new_in(path).is_ok();
+    }
+    // Opening for write without truncation proves the effective UID/ACL may
+    // write the file; it has no visible side effect.
+    fs::OpenOptions::new().write(true).open(path).is_ok()
 }
 
 fn target_is_writable(path: &Path) -> bool {
@@ -194,13 +225,7 @@ fn target_is_writable(path: &Path) -> bool {
             if metadata.permissions().readonly() {
                 return false;
             }
-            if metadata.is_dir() {
-                // A directory is writable when we can create a probe file in it.
-                return tempfile::NamedTempFile::new_in(path).is_ok();
-            }
-            // Opening for write without truncation proves the effective UID may
-            // write the file; it has no visible side effect.
-            fs::OpenOptions::new().write(true).open(path).is_ok()
+            regular_file_is_writable(path, &metadata)
         }
         Err(_) => {
             // Missing file: writability is a property of the parent directory.
@@ -255,10 +280,14 @@ pub fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
 /// Atomically replaces `path` with `contents` under the requested [`SyncMode`].
 pub fn atomic_write_with_sync(path: &Path, contents: &[u8], sync: SyncMode) -> Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent).map_err(|error| KisekiError::io(parent, error))?;
-
-    let mut temp =
-        tempfile::NamedTempFile::new_in(parent).map_err(|error| KisekiError::io(parent, error))?;
+    let mut temp = match tempfile::NamedTempFile::new_in(parent) {
+        Ok(temp) => temp,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            fs::create_dir_all(parent).map_err(|err| KisekiError::io(parent, err))?;
+            tempfile::NamedTempFile::new_in(parent).map_err(|err| KisekiError::io(parent, err))?
+        }
+        Err(error) => return Err(KisekiError::io(parent, error)),
+    };
     temp.write_all(contents)
         .map_err(|error| KisekiError::io(temp.path(), error))?;
     if matches!(sync, SyncMode::Full | SyncMode::FileOnly) {
@@ -337,17 +366,41 @@ pub fn write_preserving_symlinks_with_sync(
     contents: &[u8],
     sync: SyncMode,
 ) -> Result<WriteOutcome> {
-    let kind = inspect_path(path);
-    match kind {
-        PathKind::Missing | PathKind::Regular => {
-            let created = !path.exists();
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => Some(metadata),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(_) => None,
+    };
+
+    match metadata {
+        None => {
+            if is_protected_prefix(path) {
+                return Ok(WriteOutcome::SkippedReadOnly {
+                    path: path.to_path_buf(),
+                    reason: format!(
+                        "{} is read-only; adapter degraded to render-only",
+                        path.display()
+                    ),
+                });
+            }
             atomic_write_with_sync(path, contents, sync)?;
             Ok(WriteOutcome::Written {
                 path: path.to_path_buf(),
-                created,
+                created: true,
             })
         }
-        PathKind::WritableSymlink(target) => {
+        Some(meta) if meta.file_type().is_symlink() => {
+            let target = resolve_symlink(path);
+            if !target_is_writable(&target) || is_protected_prefix(path) {
+                return Ok(WriteOutcome::SkippedReadOnly {
+                    path: target.clone(),
+                    reason: format!(
+                        "{} is a read-only symlink (target {}); adapter degraded to render-only",
+                        path.display(),
+                        target.display()
+                    ),
+                });
+            }
             let created = !target.exists();
             atomic_write_with_sync(&target, contents, sync)?;
             // The link itself is untouched: that is the whole point.
@@ -356,21 +409,52 @@ pub fn write_preserving_symlinks_with_sync(
                 created,
             })
         }
-        PathKind::ReadOnlySymlink(target) => Ok(WriteOutcome::SkippedReadOnly {
-            path: target.clone(),
-            reason: format!(
-                "{} is a read-only symlink (target {}); adapter degraded to render-only",
-                path.display(),
-                target.display()
-            ),
-        }),
-        PathKind::ReadOnlyFile => Ok(WriteOutcome::SkippedReadOnly {
-            path: path.to_path_buf(),
-            reason: format!(
-                "{} is read-only; adapter degraded to render-only",
-                path.display()
-            ),
-        }),
+        Some(meta) => {
+            if meta.permissions().readonly() || is_protected_prefix(path) {
+                return Ok(WriteOutcome::SkippedReadOnly {
+                    path: path.to_path_buf(),
+                    reason: format!(
+                        "{} is read-only; adapter degraded to render-only",
+                        path.display()
+                    ),
+                });
+            }
+            // On Unix, `rename(2)` can replace a file owned by another user if the
+            // parent directory is writable, so verify write permission on the file
+            // directly. On Windows, `FILE_ATTRIBUTE_READONLY` is already checked above
+            // and NTFS ACL write denials fail `MoveFileExW` with PermissionDenied,
+            // avoiding an extra `CreateFileW(GENERIC_WRITE)` + Defender scan per write.
+            #[cfg(not(windows))]
+            if !regular_file_is_writable(path, &meta) {
+                return Ok(WriteOutcome::SkippedReadOnly {
+                    path: path.to_path_buf(),
+                    reason: format!(
+                        "{} is read-only; adapter degraded to render-only",
+                        path.display()
+                    ),
+                });
+            }
+            match atomic_write_with_sync(path, contents, sync) {
+                Ok(()) => Ok(WriteOutcome::Written {
+                    path: path.to_path_buf(),
+                    created: false,
+                }),
+                #[cfg(windows)]
+                Err(KisekiError::Io { source, .. })
+                    if source.kind() == std::io::ErrorKind::PermissionDenied
+                        && !regular_file_is_writable(path, &meta) =>
+                {
+                    Ok(WriteOutcome::SkippedReadOnly {
+                        path: path.to_path_buf(),
+                        reason: format!(
+                            "{} is read-only; adapter degraded to render-only",
+                            path.display()
+                        ),
+                    })
+                }
+                Err(error) => Err(error),
+            }
+        }
     }
 }
 
@@ -439,15 +523,24 @@ pub fn has_motw(path: &Path) -> bool {
 /// Never mutates missing or read-only files/symlinks. Returns `Ok(true)` when
 /// a `Zone.Identifier` stream was present and removed.
 pub fn clear_motw(path: &Path) -> Result<bool> {
-    let effective = match inspect_path(path) {
-        PathKind::Missing | PathKind::ReadOnlyFile | PathKind::ReadOnlySymlink(_) => {
-            return Ok(false);
-        }
-        PathKind::Regular => path.to_path_buf(),
-        PathKind::WritableSymlink(target) => target,
-    };
     #[cfg(windows)]
     {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(_) => return Ok(false),
+        };
+        let effective = if meta.file_type().is_symlink() {
+            let target = resolve_symlink(path);
+            if !target_is_writable(&target) || is_protected_prefix(path) {
+                return Ok(false);
+            }
+            target
+        } else {
+            if meta.permissions().readonly() || is_protected_prefix(path) {
+                return Ok(false);
+            }
+            path.to_path_buf()
+        };
         let stream = zone_identifier_stream_path(&effective);
         match fs::remove_file(&stream) {
             Ok(()) => Ok(true),
@@ -462,7 +555,7 @@ pub fn clear_motw(path: &Path) -> Result<bool> {
     }
     #[cfg(not(windows))]
     {
-        let _ = effective;
+        let _ = path;
         Ok(false)
     }
 }

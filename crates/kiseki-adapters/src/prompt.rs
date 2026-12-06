@@ -125,17 +125,13 @@ impl Adapter for PromptAdapter {
                 starship_path.as_ref().unwrap().display()
             ));
         }
-        let config_path = if omp_kind != PathKind::Missing {
-            omp_path
+        let (config_path, path_kind) = if omp_kind != PathKind::Missing {
+            (omp_path, omp_kind)
         } else if starship_kind != PathKind::Missing {
-            starship_path
+            (starship_path, starship_kind)
         } else {
-            omp_path
+            (omp_path, omp_kind)
         };
-        let path_kind = config_path
-            .as_deref()
-            .map(|path| platform.inspect(path))
-            .unwrap_or(PathKind::Missing);
         Ok(DetectionReport {
             installed: kiseki_platform::deps::executable(platform, "oh-my-posh").is_some()
                 || platform.which("starship").is_some()
