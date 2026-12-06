@@ -916,7 +916,7 @@ pub fn pwsh_init_script(config_dir: &Path, aliases: bool) -> String {
         "$script:KisekiEnvFile = Join-Path $script:KisekiConfigDir 'generated\\env.ps1'\n",
     );
     out.push_str("function global:_KisekiSyncHook {\n");
-    out.push_str("    if (-not $script:KisekiGenFile -or -not (Test-Path $script:KisekiGenFile)) { return }\n");
+    out.push_str("    if (-not $script:KisekiGenFile) { return }\n");
     out.push_str("    try {\n");
     out.push_str("        $gen = [System.IO.File]::ReadAllText($script:KisekiGenFile).Trim()\n");
     out.push_str("    } catch {\n");
@@ -924,7 +924,7 @@ pub fn pwsh_init_script(config_dir: &Path, aliases: bool) -> String {
     out.push_str("    }\n");
     out.push_str("    if ($gen -ne $script:KisekiLoadedGen) {\n");
     out.push_str("        $script:KisekiLoadedGen = $gen\n");
-    out.push_str("        if ($script:KisekiEnvFile -and (Test-Path $script:KisekiEnvFile)) { . $script:KisekiEnvFile }\n");
+    out.push_str("        if ($script:KisekiEnvFile -and [System.IO.File]::Exists($script:KisekiEnvFile)) { . $script:KisekiEnvFile }\n");
     out.push_str("    }\n");
     out.push_str("}\n");
     out.push_str("function global:_KisekiInstallPromptHook {\n");
@@ -961,10 +961,8 @@ pub fn pwsh_init_script(config_dir: &Path, aliases: bool) -> String {
     if aliases {
         append_pwsh_shortcuts(&mut out);
     }
-    out.push_str("if (Test-Path $script:KisekiEnvFile) {\n");
-    out.push_str("    if (Test-Path $script:KisekiGenFile) {\n");
-    out.push_str("        try { $script:KisekiLoadedGen = [System.IO.File]::ReadAllText($script:KisekiGenFile).Trim() } catch {}\n");
-    out.push_str("    }\n");
+    out.push_str("if ([System.IO.File]::Exists($script:KisekiEnvFile)) {\n");
+    out.push_str("    try { $script:KisekiLoadedGen = [System.IO.File]::ReadAllText($script:KisekiGenFile).Trim() } catch {}\n");
     out.push_str("    . $script:KisekiEnvFile\n");
     out.push_str("}\n");
     out.push_str("_KisekiInstallPromptHook\n");

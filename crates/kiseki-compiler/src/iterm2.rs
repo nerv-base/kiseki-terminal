@@ -6,11 +6,13 @@
 //! `Command`, `Working Directory`) are strictly forbidden so the user inherits
 //! 100% of their original profile behaviour via `Dynamic Profile Parent Name`.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use kiseki_schema::{CursorShape, ResolvedTheme, WallpaperFit};
 use kiseki_types::{Color, Diagnostic, KisekiError, Result};
-use serde_json::{json, Map, Value};
+use serde::Serialize;
+use serde_json::Value;
 
 /// Stable profile name written to `DynamicProfiles/kiseki-terminal.json`.
 pub const DYNAMIC_PROFILE_NAME: &str = "Kiseki Active";
@@ -153,6 +155,114 @@ pub fn render_agent_profile(
     )
 }
 
+#[derive(Serialize)]
+struct ItermColor {
+    #[serde(rename = "Alpha Component")]
+    alpha: f64,
+    #[serde(rename = "Blue Component")]
+    blue: f64,
+    #[serde(rename = "Color Space")]
+    color_space: &'static str,
+    #[serde(rename = "Green Component")]
+    green: f64,
+    #[serde(rename = "Red Component")]
+    red: f64,
+}
+
+#[derive(Serialize)]
+struct ItermProfile<'a> {
+    #[serde(rename = "ASCII Ligatures", skip_serializing_if = "Option::is_none")]
+    ascii_ligatures: Option<bool>,
+    #[serde(rename = "Ansi 0 Color")]
+    ansi_0: ItermColor,
+    #[serde(rename = "Ansi 1 Color")]
+    ansi_1: ItermColor,
+    #[serde(rename = "Ansi 10 Color")]
+    ansi_10: ItermColor,
+    #[serde(rename = "Ansi 11 Color")]
+    ansi_11: ItermColor,
+    #[serde(rename = "Ansi 12 Color")]
+    ansi_12: ItermColor,
+    #[serde(rename = "Ansi 13 Color")]
+    ansi_13: ItermColor,
+    #[serde(rename = "Ansi 14 Color")]
+    ansi_14: ItermColor,
+    #[serde(rename = "Ansi 15 Color")]
+    ansi_15: ItermColor,
+    #[serde(rename = "Ansi 2 Color")]
+    ansi_2: ItermColor,
+    #[serde(rename = "Ansi 3 Color")]
+    ansi_3: ItermColor,
+    #[serde(rename = "Ansi 4 Color")]
+    ansi_4: ItermColor,
+    #[serde(rename = "Ansi 5 Color")]
+    ansi_5: ItermColor,
+    #[serde(rename = "Ansi 6 Color")]
+    ansi_6: ItermColor,
+    #[serde(rename = "Ansi 7 Color")]
+    ansi_7: ItermColor,
+    #[serde(rename = "Ansi 8 Color")]
+    ansi_8: ItermColor,
+    #[serde(rename = "Ansi 9 Color")]
+    ansi_9: ItermColor,
+    #[serde(rename = "Background Color")]
+    background_color: ItermColor,
+    #[serde(rename = "Background Image Location")]
+    background_image_location: Cow<'a, str>,
+    #[serde(
+        rename = "Background Image Mode",
+        skip_serializing_if = "Option::is_none"
+    )]
+    background_image_mode: Option<u8>,
+    #[serde(rename = "Blend", skip_serializing_if = "Option::is_none")]
+    blend: Option<f64>,
+    #[serde(rename = "Blinking Cursor", skip_serializing_if = "Option::is_none")]
+    blinking_cursor: Option<bool>,
+    #[serde(rename = "Blur")]
+    blur: bool,
+    #[serde(rename = "Blur Radius", skip_serializing_if = "Option::is_none")]
+    blur_radius: Option<f64>,
+    #[serde(rename = "Bold Color")]
+    bold_color: ItermColor,
+    #[serde(rename = "Cursor Color")]
+    cursor_color: ItermColor,
+    #[serde(rename = "Cursor Text Color")]
+    cursor_text_color: ItermColor,
+    #[serde(rename = "Cursor Type")]
+    cursor_type: u8,
+    #[serde(
+        rename = "Dynamic Profile Parent Name",
+        skip_serializing_if = "Option::is_none"
+    )]
+    parent_name: Option<&'a str>,
+    #[serde(rename = "Foreground Color")]
+    foreground_color: ItermColor,
+    #[serde(rename = "Guid")]
+    guid: &'a str,
+    #[serde(rename = "Link Color")]
+    link_color: ItermColor,
+    #[serde(rename = "Name")]
+    name: &'a str,
+    #[serde(rename = "Normal Font", skip_serializing_if = "Option::is_none")]
+    normal_font: Option<String>,
+    #[serde(rename = "Selected Text Color")]
+    selected_text_color: ItermColor,
+    #[serde(rename = "Selection Color")]
+    selection_color: ItermColor,
+    #[serde(rename = "Tags")]
+    tags: [&'a str; 2],
+    #[serde(rename = "Transparency")]
+    transparency: f64,
+    #[serde(rename = "Vertical Spacing", skip_serializing_if = "Option::is_none")]
+    vertical_spacing: Option<f64>,
+}
+
+#[derive(Serialize)]
+struct ItermDocument<'a> {
+    #[serde(rename = "Profiles")]
+    profiles: [ItermProfile<'a>; 1],
+}
+
 fn render_named(
     theme: &ResolvedTheme,
     font_families: &[String],
@@ -163,91 +273,43 @@ fn render_named(
     profile_guid: &str,
 ) -> Result<String> {
     let palette = &theme.palette;
-    let mut profile = Map::new();
-    profile.insert("Name".to_string(), Value::String(profile_name.to_string()));
-    profile.insert("Guid".to_string(), Value::String(profile_guid.to_string()));
-    profile.insert("Tags".to_string(), json!(["Kiseki", theme.id.as_str()]));
+    let ansi = palette.ansi.as_indexed();
 
-    if let Some(parent) = parent_name
+    let parent_name = parent_name
         .map(str::trim)
-        .filter(|name| !name.is_empty() && *name != profile_name)
-    {
-        profile.insert(
-            "Dynamic Profile Parent Name".to_string(),
-            Value::String(parent.to_string()),
-        );
-    }
-
-    profile.insert(
-        "Background Color".to_string(),
-        iterm_color(palette.surfaces.base),
-    );
-    profile.insert(
-        "Foreground Color".to_string(),
-        iterm_color(palette.text.primary),
-    );
-    profile.insert("Bold Color".to_string(), iterm_color(palette.text.primary));
-    profile.insert(
-        "Cursor Color".to_string(),
-        iterm_color(palette.interaction.cursor),
-    );
-    profile.insert(
-        "Cursor Text Color".to_string(),
-        iterm_color(palette.interaction.cursor_text),
-    );
-    profile.insert(
-        "Selection Color".to_string(),
-        iterm_color(palette.interaction.selection_bg),
-    );
-    profile.insert(
-        "Selected Text Color".to_string(),
-        iterm_color(palette.interaction.selection_fg),
-    );
-    profile.insert("Link Color".to_string(), iterm_color(palette.semantic.info));
-
-    for (index, color) in palette.ansi.as_indexed().iter().enumerate() {
-        profile.insert(format!("Ansi {index} Color"), iterm_color(*color));
-    }
+        .filter(|name| !name.is_empty() && *name != profile_name);
 
     // Typography
-    if let Some(primary) = font_families.first() {
+    let normal_font = font_families.first().map(|primary| {
         let size = theme.typography.size_pt.unwrap_or(11.0);
         let effective = macos_font_scale.into().points(size);
-        let size_fmt = if (effective.fract()).abs() < 0.01 {
-            format!("{effective:.0}")
+        if (effective.fract()).abs() < 0.01 {
+            format!("{primary} {effective:.0}")
         } else {
-            format!("{effective:.1}")
-        };
-        profile.insert(
-            "Normal Font".to_string(),
-            Value::String(format!("{primary} {size_fmt}")),
-        );
-    }
-    if let Some(line_height) = theme.typography.line_height {
-        profile.insert("Vertical Spacing".to_string(), json!(round4(line_height)));
-    }
-    if let Some(ligatures) = theme.typography.ligatures {
-        profile.insert("ASCII Ligatures".to_string(), Value::Bool(ligatures));
-    }
+            format!("{primary} {effective:.1}")
+        }
+    });
+    let vertical_spacing = theme.typography.line_height.map(round4);
+    let ascii_ligatures = theme.typography.ligatures;
 
     // Transparency & Blur
-    let transparency = (1.0 - theme.window_opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0);
-    profile.insert("Transparency".to_string(), json!(round4(transparency)));
+    let transparency = round4((1.0 - theme.window_opacity.clamp(0.0, 1.0)).clamp(0.0, 1.0));
     let blur = theme
         .atmosphere
         .window
         .as_ref()
         .is_some_and(|window| window.blur);
-    profile.insert("Blur".to_string(), Value::Bool(blur));
-    if blur {
+    let blur_radius = if blur {
         let radius = theme
             .atmosphere
             .window
             .as_ref()
             .and_then(|window| window.blur_radius)
             .unwrap_or(16);
-        profile.insert("Blur Radius".to_string(), json!(f64::from(radius)));
-    }
+        Some(f64::from(radius))
+    } else {
+        None
+    };
 
     // Cursor shape (0 = Underline, 1 = Vertical Bar, 2 = Box)
     let cursor = theme
@@ -261,28 +323,17 @@ fn render_named(
         CursorShape::Bar => 1,
         CursorShape::Block | CursorShape::BlockHollow => 2,
     };
-    profile.insert("Cursor Type".to_string(), json!(cursor_type));
-    if let Some(blink) = theme
+    let blinking_cursor = theme
         .overrides
         .as_ref()
         .and_then(|overrides| overrides.terminal.as_ref())
-        .and_then(|terminal| terminal.cursor_blink)
-    {
-        profile.insert("Blinking Cursor".to_string(), Value::Bool(blink));
-    }
+        .and_then(|terminal| terminal.cursor_blink);
 
     // Wallpaper
-    if let Some(wallpaper) = wallpaper.filter(|_| theme.wallpaper_opacity.is_none_or(|o| o > 0.0)) {
+    let (background_image_location, blend, background_image_mode) = if let Some(wallpaper) =
+        wallpaper.filter(|_| theme.wallpaper_opacity.is_none_or(|o| o > 0.0))
+    {
         let opacity = theme.wallpaper_opacity.unwrap_or(0.5).clamp(0.0, 1.0);
-        profile.insert(
-            "Background Image Location".to_string(),
-            Value::String(wallpaper.to_string_lossy().into_owned()),
-        );
-        // iTerm2 `Blend` = 0 shows full image, 1 hides it completely.
-        profile.insert(
-            "Blend".to_string(),
-            json!(round4((1.0 - opacity).clamp(0.0, 1.0))),
-        );
         // 0 = Stretch (fill), 2 = Aspect Fill (cover), 3 = Aspect Fit (contain)
         let image_mode = match theme
             .atmosphere
@@ -295,28 +346,69 @@ fn render_named(
             WallpaperFit::Cover => 2,
             WallpaperFit::Contain => 3,
         };
-        profile.insert("Background Image Mode".to_string(), json!(image_mode));
+        (
+            wallpaper.to_string_lossy(),
+            Some(round4((1.0 - opacity).clamp(0.0, 1.0))),
+            Some(image_mode),
+        )
     } else {
-        profile.insert(
-            "Background Image Location".to_string(),
-            Value::String(String::new()),
-        );
-    }
+        (Cow::Borrowed(""), None, None)
+    };
 
-    let document = json!({
-        "Profiles": [Value::Object(profile)]
-    });
+    let document = ItermDocument {
+        profiles: [ItermProfile {
+            ascii_ligatures,
+            ansi_0: iterm_color(ansi[0]),
+            ansi_1: iterm_color(ansi[1]),
+            ansi_10: iterm_color(ansi[10]),
+            ansi_11: iterm_color(ansi[11]),
+            ansi_12: iterm_color(ansi[12]),
+            ansi_13: iterm_color(ansi[13]),
+            ansi_14: iterm_color(ansi[14]),
+            ansi_15: iterm_color(ansi[15]),
+            ansi_2: iterm_color(ansi[2]),
+            ansi_3: iterm_color(ansi[3]),
+            ansi_4: iterm_color(ansi[4]),
+            ansi_5: iterm_color(ansi[5]),
+            ansi_6: iterm_color(ansi[6]),
+            ansi_7: iterm_color(ansi[7]),
+            ansi_8: iterm_color(ansi[8]),
+            ansi_9: iterm_color(ansi[9]),
+            background_color: iterm_color(palette.surfaces.base),
+            background_image_location,
+            background_image_mode,
+            blend,
+            blinking_cursor,
+            blur,
+            blur_radius,
+            bold_color: iterm_color(palette.text.primary),
+            cursor_color: iterm_color(palette.interaction.cursor),
+            cursor_text_color: iterm_color(palette.interaction.cursor_text),
+            cursor_type,
+            parent_name,
+            foreground_color: iterm_color(palette.text.primary),
+            guid: profile_guid,
+            link_color: iterm_color(palette.semantic.info),
+            name: profile_name,
+            normal_font,
+            selected_text_color: iterm_color(palette.interaction.selection_fg),
+            selection_color: iterm_color(palette.interaction.selection_bg),
+            tags: ["Kiseki", theme.id.as_str()],
+            transparency,
+            vertical_spacing,
+        }],
+    };
     serde_json::to_string_pretty(&document).map_err(|error| KisekiError::Json(error.to_string()))
 }
 
-fn iterm_color(color: Color) -> Value {
-    json!({
-        "Color Space": "sRGB",
-        "Red Component": round6(f64::from(color.r()) / 255.0),
-        "Green Component": round6(f64::from(color.g()) / 255.0),
-        "Blue Component": round6(f64::from(color.b()) / 255.0),
-        "Alpha Component": 1.0,
-    })
+fn iterm_color(color: Color) -> ItermColor {
+    ItermColor {
+        alpha: 1.0,
+        blue: round6(f64::from(color.b()) / 255.0),
+        color_space: "sRGB",
+        green: round6(f64::from(color.g()) / 255.0),
+        red: round6(f64::from(color.r()) / 255.0),
+    }
 }
 
 fn round4(value: f64) -> f64 {
@@ -394,6 +486,7 @@ mod tests {
     use super::*;
     use kiseki_schema::ThemePack;
     use kiseki_types::RenderingProfile;
+    use serde_json::json;
     use std::path::PathBuf;
 
     fn theme(profile: RenderingProfile) -> ResolvedTheme {

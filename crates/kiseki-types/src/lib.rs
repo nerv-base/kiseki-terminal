@@ -6,6 +6,7 @@
 
 pub mod capability;
 pub mod color;
+mod color_lut;
 pub mod diagnostic;
 pub mod env;
 pub mod error;

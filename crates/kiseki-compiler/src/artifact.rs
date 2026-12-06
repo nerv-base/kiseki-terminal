@@ -4,6 +4,7 @@
 //! The compiler never touches the filesystem: it returns this map and the
 //! transaction engine decides what to write, journal and roll back.
 
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 use kiseki_types::{KisekiError, Result};
@@ -16,13 +17,14 @@ impl ArtifactPath {
     /// Validates a relative path (no absolute roots, no `..`, no backslashes).
     pub fn new(raw: impl Into<String>) -> Result<Self> {
         let raw = raw.into();
-        if raw.is_empty() {
+        let bytes = raw.as_bytes();
+        if bytes.is_empty() {
             return Err(KisekiError::unsafe_path("", "path must not be empty"));
         }
-        if raw.starts_with('/') {
+        if bytes[0] == b'/' {
             return Err(KisekiError::unsafe_path(&raw, "path must be relative"));
         }
-        if raw.contains('\\') {
+        if bytes.contains(&b'\\') {
             return Err(KisekiError::unsafe_path(
                 &raw,
                 "path must use '/' separators",
@@ -37,9 +39,9 @@ impl ArtifactPath {
                 "path must not contain '.', '..' or empty segments",
             ));
         }
-        if !raw
-            .chars()
-            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-' | '/'))
+        if !bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-' | b'/'))
         {
             return Err(KisekiError::unsafe_path(
                 &raw,
@@ -47,6 +49,14 @@ impl ArtifactPath {
             ));
         }
         Ok(Self(raw))
+    }
+
+    pub(crate) fn new_known(raw: &'static str) -> Self {
+        debug_assert!(
+            Self::new(raw).is_ok(),
+            "invalid static artifact path: {raw}"
+        );
+        Self(raw.to_string())
     }
 
     pub fn as_str(&self) -> &str {
@@ -70,6 +80,12 @@ impl AsRef<str> for ArtifactPath {
     }
 }
 
+impl Borrow<str> for ArtifactPath {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
 /// Every text artefact one compiled theme produces.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ArtifactMap {
@@ -87,14 +103,16 @@ impl ArtifactMap {
         Ok(())
     }
 
+    pub(crate) fn insert_known(&mut self, path: &'static str, content: String) {
+        self.entries.insert(ArtifactPath::new_known(path), content);
+    }
+
     pub fn get(&self, path: &str) -> Option<&str> {
-        self.entries
-            .get(&ArtifactPath::new(path).ok()?)
-            .map(String::as_str)
+        self.entries.get(path).map(String::as_str)
     }
 
     pub fn contains(&self, path: &str) -> bool {
-        self.get(path).is_some()
+        self.entries.contains_key(path)
     }
 
     pub fn len(&self) -> usize {

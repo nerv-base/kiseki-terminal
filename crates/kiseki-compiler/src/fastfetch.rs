@@ -5,11 +5,14 @@
 //!    `~/.config/kiseki-terminal`, which broke every non-default install);
 //! 2. no `command` module may ever appear, because fastfetch executes them.
 
+use std::borrow::Cow;
+use std::fmt::Write as _;
 use std::path::Path;
 
 use kiseki_schema::{FastfetchFieldLabels, ResolvedTheme};
 use kiseki_types::Color;
-use serde_json::{json, Map, Value};
+use serde::Serialize;
+use serde_json::Value;
 
 use crate::escape::sanitize_text;
 
@@ -23,6 +26,45 @@ fn fg_bold(color: Color) -> String {
     format!("\x1b[1;38;2;{r};{g};{b}m")
 }
 
+#[derive(Serialize)]
+struct FastfetchPadding {
+    left: u8,
+    right: u8,
+    top: u8,
+}
+
+#[derive(Serialize)]
+struct FastfetchLogo<'a> {
+    padding: FastfetchPadding,
+    source: Cow<'a, str>,
+    #[serde(rename = "type")]
+    kind: &'static str,
+}
+
+#[derive(Serialize)]
+struct FastfetchDisplay {
+    separator: &'static str,
+}
+
+#[derive(Serialize)]
+struct FastfetchModule {
+    format: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key: Option<String>,
+    #[serde(rename = "type")]
+    kind: &'static str,
+}
+
+#[derive(Serialize)]
+struct FastfetchDoc<'a> {
+    #[serde(rename = "$schema")]
+    schema: &'static str,
+    display: FastfetchDisplay,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logo: Option<FastfetchLogo<'a>>,
+    modules: Vec<FastfetchModule>,
+}
+
 /// Renders the JSONC file, header comment included.
 pub fn render(theme: &ResolvedTheme, logo: Option<&Path>) -> String {
     let p = &theme.palette;
@@ -32,8 +74,8 @@ pub fn render(theme: &ResolvedTheme, logo: Option<&Path>) -> String {
         .and_then(|overrides| overrides.fastfetch.as_ref());
     let labels = overrides.and_then(|fastfetch| fastfetch.field_labels.as_ref());
     let header_title = overrides
-        .and_then(|fastfetch| fastfetch.header_title.clone())
-        .map(|title| sanitize_text(&title, 48))
+        .and_then(|fastfetch| fastfetch.header_title.as_deref())
+        .map(|title| sanitize_text(title, 48))
         .filter(|title| !title.is_empty());
 
     let bar = fg(p.accents.secondary);
@@ -43,17 +85,18 @@ pub fn render(theme: &ResolvedTheme, logo: Option<&Path>) -> String {
     let body_text = fg(p.text.secondary);
     let reset = "\x1b[0m";
 
-    let mut modules = Vec::new();
+    let mut modules = Vec::with_capacity(9);
     if let Some(title) = header_title.as_ref() {
         // Fastfetch has no top-level `title` key; a header is a declarative
         // `custom` module prepended to the list.
-        modules.push(json!({
-            "type": "custom",
-            "format": format!("{bar}▛─ {bold_text}{title} {border}─────────{reset}")
-        }));
+        modules.push(FastfetchModule {
+            kind: "custom",
+            key: None,
+            format: format!("{bar}▛─ {bold_text}{title} {border}─────────{reset}"),
+        });
     }
 
-    let rows: [(&str, Option<&str>, &str, Color, String); 7] = [
+    let rows: [(&'static str, Option<&str>, &'static str, Color, String); 7] = [
         (
             "title",
             labels.and_then(|l| l.title.as_deref()),
@@ -106,16 +149,24 @@ pub fn render(theme: &ResolvedTheme, logo: Option<&Path>) -> String {
     ];
 
     for (kind, custom_label, fallback_label, key_color, format_str) in rows {
-        let label = custom_label
-            .map(|raw| sanitize_text(raw, 24))
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| fallback_label.to_string());
-        let padded = format!("{label:<7}");
-        modules.push(json!({
-            "type": kind,
-            "key": format!("{bar}┃ {}{padded}{reset}", fg(key_color)),
-            "format": format_str,
-        }));
+        let sanitized;
+        let label = match custom_label {
+            Some(raw) => {
+                sanitized = sanitize_text(raw, 24);
+                if sanitized.is_empty() {
+                    fallback_label
+                } else {
+                    sanitized.as_str()
+                }
+            }
+            None => fallback_label,
+        };
+        let (r, g, b) = key_color.rgb();
+        modules.push(FastfetchModule {
+            kind,
+            key: Some(format!("{bar}┃ \x1b[38;2;{r};{g};{b}m{label:<7}{reset}")),
+            format: format_str,
+        });
     }
 
     // Bottom palette swatch bar built directly from the theme's L1 palette.
@@ -128,47 +179,42 @@ pub fn render(theme: &ResolvedTheme, logo: Option<&Path>) -> String {
         p.semantic.success,
         p.text.primary,
     ];
-    let mut swatch_bar = format!("{bar}▙─ ");
+    let mut swatch_bar = String::with_capacity(256);
+    swatch_bar.push_str(&bar);
+    swatch_bar.push_str("▙─ ");
     for color in swatch_colors {
-        swatch_bar.push_str(&fg(color));
-        swatch_bar.push_str("██");
+        let (r, g, b) = color.rgb();
+        let _ = write!(swatch_bar, "\x1b[38;2;{r};{g};{b}m██");
     }
-    swatch_bar.push_str(&format!(" {border}─────────────────────{reset}"));
-    modules.push(json!({
-        "type": "custom",
-        "format": swatch_bar,
-    }));
+    let _ = write!(swatch_bar, " {border}─────────────────────{reset}");
+    modules.push(FastfetchModule {
+        kind: "custom",
+        key: None,
+        format: swatch_bar,
+    });
 
-    let mut root = Map::new();
-    root.insert(
-        "$schema".to_string(),
-        json!("https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json"),
-    );
-    if let Some(logo) = logo {
-        let mut logo_object = Map::new();
-        logo_object.insert(
-            "source".to_string(),
-            json!(logo.to_string_lossy().to_string()),
-        );
-        // `file-raw` preserves TrueColor SGR escapes authored in `logo.txt`.
-        logo_object.insert("type".to_string(), json!("file-raw"));
-        logo_object.insert(
-            "padding".to_string(),
-            json!({ "top": 0, "left": 1, "right": 3 }),
-        );
-        root.insert("logo".to_string(), Value::Object(logo_object));
-    }
-    root.insert("display".to_string(), json!({ "separator": "  " }));
-    root.insert("modules".to_string(), Value::Array(modules));
+    let doc = FastfetchDoc {
+        schema: "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+        display: FastfetchDisplay { separator: "  " },
+        logo: logo.map(|logo| FastfetchLogo {
+            padding: FastfetchPadding {
+                top: 0,
+                left: 1,
+                right: 3,
+            },
+            source: logo.to_string_lossy(),
+            // `file-raw` preserves TrueColor SGR escapes authored in `logo.txt`.
+            kind: "file-raw",
+        }),
+        modules,
+    };
 
-    let mut out = String::from(
+    let mut out = String::with_capacity(2560);
+    out.push_str(
         "// === Auto-generated by Kiseki Terminal (DO NOT EDIT) ===\n\
          // Fastfetch executes no commands from this file: every module is static.\n",
     );
-    out.push_str(
-        &serde_json::to_string_pretty(&Value::Object(root))
-            .expect("fastfetch config is serializable"),
-    );
+    out.push_str(&serde_json::to_string_pretty(&doc).expect("fastfetch config is serializable"));
     out.push('\n');
     out
 }

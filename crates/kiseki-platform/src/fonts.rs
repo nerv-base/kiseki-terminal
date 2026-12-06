@@ -285,10 +285,10 @@ impl FontScanner {
     ///
     /// Missing or corrupt cache files fall back silently to an empty scanner.
     pub fn load_cache(path: &Path) -> Self {
-        let Ok(raw) = std::fs::read_to_string(path) else {
+        let Ok(raw) = std::fs::read(path) else {
             return Self::default();
         };
-        let Ok(disk) = serde_json::from_str::<DiskFontCache>(&raw) else {
+        let Ok(disk) = serde_json::from_slice::<DiskFontCache>(&raw) else {
             return Self::default();
         };
         if disk.version != FONT_CACHE_VERSION {
@@ -385,10 +385,10 @@ impl FontScanner {
         }
 
         self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
-        let mut direct_faces = Vec::new();
         let mut subdirs = Vec::new();
+        let mut font_paths = Vec::new();
         let Ok(entries) = std::fs::read_dir(dir) else {
-            return direct_faces;
+            return Vec::new();
         };
         for entry in entries.flatten() {
             let path = entry.path();
@@ -407,16 +407,67 @@ impl FontScanner {
                 subdirs.push(path);
                 continue;
             }
-            if !is_file || !is_font_file(&path) {
-                continue;
+            if is_file && is_font_file(&path) {
+                font_paths.push(path);
             }
-            match parse_face(&path) {
-                Some(face) => {
+        }
+
+        let mut direct_faces = Vec::with_capacity(font_paths.len());
+        if font_paths.len() >= 8 {
+            let workers = std::thread::available_parallelism()
+                .map(|n| n.get().min(8))
+                .unwrap_or(1)
+                .min(font_paths.len());
+            if workers >= 2 {
+                let chunk_size = font_paths.len().div_ceil(workers);
+                let parsed: Vec<(Vec<FontFaceInfo>, usize)> = std::thread::scope(|scope| {
+                    let mut handles = Vec::with_capacity(workers);
+                    for chunk in font_paths.chunks(chunk_size) {
+                        handles.push(scope.spawn(move || {
+                            let mut faces = Vec::with_capacity(chunk.len());
+                            let mut unreadable = 0usize;
+                            for path in chunk {
+                                match parse_face(path) {
+                                    Some(face) => faces.push(face),
+                                    None => unreadable += 1,
+                                }
+                            }
+                            (faces, unreadable)
+                        }));
+                    }
+                    handles
+                        .into_iter()
+                        .map(|h| h.join().expect("font scanner worker panicked"))
+                        .collect()
+                });
+                for (faces, unreadable) in parsed {
                     self.parses
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    direct_faces.push(face);
+                        .fetch_add(faces.len(), std::sync::atomic::Ordering::Relaxed);
+                    inventory.unreadable_files += unreadable;
+                    direct_faces.extend(faces);
                 }
-                None => inventory.unreadable_files += 1,
+            } else {
+                for path in &font_paths {
+                    match parse_face(path) {
+                        Some(face) => {
+                            self.parses
+                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            direct_faces.push(face);
+                        }
+                        None => inventory.unreadable_files += 1,
+                    }
+                }
+            }
+        } else {
+            for path in &font_paths {
+                match parse_face(path) {
+                    Some(face) => {
+                        self.parses
+                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        direct_faces.push(face);
+                    }
+                    None => inventory.unreadable_files += 1,
+                }
             }
         }
         subdirs.sort();
@@ -442,58 +493,98 @@ impl FontScanner {
 fn is_font_file(path: &Path) -> bool {
     path.extension()
         .and_then(|extension| extension.to_str())
-        .map(|extension| {
-            matches!(
-                extension.to_ascii_lowercase().as_str(),
-                "ttf" | "otf" | "ttc" | "otc"
-            )
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case("ttf")
+                || ext.eq_ignore_ascii_case("otf")
+                || ext.eq_ignore_ascii_case("ttc")
+                || ext.eq_ignore_ascii_case("otc")
         })
-        .unwrap_or(false)
 }
 
 /// Reads the family (preferring OpenType Typographic Family ID 16 as DirectWrite
 /// does, falling back to legacy Family ID 1) and PostScript names out of a font file.
 ///
-/// The fast path reads only the `name` table.  A full `read_to_end` of every
-/// installed face costs hundreds of milliseconds on Windows (the system font
-/// directory is close to a gigabyte here), while the name table is typically
-/// only a few kilobytes.  The full parser remains as a fallback for exotic or
-/// malformed files.
+/// The fast path reads the SFNT/TTC header + table directory in a single 512-byte
+/// `read()` syscall and then reads only the `name` table.
 fn parse_face(path: &Path) -> Option<FontFaceInfo> {
     parse_face_fast(path).or_else(|| parse_face_slow(path))
 }
 
+fn read_prefix(file: &mut std::fs::File, buf: &mut [u8]) -> Option<usize> {
+    let mut filled = 0;
+    while filled < buf.len() {
+        match file.read(&mut buf[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+    Some(filled)
+}
+
 fn parse_face_fast(path: &Path) -> Option<FontFaceInfo> {
     let mut file = std::fs::File::open(path).ok()?;
-    let file_len = file.metadata().ok()?.len();
-    let mut header = [0u8; 12];
-    file.read_exact(&mut header).ok()?;
+    // 512 bytes holds the 12-byte SFNT offset table plus up to 31 table records
+    // (12 + 31*16 = 508), covering ~99% of TTF/OTF/TTC headers in a single read.
+    let mut head = [0u8; 512];
+    let n = read_prefix(&mut file, &mut head)?;
+    if n < 12 {
+        return None;
+    }
 
-    let face_offset = if &header[0..4] == b"ttcf" {
-        let face_count = be_u32(&header[8..12])?;
+    let face_offset: usize = if &head[0..4] == b"ttcf" {
+        if n < 16 {
+            return None;
+        }
+        let face_count = be_u32(&head[8..12])?;
         if face_count == 0 {
             return None;
         }
-        let mut offset = [0u8; 4];
-        file.read_exact(&mut offset).ok()?;
-        u64::from(be_u32(&offset)?)
+        be_u32(&head[12..16])? as usize
     } else {
         0
     };
-    if face_offset.checked_add(12)? > file_len {
-        return None;
-    }
-    file.seek(SeekFrom::Start(face_offset)).ok()?;
-    let mut table_header = [0u8; 12];
-    file.read_exact(&mut table_header).ok()?;
-    let table_count = be_u16(&table_header[4..6])? as usize;
+
+    let (table_count, records_start_in_head, extra_records) =
+        if face_offset.checked_add(12).is_some_and(|end| end <= n) {
+            let table_count = be_u16(&head[face_offset + 4..face_offset + 6])? as usize;
+            let records_start = face_offset + 12;
+            let needed_end = records_start.checked_add(table_count.checked_mul(16)?)?;
+            if needed_end <= n {
+                (table_count, Some(records_start), None)
+            } else {
+                let mut dir = vec![0u8; table_count * 16];
+                let already = n.saturating_sub(records_start);
+                if already > 0 {
+                    dir[..already].copy_from_slice(&head[records_start..n]);
+                }
+                if n < records_start {
+                    file.seek(SeekFrom::Start(records_start as u64)).ok()?;
+                }
+                file.read_exact(&mut dir[already..]).ok()?;
+                (table_count, None, Some(dir))
+            }
+        } else {
+            file.seek(SeekFrom::Start(face_offset as u64)).ok()?;
+            let mut table_header = [0u8; 12];
+            file.read_exact(&mut table_header).ok()?;
+            let table_count = be_u16(&table_header[4..6])? as usize;
+            let mut dir = vec![0u8; table_count.checked_mul(16)?];
+            file.read_exact(&mut dir).ok()?;
+            (table_count, None, Some(dir))
+        };
+
+    let records: &[u8] = if let Some(start) = records_start_in_head {
+        &head[start..start + table_count * 16]
+    } else {
+        extra_records.as_deref()?
+    };
 
     let mut name_table: Option<(u64, u32)> = None;
-    let mut record = [0u8; 16];
-    for _ in 0..table_count {
-        file.read_exact(&mut record).ok()?;
-        if &record[0..4] == b"name" {
-            name_table = Some((u64::from(be_u32(&record[8..12])?), be_u32(&record[12..16])?));
+    for chunk in records.chunks_exact(16) {
+        if &chunk[0..4] == b"name" {
+            name_table = Some((u64::from(be_u32(&chunk[8..12])?), be_u32(&chunk[12..16])?));
             break;
         }
     }
@@ -501,8 +592,10 @@ fn parse_face_fast(path: &Path) -> Option<FontFaceInfo> {
     if length == 0 || length > 4 * 1024 * 1024 {
         return None;
     }
-    if offset.checked_add(u64::from(length))? > file_len {
-        return None;
+    if let Some(end) = (offset as usize).checked_add(length as usize) {
+        if offset <= n as u64 && end <= n {
+            return parse_name_table(&head[offset as usize..end])?.into_face_info(path);
+        }
     }
     file.seek(SeekFrom::Start(offset)).ok()?;
     let mut data = vec![0u8; length as usize];
@@ -599,10 +692,13 @@ fn parse_name_table(data: &[u8]) -> Option<FaceNames> {
         if end > data.len() {
             break;
         }
+        let name_id = be_u16(&data[start + 6..start + 8])?;
+        if !matches!(name_id, 1 | 6 | 16) {
+            continue;
+        }
         let platform = be_u16(&data[start..start + 2])?;
         let encoding = be_u16(&data[start + 2..start + 4])?;
         let language = be_u16(&data[start + 4..start + 6])?;
-        let name_id = be_u16(&data[start + 6..start + 8])?;
         let length = be_u16(&data[start + 8..start + 10])? as usize;
         let string_offset = be_u16(&data[start + 10..start + 12])? as usize;
         if length == 0 {
@@ -620,11 +716,16 @@ fn parse_name_table(data: &[u8]) -> Option<FaceNames> {
         let Some(text) = decode_font_name(platform, encoding, raw) else {
             continue;
         };
-        let text = text.trim();
-        if text.is_empty() {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
             continue;
         }
-        names.push(name_id, text.to_string(), language == 0x0409);
+        let owned = if trimmed.len() == text.len() {
+            text
+        } else {
+            trimmed.to_string()
+        };
+        names.push(name_id, owned, language == 0x0409);
     }
     Some(names)
 }
@@ -635,18 +736,27 @@ fn decode_font_name(platform: u16, _encoding: u16, raw: &[u8]) -> Option<String>
             if raw.len() < 2 {
                 return None;
             }
-            let units: Vec<u16> = raw
-                .chunks_exact(2)
-                .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
-                .collect();
-            String::from_utf16(&units).ok()
+            let unit_count = raw.len() / 2;
+            if unit_count <= 128 {
+                let mut stack = [0u16; 128];
+                for (dst, chunk) in stack[..unit_count].iter_mut().zip(raw.chunks_exact(2)) {
+                    *dst = u16::from_be_bytes([chunk[0], chunk[1]]);
+                }
+                String::from_utf16(&stack[..unit_count]).ok()
+            } else {
+                let units: Vec<u16> = raw
+                    .chunks_exact(2)
+                    .map(|chunk| u16::from_be_bytes([chunk[0], chunk[1]]))
+                    .collect();
+                String::from_utf16(&units).ok()
+            }
         }
         // Macintosh Roman names are ASCII for the fonts we care about.  The
         // fast path is only an optimization; non-ASCII Mac names fall through
         // to the full ttf-parser reader when decoding fails.
         1 => {
-            if raw.iter().all(|byte| byte.is_ascii()) {
-                Some(raw.iter().map(|&byte| char::from(byte)).collect())
+            if raw.is_ascii() {
+                std::str::from_utf8(raw).ok().map(str::to_string)
             } else {
                 None
             }

@@ -67,5 +67,31 @@ codegen-units = 1
 strip = true
 panic = "abort"
 
+# Optimize hot computational crates for speed (SIMD, unrolling, inlining) while
+# keeping the rest of the CLI binary size-optimized so cold process startup stays lean.
+[profile.release.package.naga]
+opt-level = 3
+
+[profile.release.package.serde_json]
+opt-level = 3
+
+[profile.release.package.sha2]
+opt-level = 3
+
+[profile.release.package.kiseki-types]
+opt-level = 3
+
+[profile.release.package.kiseki-schema]
+opt-level = 3
+
+[profile.release.package.kiseki-shader]
+opt-level = 3
+
+[profile.release.package.kiseki-compiler]
+opt-level = 3
+
+[profile.release.package.kiseki-pkg]
+opt-level = 3
+
 [profile.dev]
 debug = 1

@@ -11,8 +11,8 @@
 //! compiler never needs to know about authoring-time optionality.
 
 use kiseki_types::{
-    AgentSurfaceMode, Appearance, Color, Lang, LocalizedText, Oklch, RenderingProfile,
-    ThemeCategory, ThemeId,
+    AgentSurfaceMode, Appearance, Color, Lang, LocalizedText, RenderingProfile, ThemeCategory,
+    ThemeId,
 };
 
 use crate::derive::{derive_agent, derive_diff, derive_markdown, derive_syntax, derive_ui};
@@ -84,13 +84,13 @@ pub struct UserOverrides {
 }
 
 /// Authoring-time L1/L2 bundle passed to the internal builder.
-type AuthoredLayers = (
-    PaletteTokens,
-    Option<PartialSyntaxTokens>,
-    Option<PartialDiffTokens>,
-    Option<PartialUiTokens>,
-    Option<PartialMarkdownTokens>,
-    Option<PartialAgentTokens>,
+type AuthoredLayers<'a> = (
+    &'a PaletteTokens,
+    Option<&'a PartialSyntaxTokens>,
+    Option<&'a PartialDiffTokens>,
+    Option<&'a PartialUiTokens>,
+    Option<&'a PartialMarkdownTokens>,
+    Option<&'a PartialAgentTokens>,
 );
 
 /// A fully resolved theme: every layer concrete, ready for the compiler.
@@ -190,34 +190,19 @@ impl ResolvedTheme {
             None => pack,
         };
 
-        let palette = palette_pack.tokens.palette.clone();
+        let palette = &palette_pack.tokens.palette;
         // When the palette layer changes and no explicit syntax layer is
         // composed, derive L2 from the *new* palette (RFC-0002 §5 rule 2).
-        let authored_syntax = if composition.syntax.is_none() && composition.palette.is_some() {
-            palette_pack.tokens.syntax.as_ref()
+        let syntax_source = if composition.syntax.is_none() && composition.palette.is_some() {
+            palette_pack
         } else {
-            syntax_pack.tokens.syntax.as_ref()
+            syntax_pack
         };
-        let authored_diff = if composition.syntax.is_none() && composition.palette.is_some() {
-            palette_pack.tokens.diff.as_ref()
-        } else {
-            syntax_pack.tokens.diff.as_ref()
-        };
-        let authored_ui = if composition.syntax.is_none() && composition.palette.is_some() {
-            palette_pack.tokens.ui.as_ref()
-        } else {
-            syntax_pack.tokens.ui.as_ref()
-        };
-        let authored_markdown = if composition.syntax.is_none() && composition.palette.is_some() {
-            palette_pack.tokens.markdown.as_ref()
-        } else {
-            syntax_pack.tokens.markdown.as_ref()
-        };
-        let authored_agent = if composition.syntax.is_none() && composition.palette.is_some() {
-            palette_pack.tokens.agent.as_ref()
-        } else {
-            syntax_pack.tokens.agent.as_ref()
-        };
+        let authored_syntax = syntax_source.tokens.syntax.as_ref();
+        let authored_diff = syntax_source.tokens.diff.as_ref();
+        let authored_ui = syntax_source.tokens.ui.as_ref();
+        let authored_markdown = syntax_source.tokens.markdown.as_ref();
+        let authored_agent = syntax_source.tokens.agent.as_ref();
 
         let atmosphere = atmosphere_pack
             .tokens
@@ -241,11 +226,11 @@ impl ResolvedTheme {
             user,
             Some((
                 palette,
-                authored_syntax.cloned(),
-                authored_diff.cloned(),
-                authored_ui.cloned(),
-                authored_markdown.cloned(),
-                authored_agent.cloned(),
+                authored_syntax,
+                authored_diff,
+                authored_ui,
+                authored_markdown,
+                authored_agent,
             )),
             Some(atmosphere),
             Some((typography, overrides)),
@@ -259,30 +244,29 @@ impl ResolvedTheme {
         profile: RenderingProfile,
         _composition: &Composition,
         user: &UserOverrides,
-        layers: Option<AuthoredLayers>,
+        layers: Option<AuthoredLayers<'_>>,
         atmosphere: Option<AtmosphereTokens>,
         extras: Option<(TypographyTokens, Option<OverrideTokens>)>,
     ) -> Self {
         let (
-            palette,
+            palette_ref,
             authored_syntax,
             authored_diff,
             authored_ui,
             authored_markdown,
             authored_agent,
-        ) = layers.unwrap_or_else(|| {
-            (
-                pack.tokens.palette.clone(),
-                pack.tokens.syntax.clone(),
-                pack.tokens.diff.clone(),
-                pack.tokens.ui.clone(),
-                pack.tokens.markdown.clone(),
-                pack.tokens.agent.clone(),
-            )
-        });
-        let atmosphere =
+        ) = layers.unwrap_or((
+            &pack.tokens.palette,
+            pack.tokens.syntax.as_ref(),
+            pack.tokens.diff.as_ref(),
+            pack.tokens.ui.as_ref(),
+            pack.tokens.markdown.as_ref(),
+            pack.tokens.agent.as_ref(),
+        ));
+        let mut palette = palette_ref.clone();
+        let mut atmosphere =
             atmosphere.unwrap_or_else(|| pack.tokens.atmosphere.clone().unwrap_or_default());
-        let (typography, overrides) = extras.unwrap_or_else(|| {
+        let (mut typography, overrides) = extras.unwrap_or_else(|| {
             (
                 pack.tokens
                     .typography
@@ -297,16 +281,6 @@ impl ResolvedTheme {
                 .shader
                 .as_ref()
                 .is_some_and(|shader| shader.has_shader());
-
-        let mut syntax = derive_syntax(&palette, authored_syntax.as_ref());
-        let mut diff = derive_diff(&palette, authored_diff.as_ref());
-        let mut ui = derive_ui(&palette, authored_ui.as_ref());
-        let mut markdown = derive_markdown(&palette, &syntax, &ui, authored_markdown.as_ref());
-        let mut agent = derive_agent(&palette, &ui, has_atmosphere_bg, authored_agent.as_ref());
-        let mut palette = palette;
-        let mut atmosphere = atmosphere;
-        let mut typography = typography;
-        let mut accessibility_adjusted = false;
 
         // --- 3. Rendering-profile transform ---------------------------------
         let requested_profile = profile;
@@ -337,15 +311,17 @@ impl ResolvedTheme {
                 .as_ref()
                 .is_some_and(|shader| shader.has_shader());
 
+        let mut accessibility_adjusted = false;
+        let (mut syntax, mut diff, mut ui, mut markdown, mut agent);
+
         if effective_profile.is_accessibility() {
             // Force every required pair to WCAG AAA by lifting OKLCH lightness.
-            let adjusted = repair_palette_for_aaa(&mut palette);
-            accessibility_adjusted = adjusted;
-            syntax = derive_syntax(&palette, authored_syntax.as_ref());
-            diff = derive_diff(&palette, authored_diff.as_ref());
-            ui = derive_ui(&palette, authored_ui.as_ref());
-            markdown = derive_markdown(&palette, &syntax, &ui, authored_markdown.as_ref());
-            agent = derive_agent(&palette, &ui, false, authored_agent.as_ref());
+            accessibility_adjusted = repair_palette_for_aaa(&mut palette);
+            syntax = derive_syntax(&palette, authored_syntax);
+            diff = derive_diff(&palette, authored_diff);
+            ui = derive_ui(&palette, authored_ui);
+            markdown = derive_markdown(&palette, &syntax, &ui, authored_markdown);
+            agent = derive_agent(&palette, &ui, false, authored_agent);
             // Authored L2 colors are repaired too: a theme's hand-picked
             // syntax color must not be the one thing that stays illegible.
             accessibility_adjusted |= repair_layer_colors(
@@ -366,9 +342,16 @@ impl ResolvedTheme {
                 window.unfocused_opacity = None;
             }
             atmosphere.shader = None;
-        } else if !shader_enabled {
-            // `static` (or a shaderless theme): keep the wallpaper, drop the shader.
-            atmosphere.shader = None;
+        } else {
+            syntax = derive_syntax(&palette, authored_syntax);
+            diff = derive_diff(&palette, authored_diff);
+            ui = derive_ui(&palette, authored_ui);
+            markdown = derive_markdown(&palette, &syntax, &ui, authored_markdown);
+            agent = derive_agent(&palette, &ui, has_atmosphere_bg, authored_agent);
+            if !shader_enabled {
+                // `static` (or a shaderless theme): keep the wallpaper, drop the shader.
+                atmosphere.shader = None;
+            }
         }
 
         let effective_agent_surface = if effective_profile.is_accessibility() {
@@ -754,31 +737,7 @@ fn repair_pair(fg: Color, bg: Color, target: f64) -> Color {
 /// Pushes `subject` away from `anchor` on the OKLCH lightness axis until the
 /// pair clears `target`. Used when the foreground cannot move any further.
 fn lift_away_from(subject: Color, anchor: Color, target: f64) -> Color {
-    if subject.contrast_ratio(anchor) >= target {
-        return subject;
-    }
-    let base = subject.to_oklch();
-    let brighten = Color::WHITE.contrast_ratio(anchor) >= Color::BLACK.contrast_ratio(anchor);
-    let mut low = if brighten { base.l } else { 0.0 };
-    let mut high = if brighten { 1.0 } else { base.l };
-    let mut best = subject;
-    for _ in 0..24 {
-        let mid = (low + high) / 2.0;
-        let candidate = Oklch { l: mid, ..base }.to_color();
-        if candidate.contrast_ratio(anchor) >= target {
-            best = candidate;
-            if brighten {
-                high = mid;
-            } else {
-                low = mid;
-            }
-        } else if brighten {
-            low = mid;
-        } else {
-            high = mid;
-        }
-    }
-    best
+    subject.boost_contrast_to(anchor, target)
 }
 
 #[cfg(test)]

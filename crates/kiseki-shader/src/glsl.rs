@@ -268,14 +268,15 @@ fn rewrite_template_for_bottom_left(template: &str) -> BottomLeftRewrite {
     }
 }
 
-/// Builds the complete Vulkan GLSL 450 program used **only** for `naga`.
-fn validation_source(header: &str, template: &str, y_origin: GlslYOrigin) -> String {
-    let mut source = String::with_capacity(header.len() + template.len() + 4096);
+/// Builds the complete Vulkan GLSL 450 program used **only** for `naga`,
+/// reusing an already-compiled program body.
+fn validation_source_from_compiled(compiled_source: &str) -> String {
+    let mut source = String::with_capacity(compiled_source.len() + 512);
     source.push_str("#version 450\n");
     source.push_str("layout(location = 0) out vec4 kiseki_fragColor;\n");
     source.push_str(FRAME_BLOCK);
     source.push_str(CHANNEL_BINDINGS);
-    source.push_str(&compile_glsl_with_origin(header, template, y_origin).source);
+    source.push_str(compiled_source);
     source.push_str(
         r#"
 // --- Kiseki validation entry point ---------------------------------------
@@ -287,6 +288,12 @@ void main() {
 "#,
     );
     source
+}
+
+#[cfg(test)]
+fn validation_source(header: &str, template: &str, y_origin: GlslYOrigin) -> String {
+    let compiled = compile_glsl_with_origin(header, template, y_origin);
+    validation_source_from_compiled(&compiled.source)
 }
 
 /// Convenience: build the header for a theme and compile it at a profile for
@@ -317,30 +324,35 @@ pub fn compile_glsl_for_origin(
 /// top-left (macOS Metal) and bottom-left (Linux OpenGL) host origins, and
 /// entry-point / quality-contract checks.
 pub fn validate_glsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> ShaderReport {
+    validate_and_compile_glsl(theme, template, GlslYOrigin::TopLeft).0
+}
+
+/// Validates a theme GLSL template for both host Y-origins (in parallel) and
+/// returns the compiled program for `y_origin` without redundant compilation.
+pub fn validate_and_compile_glsl(
+    theme: &kiseki_schema::ResolvedTheme,
+    template: &str,
+    y_origin: GlslYOrigin,
+) -> (ShaderReport, GlslProgram) {
     let budget = Budget::for_profile(theme.profile);
-    let program = compile_glsl_for(theme, template);
+    let params = HeaderParams::from_theme(theme);
     let top_header = crate::header::build_header_with_origin(
         theme,
-        HeaderParams::from_theme(theme),
+        params,
         ShaderLanguage::Glsl,
         GlslYOrigin::TopLeft,
     );
-    let bottom_header = crate::header::build_header_with_origin(
-        theme,
-        HeaderParams::from_theme(theme),
-        ShaderLanguage::Glsl,
-        GlslYOrigin::BottomLeft,
-    );
+    let top_program = compile_glsl_with_origin(&top_header, template, GlslYOrigin::TopLeft);
 
     let mut report = ShaderReport::new(ShaderStage::Glsl, theme.profile);
     // Lint the *preprocessed* program: a 16-iteration loop guarded by
     // `#if KISEKI_QUALITY_LEVEL >= 3` must not count against Eco's budget, and
     // unsupported `#if`/`#elif` syntax produces a blocking diagnostic instead
     // of silently skipping an active Ghostty branch.
-    let (lint_source, pp_diagnostics) = crate::hlsl::expand_macros_checked(&program.source);
+    let (lint_source, pp_diagnostics) = crate::hlsl::expand_macros_checked(&top_program.source);
     report.diagnostics.extend(pp_diagnostics);
     report.lint = lint_with_budget(&lint_source, budget);
-    report.bytes = program.source.len();
+    report.bytes = top_program.source.len();
 
     // The theme template itself must declare the expected entry point; the
     // validation wrapper is not allowed to paper over a missing `mainImage`.
@@ -379,19 +391,50 @@ pub fn validate_glsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> Sh
         // Parse errors after a known-fatal lint would only add noise.
         report
             .diagnostics
-            .extend(report.lint.diagnostics.items.clone());
-        return report;
+            .extend(report.lint.diagnostics.items.iter().cloned());
+        let selected = match y_origin {
+            GlslYOrigin::TopLeft => top_program,
+            GlslYOrigin::BottomLeft => {
+                let bottom_header = crate::header::build_header_with_origin(
+                    theme,
+                    params,
+                    ShaderLanguage::Glsl,
+                    GlslYOrigin::BottomLeft,
+                );
+                compile_glsl_with_origin(&bottom_header, template, GlslYOrigin::BottomLeft)
+            }
+        };
+        return (report, selected);
     }
 
     report
         .diagnostics
-        .extend(report.lint.diagnostics.items.clone());
+        .extend(report.lint.diagnostics.items.iter().cloned());
 
-    match parse_and_validate(&validation_source(
-        &top_header,
-        template,
-        GlslYOrigin::TopLeft,
-    )) {
+    let bottom_header = crate::header::build_header_with_origin(
+        theme,
+        params,
+        ShaderLanguage::Glsl,
+        GlslYOrigin::BottomLeft,
+    );
+    let bottom_program =
+        compile_glsl_with_origin(&bottom_header, template, GlslYOrigin::BottomLeft);
+
+    let top_val = validation_source_from_compiled(&top_program.source);
+    let bottom_val = validation_source_from_compiled(&bottom_program.source);
+
+    // Both Y-origin variants are independent; validating them concurrently cuts
+    // single-shader naga latency nearly in half on multi-core hosts.
+    let (top_res, bottom_res) = std::thread::scope(|s| {
+        let bottom_handle = s.spawn(|| parse_and_validate(&bottom_val));
+        let top_res = parse_and_validate(&top_val);
+        let bottom_res = bottom_handle
+            .join()
+            .unwrap_or_else(|_| Err("GLSL OpenGL bridge validation thread panicked".to_string()));
+        (top_res, bottom_res)
+    });
+
+    match top_res {
         Ok(entry_points) => {
             if !entry_points.iter().any(|name| name == "main") {
                 report.diagnostics.push(Diagnostic::error(
@@ -399,11 +442,7 @@ pub fn validate_glsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> Sh
                     "compiled program has no `main` entry point",
                 ));
             }
-            match parse_and_validate(&validation_source(
-                &bottom_header,
-                template,
-                GlslYOrigin::BottomLeft,
-            )) {
+            match bottom_res {
                 Ok(_) => {
                     report.parsed = true;
                     report.validated = true;
@@ -423,7 +462,11 @@ pub fn validate_glsl(theme: &kiseki_schema::ResolvedTheme, template: &str) -> Sh
         }
     }
 
-    report
+    let selected = match y_origin {
+        GlslYOrigin::TopLeft => top_program,
+        GlslYOrigin::BottomLeft => bottom_program,
+    };
+    (report, selected)
 }
 
 /// Parses and validates a complete GLSL 450 program with `naga`.

@@ -4,8 +4,6 @@
 //! from L1 in OKLCH space. The same input always yields the same output, which
 //! is what makes the compiler snapshot-testable.
 
-use kiseki_types::Color;
-
 use crate::tokens::{
     AgentTokenSurfaceMode, AgentTokens, DiffTokens, MarkdownTokens, PaletteTokens,
     PartialAgentTokens, PartialDiffTokens, PartialMarkdownTokens, PartialSyntaxTokens,
@@ -20,7 +18,6 @@ pub fn derive_syntax(
     palette: &PaletteTokens,
     authored: Option<&PartialSyntaxTokens>,
 ) -> SyntaxTokens {
-    let authored = authored.cloned().unwrap_or_default();
     let accent = palette.accents.primary;
     let accent2 = palette.accents.secondary;
     let tertiary = palette.accents.tertiary;
@@ -29,59 +26,70 @@ pub fn derive_syntax(
     let semantic = &palette.semantic;
     let base = palette.surfaces.base;
 
-    let pick = |authored: Option<Color>, derived: Color| authored.unwrap_or(derived);
-
     SyntaxTokens {
-        keyword: pick(authored.keyword, accent2),
-        operator: pick(authored.operator, accent),
-        function: pick(authored.function, accent),
-        method: pick(authored.method, accent.mix_oklch(text.primary, 0.25)),
-        type_: pick(authored.r#type, ansi.cyan),
-        variable: pick(authored.variable, text.primary),
-        parameter: pick(authored.parameter, ansi.yellow),
-        property: pick(authored.property, tertiary),
-        string: pick(authored.string, ansi.green),
-        escape: pick(authored.escape, ansi.bright_green),
-        number: pick(authored.number, ansi.yellow),
-        boolean: pick(authored.boolean, ansi.yellow),
-        constant: pick(authored.constant, ansi.bright_magenta),
+        keyword: authored.and_then(|a| a.keyword).unwrap_or(accent2),
+        operator: authored.and_then(|a| a.operator).unwrap_or(accent),
+        function: authored.and_then(|a| a.function).unwrap_or(accent),
+        method: authored
+            .and_then(|a| a.method)
+            .unwrap_or_else(|| accent.mix_oklch(text.primary, 0.25)),
+        type_: authored.and_then(|a| a.r#type).unwrap_or(ansi.cyan),
+        variable: authored.and_then(|a| a.variable).unwrap_or(text.primary),
+        parameter: authored.and_then(|a| a.parameter).unwrap_or(ansi.yellow),
+        property: authored.and_then(|a| a.property).unwrap_or(tertiary),
+        string: authored.and_then(|a| a.string).unwrap_or(ansi.green),
+        escape: authored.and_then(|a| a.escape).unwrap_or(ansi.bright_green),
+        number: authored.and_then(|a| a.number).unwrap_or(ansi.yellow),
+        boolean: authored.and_then(|a| a.boolean).unwrap_or(ansi.yellow),
+        constant: authored
+            .and_then(|a| a.constant)
+            .unwrap_or(ansi.bright_magenta),
         // Comments must stay readable: clamp upward until they clear 3.0:1.
-        comment: pick(
-            authored.comment,
-            text.muted.boost_contrast_to(base, COMMENT_MIN_CONTRAST),
-        ),
-        punctuation: pick(authored.punctuation, palette.surfaces.overlay1),
-        tag: pick(authored.tag, accent2),
-        attribute: pick(authored.attribute, ansi.yellow),
-        macro_: pick(authored.r#macro, semantic.hint),
-        invalid: pick(authored.invalid, semantic.error),
+        comment: authored
+            .and_then(|a| a.comment)
+            .unwrap_or_else(|| text.muted.boost_contrast_to(base, COMMENT_MIN_CONTRAST)),
+        punctuation: authored
+            .and_then(|a| a.punctuation)
+            .unwrap_or(palette.surfaces.overlay1),
+        tag: authored.and_then(|a| a.tag).unwrap_or(accent2),
+        attribute: authored.and_then(|a| a.attribute).unwrap_or(ansi.yellow),
+        macro_: authored.and_then(|a| a.r#macro).unwrap_or(semantic.hint),
+        invalid: authored.and_then(|a| a.invalid).unwrap_or(semantic.error),
     }
 }
 
 /// Derives the complete diff layer, preferring author-provided values.
 pub fn derive_diff(palette: &PaletteTokens, authored: Option<&PartialDiffTokens>) -> DiffTokens {
-    let authored = authored.cloned().unwrap_or_default();
     let base = palette.surfaces.base;
     let semantic = &palette.semantic;
-    let pick = |authored: Option<Color>, derived: Color| authored.unwrap_or(derived);
 
     DiffTokens {
-        add_fg: pick(authored.add_fg, semantic.success),
-        add_bg: pick(authored.add_bg, base.mix_oklch(semantic.success, 0.16)),
-        delete_fg: pick(authored.delete_fg, semantic.error),
-        delete_bg: pick(authored.delete_bg, base.mix_oklch(semantic.error, 0.16)),
-        change_fg: pick(authored.change_fg, semantic.warning),
-        change_bg: pick(authored.change_bg, base.mix_oklch(semantic.warning, 0.16)),
-        inline_add_bg: pick(
-            authored.inline_add_bg,
-            base.mix_oklch(semantic.success, 0.28),
-        ),
-        inline_delete_bg: pick(
-            authored.inline_delete_bg,
-            base.mix_oklch(semantic.error, 0.28),
-        ),
-        context_fg: pick(authored.context_fg, palette.text.secondary),
-        hunk_header_fg: pick(authored.hunk_header_fg, semantic.info),
+        add_fg: authored.and_then(|a| a.add_fg).unwrap_or(semantic.success),
+        add_bg: authored
+            .and_then(|a| a.add_bg)
+            .unwrap_or_else(|| base.mix_oklch(semantic.success, 0.16)),
+        delete_fg: authored.and_then(|a| a.delete_fg).unwrap_or(semantic.error),
+        delete_bg: authored
+            .and_then(|a| a.delete_bg)
+            .unwrap_or_else(|| base.mix_oklch(semantic.error, 0.16)),
+        change_fg: authored
+            .and_then(|a| a.change_fg)
+            .unwrap_or(semantic.warning),
+        change_bg: authored
+            .and_then(|a| a.change_bg)
+            .unwrap_or_else(|| base.mix_oklch(semantic.warning, 0.16)),
+        inline_add_bg: authored
+            .and_then(|a| a.inline_add_bg)
+            .unwrap_or_else(|| base.mix_oklch(semantic.success, 0.28)),
+        inline_delete_bg: authored
+            .and_then(|a| a.inline_delete_bg)
+            .unwrap_or_else(|| base.mix_oklch(semantic.error, 0.28)),
+        context_fg: authored
+            .and_then(|a| a.context_fg)
+            .unwrap_or(palette.text.secondary),
+        hunk_header_fg: authored
+            .and_then(|a| a.hunk_header_fg)
+            .unwrap_or(semantic.info),
     }
 }
 
@@ -92,26 +100,35 @@ pub fn derive_markdown(
     ui: &UiTokens,
     authored: Option<&PartialMarkdownTokens>,
 ) -> MarkdownTokens {
-    let authored = authored.cloned().unwrap_or_default();
-    let pick = |authored: Option<Color>, derived: Color| authored.unwrap_or(derived);
     let base = palette.surfaces.base;
 
     MarkdownTokens {
-        text: pick(authored.text, palette.text.primary),
-        heading: pick(authored.heading, palette.accents.primary),
-        code: pick(authored.code, syntax.string),
-        code_block_bg: pick(authored.code_block_bg, palette.surfaces.mantle),
-        blockquote: pick(
-            authored.blockquote,
+        text: authored
+            .and_then(|a| a.text)
+            .unwrap_or(palette.text.primary),
+        heading: authored
+            .and_then(|a| a.heading)
+            .unwrap_or(palette.accents.primary),
+        code: authored.and_then(|a| a.code).unwrap_or(syntax.string),
+        code_block_bg: authored
+            .and_then(|a| a.code_block_bg)
+            .unwrap_or(palette.surfaces.mantle),
+        blockquote: authored.and_then(|a| a.blockquote).unwrap_or_else(|| {
             palette
                 .text
                 .muted
-                .boost_contrast_to(base, COMMENT_MIN_CONTRAST),
-        ),
-        link: pick(authored.link, palette.semantic.info),
-        strong: pick(authored.strong, palette.text.primary),
-        emph: pick(authored.emph, palette.accents.tertiary),
-        hr: pick(authored.hr, ui.border),
+                .boost_contrast_to(base, COMMENT_MIN_CONTRAST)
+        }),
+        link: authored
+            .and_then(|a| a.link)
+            .unwrap_or(palette.semantic.info),
+        strong: authored
+            .and_then(|a| a.strong)
+            .unwrap_or(palette.text.primary),
+        emph: authored
+            .and_then(|a| a.emph)
+            .unwrap_or(palette.accents.tertiary),
+        hr: authored.and_then(|a| a.hr).unwrap_or(ui.border),
     }
 }
 
@@ -122,8 +139,6 @@ pub fn derive_agent(
     has_atmosphere_bg: bool,
     authored: Option<&PartialAgentTokens>,
 ) -> AgentTokens {
-    let authored = authored.cloned().unwrap_or_default();
-    let pick = |authored: Option<Color>, derived: Color| authored.unwrap_or(derived);
     let base = palette.surfaces.base;
     let semantic = &palette.semantic;
     let default_surface = if has_atmosphere_bg {
@@ -133,72 +148,108 @@ pub fn derive_agent(
     };
 
     AgentTokens {
-        surface_mode: authored.surface_mode.unwrap_or(default_surface),
-        assistant_accent: pick(authored.assistant_accent, palette.accents.primary),
-        user_message_bg: pick(authored.user_message_bg, palette.surfaces.surface0),
-        user_message_fg: pick(authored.user_message_fg, palette.text.primary),
-        thinking_fg: pick(
-            authored.thinking_fg,
+        surface_mode: authored
+            .and_then(|a| a.surface_mode)
+            .unwrap_or(default_surface),
+        assistant_accent: authored
+            .and_then(|a| a.assistant_accent)
+            .unwrap_or(palette.accents.primary),
+        user_message_bg: authored
+            .and_then(|a| a.user_message_bg)
+            .unwrap_or(palette.surfaces.surface0),
+        user_message_fg: authored
+            .and_then(|a| a.user_message_fg)
+            .unwrap_or(palette.text.primary),
+        thinking_fg: authored.and_then(|a| a.thinking_fg).unwrap_or_else(|| {
             palette
                 .text
                 .muted
-                .boost_contrast_to(base, COMMENT_MIN_CONTRAST),
-        ),
-        permission_accent: pick(authored.permission_accent, semantic.warning),
-        prompt_border: pick(authored.prompt_border, ui.border_focused),
-        shell_border: pick(authored.shell_border, palette.accents.secondary),
-        tool_pending_bg: pick(
-            authored.tool_pending_bg,
-            base.mix_oklch(semantic.info, 0.14),
-        ),
-        tool_success_bg: pick(
-            authored.tool_success_bg,
-            base.mix_oklch(semantic.success, 0.12),
-        ),
-        tool_error_bg: pick(authored.tool_error_bg, base.mix_oklch(semantic.error, 0.14)),
-        tool_title_fg: pick(authored.tool_title_fg, semantic.info),
+                .boost_contrast_to(base, COMMENT_MIN_CONTRAST)
+        }),
+        permission_accent: authored
+            .and_then(|a| a.permission_accent)
+            .unwrap_or(semantic.warning),
+        prompt_border: authored
+            .and_then(|a| a.prompt_border)
+            .unwrap_or(ui.border_focused),
+        shell_border: authored
+            .and_then(|a| a.shell_border)
+            .unwrap_or(palette.accents.secondary),
+        tool_pending_bg: authored
+            .and_then(|a| a.tool_pending_bg)
+            .unwrap_or_else(|| base.mix_oklch(semantic.info, 0.14)),
+        tool_success_bg: authored
+            .and_then(|a| a.tool_success_bg)
+            .unwrap_or_else(|| base.mix_oklch(semantic.success, 0.12)),
+        tool_error_bg: authored
+            .and_then(|a| a.tool_error_bg)
+            .unwrap_or_else(|| base.mix_oklch(semantic.error, 0.14)),
+        tool_title_fg: authored
+            .and_then(|a| a.tool_title_fg)
+            .unwrap_or(semantic.info),
     }
 }
 
 /// Derives the complete window-chrome layer, preferring author-provided values.
 pub fn derive_ui(palette: &PaletteTokens, authored: Option<&PartialUiTokens>) -> UiTokens {
-    let authored = authored.cloned().unwrap_or_default();
     let surfaces = &palette.surfaces;
     let text = &palette.text;
-    let pick = |authored: Option<Color>, derived: Color| authored.unwrap_or(derived);
 
-    let crust_lightness = surfaces.crust.to_oklch().l;
-    let is_light = surfaces.base.to_oklch().l >= 0.5;
-    let unfocused_tab_bar = if is_light {
-        // Light palettes would turn muddy grey under a 0.8x multiplier; step
-        // gently downward on the lightness axis to stay perceptually light.
-        surfaces
-            .crust
-            .with_oklch_lightness((crust_lightness - 0.04).clamp(0.0, 1.0))
-    } else {
-        surfaces.crust.with_oklch_lightness(crust_lightness * 0.8)
-    };
+    let tab_bar_unfocused_bg = authored
+        .and_then(|a| a.tab_bar_unfocused_bg)
+        .unwrap_or_else(|| {
+            let crust_oklch = surfaces.crust.to_oklch();
+            let is_light = surfaces.base.to_oklch().l >= 0.5;
+            let next_l = if is_light {
+                // Light palettes would turn muddy grey under a 0.8x multiplier; step
+                // gently downward on the lightness axis to stay perceptually light.
+                (crust_oklch.l - 0.04).clamp(0.0, 1.0)
+            } else {
+                (crust_oklch.l * 0.8).clamp(0.0, 1.0)
+            };
+            kiseki_types::Oklch {
+                l: next_l,
+                ..crust_oklch
+            }
+            .to_color()
+        });
 
     UiTokens {
-        window_frame: pick(authored.window_frame, surfaces.surface2),
-        window_frame_unfocused: pick(
-            authored.window_frame_unfocused,
-            surfaces.surface2.mix_oklch(surfaces.base, 0.5),
-        ),
-        tab_bar_bg: pick(authored.tab_bar_bg, surfaces.crust),
-        tab_bar_unfocused_bg: pick(authored.tab_bar_unfocused_bg, unfocused_tab_bar),
-        tab_active_bg: pick(authored.tab_active_bg, surfaces.surface0),
-        tab_active_fg: pick(authored.tab_active_fg, text.primary),
-        tab_inactive_bg: pick(authored.tab_inactive_bg, surfaces.mantle),
-        tab_inactive_fg: pick(authored.tab_inactive_fg, surfaces.overlay0),
-        statusline_bg: pick(authored.statusline_bg, surfaces.surface0),
-        statusline_fg: pick(authored.statusline_fg, text.primary),
-        border: pick(authored.border, surfaces.surface2),
-        border_focused: pick(authored.border_focused, palette.accents.primary),
-        panel_bg: pick(
-            authored.panel_bg,
-            surfaces.base.mix_oklch(surfaces.mantle, 0.5),
-        ),
+        window_frame: authored
+            .and_then(|a| a.window_frame)
+            .unwrap_or(surfaces.surface2),
+        window_frame_unfocused: authored
+            .and_then(|a| a.window_frame_unfocused)
+            .unwrap_or_else(|| surfaces.surface2.mix_oklch(surfaces.base, 0.5)),
+        tab_bar_bg: authored
+            .and_then(|a| a.tab_bar_bg)
+            .unwrap_or(surfaces.crust),
+        tab_bar_unfocused_bg,
+        tab_active_bg: authored
+            .and_then(|a| a.tab_active_bg)
+            .unwrap_or(surfaces.surface0),
+        tab_active_fg: authored
+            .and_then(|a| a.tab_active_fg)
+            .unwrap_or(text.primary),
+        tab_inactive_bg: authored
+            .and_then(|a| a.tab_inactive_bg)
+            .unwrap_or(surfaces.mantle),
+        tab_inactive_fg: authored
+            .and_then(|a| a.tab_inactive_fg)
+            .unwrap_or(surfaces.overlay0),
+        statusline_bg: authored
+            .and_then(|a| a.statusline_bg)
+            .unwrap_or(surfaces.surface0),
+        statusline_fg: authored
+            .and_then(|a| a.statusline_fg)
+            .unwrap_or(text.primary),
+        border: authored.and_then(|a| a.border).unwrap_or(surfaces.surface2),
+        border_focused: authored
+            .and_then(|a| a.border_focused)
+            .unwrap_or(palette.accents.primary),
+        panel_bg: authored
+            .and_then(|a| a.panel_bg)
+            .unwrap_or_else(|| surfaces.base.mix_oklch(surfaces.mantle, 0.5)),
     }
 }
 

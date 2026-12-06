@@ -103,76 +103,84 @@ impl ContrastReport {
 /// Measures every required contrast pair for a palette.
 pub fn lint_contrast(palette: &PaletteTokens, syntax: Option<&SyntaxTokens>) -> ContrastReport {
     let base = palette.surfaces.base;
-    let mut checks = Vec::new();
+    let base_lum = base.relative_luminance();
+    let mut checks = Vec::with_capacity(if syntax.is_some() { 12 } else { 11 });
 
-    let mut push = |name: &str,
-                    foreground: Color,
-                    background: Color,
-                    minimum: f64,
-                    recommended: Option<f64>| {
-        checks.push(ContrastCheck {
-            name: name.to_string(),
-            foreground,
-            background,
-            ratio: foreground.contrast_ratio(background),
-            minimum,
-            recommended,
-        });
-    };
+    let mut push_against_base =
+        |name: &str, foreground: Color, minimum: f64, recommended: Option<f64>| {
+            checks.push(ContrastCheck {
+                name: name.to_string(),
+                foreground,
+                background: base,
+                ratio: foreground.contrast_ratio_with_luminance(base_lum),
+                minimum,
+                recommended,
+            });
+        };
 
-    push(
+    push_against_base(
         "text.primary",
         palette.text.primary,
-        base,
         threshold::TEXT_PRIMARY,
         None,
     );
-    push(
+    push_against_base(
         "text.secondary",
         palette.text.secondary,
-        base,
         threshold::TEXT_SECONDARY,
         None,
     );
-    push(
+    push_against_base(
         "text.muted",
         palette.text.muted,
-        base,
         threshold::TEXT_MUTED,
         Some(threshold::TEXT_MUTED_RECOMMENDED),
     );
     if let Some(syntax) = syntax {
-        push(
+        push_against_base(
             "syntax.comment",
             syntax.comment,
-            base,
             threshold::TEXT_MUTED,
             Some(threshold::TEXT_MUTED_RECOMMENDED),
         );
     }
-    for (name, color) in palette.ansi.contrast_checked() {
-        push(
-            &format!("ansi.{name}"),
+    for (name, color) in [
+        ("ansi.red", palette.ansi.red),
+        ("ansi.green", palette.ansi.green),
+        ("ansi.yellow", palette.ansi.yellow),
+        ("ansi.blue", palette.ansi.blue),
+        ("ansi.magenta", palette.ansi.magenta),
+        ("ansi.cyan", palette.ansi.cyan),
+    ] {
+        push_against_base(
+            name,
             color,
-            base,
             threshold::ANSI,
             Some(threshold::ANSI_RECOMMENDED),
         );
     }
-    push(
-        "interaction.selectionFg",
-        palette.interaction.selection_fg,
-        palette.interaction.selection_bg,
-        threshold::SELECTION,
-        Some(threshold::SELECTION_RECOMMENDED),
-    );
-    push(
-        "interaction.cursorText",
-        palette.interaction.cursor_text,
-        palette.interaction.cursor,
-        threshold::CURSOR,
-        None,
-    );
+    checks.push(ContrastCheck {
+        name: "interaction.selectionFg".to_string(),
+        foreground: palette.interaction.selection_fg,
+        background: palette.interaction.selection_bg,
+        ratio: palette
+            .interaction
+            .selection_fg
+            .contrast_ratio(palette.interaction.selection_bg),
+        minimum: threshold::SELECTION,
+        recommended: Some(threshold::SELECTION_RECOMMENDED),
+    });
+    checks.push(ContrastCheck {
+        name: "interaction.cursorText".to_string(),
+        foreground: palette.interaction.cursor_text,
+        background: palette.interaction.cursor,
+        ratio: palette
+            .interaction
+            .cursor_text
+            .contrast_ratio(palette.interaction.cursor),
+        minimum: threshold::CURSOR,
+        recommended: None,
+    });
 
     ContrastReport { checks }
 }
@@ -184,17 +192,23 @@ pub fn lint_agent_contrast(
     agent: &AgentTokens,
 ) -> ContrastReport {
     let base = palette.surfaces.base;
-    let mut checks = Vec::new();
+    let base_lum = base.relative_luminance();
+    let mut checks = Vec::with_capacity(9);
     let mut push = |name: &str,
                     foreground: Color,
                     background: Color,
                     minimum: f64,
                     recommended: Option<f64>| {
+        let ratio = if background == base {
+            foreground.contrast_ratio_with_luminance(base_lum)
+        } else {
+            foreground.contrast_ratio(background)
+        };
         checks.push(ContrastCheck {
             name: name.to_string(),
             foreground,
             background,
-            ratio: foreground.contrast_ratio(background),
+            ratio,
             minimum,
             recommended,
         });

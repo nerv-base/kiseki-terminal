@@ -357,6 +357,15 @@ pub fn build_agent_profile(
     shader: Option<&Path>,
 ) -> WtAgentProfilePayload {
     let base = build(theme, font_families, wallpaper, shader);
+    build_agent_profile_from(base, theme)
+}
+
+/// Converts an already-built [`WtVisualPayload`] for `theme` into a dedicated
+/// `Kiseki Agent` profile payload without re-running [`build`].
+pub(crate) fn build_agent_profile_from(
+    base: WtVisualPayload,
+    theme: &ResolvedTheme,
+) -> WtAgentProfilePayload {
     let scheme_name = format!("{AGENT_SCHEME_PREFIX}{}", theme.name);
     let mut scheme = base.scheme;
     if let Some(obj) = scheme.as_object_mut() {

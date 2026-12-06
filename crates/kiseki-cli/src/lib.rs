@@ -1268,10 +1268,39 @@ impl App {
         donors: &BTreeMap<ThemeId, kiseki_pkg::LoadedTheme>,
         shader_validated_for_profile: bool,
     ) -> Result<kiseki_compiler::CompileOutput> {
-        let (_, inventory) = self.font_inventory();
-        let families = {
-            let statuses = font_status(&theme.typography.families, &inventory, self.platform.os());
-            kiseki_platform::config_families(&statuses)
+        self.compile_theme_with_donors_and_agent_opts(
+            loaded,
+            theme,
+            agent_theme,
+            state,
+            donors,
+            shader_validated_for_profile,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compile_theme_with_donors_and_agent_opts(
+        &self,
+        loaded: &kiseki_pkg::LoadedTheme,
+        theme: &ResolvedTheme,
+        agent_theme: Option<&ResolvedTheme>,
+        state: &State,
+        donors: &BTreeMap<ThemeId, kiseki_pkg::LoadedTheme>,
+        shader_validated_for_profile: bool,
+        resolve_fonts: bool,
+    ) -> Result<kiseki_compiler::CompileOutput> {
+        let inventory = if resolve_fonts {
+            Some(self.font_inventory().1)
+        } else {
+            None
+        };
+        let families = match inventory.as_ref() {
+            Some(inv) => {
+                let statuses = font_status(&theme.typography.families, inv, self.platform.os());
+                kiseki_platform::config_families(&statuses)
+            }
+            None => Vec::new(),
         };
         // `kiseki compose` may donate the atmosphere (wallpaper + shaders) and
         // the overrides (logo) from other themes. The resolved theme already
@@ -1303,9 +1332,10 @@ impl App {
         let mut agent_logo: Option<String> = None;
         if let Some(ag) = agent_theme {
             if ag.id != theme.id || state.agent.mode == AgentSlotMode::Independent {
-                let ag_statuses =
-                    font_status(&ag.typography.families, &inventory, self.platform.os());
-                agent_font_families = kiseki_platform::config_families(&ag_statuses);
+                if let Some(inv) = inventory.as_ref() {
+                    let ag_statuses = font_status(&ag.typography.families, inv, self.platform.os());
+                    agent_font_families = kiseki_platform::config_families(&ag_statuses);
+                }
                 let ag_loaded = if ag.id == loaded.pack.manifest.id {
                     None
                 } else {
@@ -1463,7 +1493,18 @@ impl App {
         let composition = self.composition(&state_after);
         let donors = self.load_composition_donors(&composition, profile, Some(loaded))?;
         let theme = self.resolve_with_donors(loaded, &state_after, profile, &donors)?;
-        let output = self.compile_theme_with_donors(loaded, &theme, &state_after, &donors, true)?;
+        // Warm the lazy PATH executable index in parallel with font cache +
+        // artifact compilation so `TransactionManager::detect` hits a warm map.
+        let output = std::thread::scope(|scope| {
+            let platform = &self.platform;
+            let warm = scope.spawn(move || {
+                let _ = platform.which("pwsh");
+            });
+            let compiled =
+                self.compile_theme_with_donors(loaded, &theme, &state_after, &donors, true);
+            let _ = warm.join();
+            compiled
+        })?;
         let state_before = self.state_or_initial();
         let mut state_after = state_after;
         state_after.active_theme = loaded.pack.manifest.id.clone();
@@ -1530,50 +1571,69 @@ impl App {
 
     // -------------------------------------------------------------- status
     fn status(&mut self) -> Result<()> {
-        let deps = self.probe_deps_summary();
-        let adapters = self.detect_all();
-        let mut theme = None;
-        let mut agent_theme = None;
-        let mut artifacts = None;
-        if let Some(state) = self.state.as_ref() {
-            let profile = state.rendering.profile;
-            if let Ok(loaded) = self.load_theme_for_profile(&state.active_theme, profile) {
-                let composition = self.composition(state);
-                if let Ok(donors) =
-                    self.load_composition_donors(&composition, profile, Some(&loaded))
-                {
-                    if let Ok(resolved) = self.resolve_with_donors(&loaded, state, profile, &donors)
-                    {
-                        let resolved_agent = self
-                            .resolve_agent_theme(state, Some(&loaded), Some(&resolved))
-                            .ok();
-                        artifacts = self
-                            .compile_theme_with_donors_and_agent(
-                                &loaded,
-                                &resolved,
-                                resolved_agent.as_ref(),
-                                state,
-                                &donors,
-                                true,
-                            )
-                            .ok()
-                            .map(|output| output.artifacts);
-                        agent_theme = resolved_agent;
-                        theme = Some(resolved);
+        let (deps, adapters, (theme, agent_theme, artifacts), cached_update) =
+            std::thread::scope(|scope| {
+                let deps_handle = scope.spawn(|| self.probe_deps_summary());
+                let adapters_handle = scope.spawn(|| self.detect_all());
+                let update_handle = scope.spawn(|| {
+                    if self.config.auto_update_check {
+                        self_update::cached_update_notice(
+                            &self.platform,
+                            &self.paths,
+                            self.config.update_channel,
+                        )
+                    } else {
+                        None
+                    }
+                });
+
+                let mut theme = None;
+                let mut agent_theme = None;
+                let mut artifacts = None;
+                if let Some(state) = self.state.as_ref() {
+                    let profile = state.rendering.profile;
+                    if let Ok(loaded) = self.load_theme_for_profile(&state.active_theme, profile) {
+                        let composition = self.composition(state);
+                        if let Ok(donors) =
+                            self.load_composition_donors(&composition, profile, Some(&loaded))
+                        {
+                            if let Ok(resolved) =
+                                self.resolve_with_donors(&loaded, state, profile, &donors)
+                            {
+                                let resolved_agent = self
+                                    .resolve_agent_theme(state, Some(&loaded), Some(&resolved))
+                                    .ok();
+                                artifacts = self
+                                    .compile_theme_with_donors_and_agent_opts(
+                                        &loaded,
+                                        &resolved,
+                                        resolved_agent.as_ref(),
+                                        state,
+                                        &donors,
+                                        true,
+                                        false,
+                                    )
+                                    .ok()
+                                    .map(|output| output.artifacts);
+                                agent_theme = resolved_agent;
+                                theme = Some(resolved);
+                            }
+                        }
                     }
                 }
-            }
-        }
 
-        let cached_update = if self.config.auto_update_check {
-            self_update::cached_update_notice(
-                &self.platform,
-                &self.paths,
-                self.config.update_channel,
-            )
-        } else {
-            None
-        };
+                let deps = deps_handle.join().expect("deps probe thread panicked");
+                let adapters = adapters_handle
+                    .join()
+                    .expect("adapter detect thread panicked");
+                let cached_update = update_handle.join().expect("update notice thread panicked");
+                (
+                    deps,
+                    adapters,
+                    (theme, agent_theme, artifacts),
+                    cached_update,
+                )
+            });
 
         if self.json {
             let mut payload = json!({
@@ -3263,54 +3323,67 @@ impl App {
         let mut state = self.state_or_initial();
         let current = state.rendering.profile;
         let id = state.active_theme.clone();
-        let probe_loaded = self
-            .library
-            .load_readonly_for_profile(&self.platform, &id, current)?;
-        let probe_resolved = self.resolve(&probe_loaded, &state, current)?;
-        let declared = probe_resolved.declared_shader_profiles.clone();
-        let available = probe_resolved.available_profiles();
-        let preferred_dynamic = if probe_resolved.default_profile.is_dynamic() {
-            Some(probe_resolved.default_profile)
+        let action_str = action.as_deref().unwrap_or("toggle");
+        let target = if matches!(action_str, "off" | "disable") {
+            RenderingProfile::Static
         } else {
-            declared.last().copied()
-        };
+            let probe_resolved = if state.composition.atmosphere.is_none() {
+                let pack = self.library.load_pack_readonly(&id)?;
+                ResolvedTheme::from_pack(&pack, current)
+            } else {
+                let probe_loaded =
+                    self.library
+                        .load_readonly_for_profile(&self.platform, &id, current)?;
+                self.resolve(&probe_loaded, &state, current)?
+            };
+            let declared = probe_resolved.declared_shader_profiles.clone();
+            let available = probe_resolved.available_profiles();
+            let preferred_dynamic = if probe_resolved.default_profile.is_dynamic() {
+                Some(probe_resolved.default_profile)
+            } else {
+                declared.last().copied()
+            };
 
-        let target = match action.as_deref().unwrap_or("toggle") {
-            "on" | "enable" => preferred_dynamic.ok_or_else(|| {
-                KisekiError::other(match self.ui.lang() {
-                    Lang::Zh => {
-                        format!("主题 `{id}` 未包含动态 Shader，仅支持 static / accessibility")
+            match action_str {
+                "on" | "enable" => preferred_dynamic.ok_or_else(|| {
+                    KisekiError::other(match self.ui.lang() {
+                        Lang::Zh => {
+                            format!("主题 `{id}` 未包含动态 Shader，仅支持 static / accessibility")
+                        }
+                        Lang::En => format!(
+                            "theme '{id}' ships no live shader (supports static / accessibility)"
+                        ),
+                    })
+                })?,
+                "toggle" => {
+                    if current.is_dynamic() {
+                        RenderingProfile::Static
+                    } else {
+                        preferred_dynamic.ok_or_else(|| {
+                            KisekiError::other(match self.ui.lang() {
+                                Lang::Zh => format!(
+                                    "主题 `{id}` 未包含动态 Shader，仅支持 static / accessibility"
+                                ),
+                                Lang::En => format!(
+                                    "theme '{id}' ships no live shader (supports static / accessibility)"
+                                ),
+                            })
+                        })?
                     }
-                    Lang::En => format!(
-                        "theme '{id}' ships no live shader (supports static / accessibility)"
-                    ),
-                })
-            })?,
-            "off" | "disable" => RenderingProfile::Static,
-            "toggle" => {
-                if current.is_dynamic() {
-                    RenderingProfile::Static
-                } else {
-                    preferred_dynamic.ok_or_else(|| {
-                        KisekiError::other(match self.ui.lang() {
-                            Lang::Zh => format!("主题 `{id}` 未包含动态 Shader，仅支持 static / accessibility"),
-                            Lang::En => format!("theme '{id}' ships no live shader (supports static / accessibility)"),
-                        })
-                    })?
                 }
-            }
-            other => {
-                let parsed: RenderingProfile = other.parse()?;
-                if !available.contains(&parsed) {
-                    let owner = state
-                        .composition
-                        .atmosphere
-                        .as_ref()
-                        .map(ThemeId::as_str)
-                        .unwrap_or(id.as_str());
-                    return Err(self.unsupported_profile_error(owner, parsed, &available));
+                other => {
+                    let parsed: RenderingProfile = other.parse()?;
+                    if !available.contains(&parsed) {
+                        let owner = state
+                            .composition
+                            .atmosphere
+                            .as_ref()
+                            .map(ThemeId::as_str)
+                            .unwrap_or(id.as_str());
+                        return Err(self.unsupported_profile_error(owner, parsed, &available));
+                    }
+                    parsed
                 }
-                parsed
             }
         };
         state.rendering.profile = target;

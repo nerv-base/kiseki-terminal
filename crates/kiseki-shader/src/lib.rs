@@ -18,12 +18,15 @@ pub mod report;
 pub use budget::Budget;
 pub use glsl::{
     compile_glsl, compile_glsl_for, compile_glsl_for_origin, compile_glsl_with_origin,
-    lint_glsl_source, validate_glsl, GlslProgram,
+    lint_glsl_source, validate_and_compile_glsl, validate_glsl, GlslProgram,
 };
 pub use header::{
     build_header, build_header_with_origin, GlslYOrigin, HeaderParams, ShaderLanguage,
 };
-pub use hlsl::{compile_hlsl, compile_hlsl_for, lint_hlsl_source, validate_hlsl, HlslProgram};
+pub use hlsl::{
+    compile_hlsl, compile_hlsl_for, lint_hlsl_source, validate_and_compile_hlsl, validate_hlsl,
+    HlslProgram,
+};
 pub use lint::{lint_source, SourceLint};
 pub use parity::check_shader_parity;
 pub use report::{ShaderReport, ShaderStage};

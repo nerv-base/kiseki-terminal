@@ -279,15 +279,11 @@ impl State {
         paths: &KisekiPaths,
         sync: SyncMode,
     ) -> Result<()> {
-        let encoded = serde_json::to_string_pretty(self)
+        let mut encoded = serde_json::to_vec_pretty(self)
             .map_err(|error| KisekiError::Json(error.to_string()))?;
-        platform.create_dir_all(paths.config_dir())?;
+        encoded.push(b'\n');
         reject_read_only(
-            platform.write_preserving_symlinks_with_sync(
-                &paths.state_file(),
-                format!("{encoded}\n").as_bytes(),
-                sync,
-            )?,
+            platform.write_preserving_symlinks_with_sync(&paths.state_file(), &encoded, sync)?,
             &paths.state_file(),
         )?;
         Ok(())
@@ -312,11 +308,11 @@ impl State {
         paths: &KisekiPaths,
         sync: SyncMode,
     ) -> Result<()> {
-        platform.create_dir_all(paths.config_dir())?;
+        let payload = format!("{}\n", self.generation);
         reject_read_only(
             platform.write_preserving_symlinks_with_sync(
                 &paths.gen_file(),
-                format!("{}\n", self.generation).as_bytes(),
+                payload.as_bytes(),
                 sync,
             )?,
             &paths.gen_file(),

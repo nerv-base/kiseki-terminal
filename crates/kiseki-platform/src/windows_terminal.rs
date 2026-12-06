@@ -76,22 +76,38 @@ pub(super) fn current_package_family() -> Option<String> {
     // GetPackageFamilyName includes the terminator in its returned length.
     let family = String::from_utf16(family.get(..length as usize)?.strip_suffix(&[0])?).ok()?;
 
-    // An extended-length Win32 path can contain 32,767 WCHARs plus a terminator.
-    let mut image = vec![0; 32_768];
-    let mut length = image.len() as u32;
-    // SAFETY: the image buffer has length writable WCHARs and the handle is live.
-    if unsafe {
+    // Start with a 512-WCHAR stack buffer (~1 KiB) and only allocate the
+    // 32,768-WCHAR extended-length buffer if the OS reports ERROR_INSUFFICIENT_BUFFER (122).
+    let mut stack_buf = [0u16; 512];
+    let mut length = stack_buf.len() as u32;
+    let image = if unsafe {
         QueryFullProcessImageNameW(
             process.as_raw_handle(),
             PROCESS_NAME_WIN32,
-            image.as_mut_ptr(),
+            stack_buf.as_mut_ptr(),
             &mut length,
         )
-    } == 0
+    } != 0
     {
+        OsString::from_wide(stack_buf.get(..length as usize)?)
+    } else if std::io::Error::last_os_error().raw_os_error() == Some(122) {
+        let mut heap_buf = vec![0u16; 32_768];
+        let mut heap_len = heap_buf.len() as u32;
+        if unsafe {
+            QueryFullProcessImageNameW(
+                process.as_raw_handle(),
+                PROCESS_NAME_WIN32,
+                heap_buf.as_mut_ptr(),
+                &mut heap_len,
+            )
+        } == 0
+        {
+            return None;
+        }
+        OsString::from_wide(heap_buf.get(..heap_len as usize)?)
+    } else {
         return None;
-    }
-    let image = OsString::from_wide(image.get(..length as usize)?);
+    };
     let family = host_package_family(Path::new(&image), &family)?;
 
     // A tab can move or close between the window lookup and OpenProcess. Recheck
