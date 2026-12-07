@@ -7,12 +7,12 @@ use serde::Serialize;
 
 use crate::Platform;
 
-pub const OMP_VERSION: &str = "33.4.1";
+pub const OMP_VERSION: &str = "33.4.2";
 // GitHub fastfetch-cli/fastfetch releases/latest on 2026-11-26.
-pub const FASTFETCH_VERSION: &str = "2.71.0";
+pub const FASTFETCH_VERSION: &str = "2.72.0";
 pub const BAT_VERSION: &str = "0.27.0";
 pub const FZF_VERSION: &str = "0.75.0";
-pub const ZOXIDE_VERSION: &str = "0.10.0";
+pub const ZOXIDE_VERSION: &str = "0.11.0";
 pub const JETBRAINS_MONO_NF_TAG: &str = "v3.5.1";
 
 pub const INSTALLER_REMEDY: &str = "运行 `kiseki deps install`";
