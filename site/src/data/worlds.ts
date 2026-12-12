@@ -121,6 +121,10 @@ export const I18N: Record<
     docs_search_placeholder: string;
     back_home: string;
     go_dl: string;
+    xmas_pill: string;
+    xmas_pill_cta: string;
+    xmas_nav_on: string;
+    xmas_nav_off: string;
   }
 > = {
   zh: {
@@ -137,7 +141,7 @@ export const I18N: Record<
     cta_try: '在线试玩 ↓',
     world_hint: 'SCENE SELECT // 按键 1–4 切换主题',
     act1_title: '「 在线试玩终端 」',
-    act1_desc: '不用安装，直接点下面切换或敲命令看效果。',
+    act1_desc: '不用安装，直接点下面切换或敲命令（试试输入 merry）看效果。',
     try_mix1: '混搭: 夜樱×星屑',
     try_mix2: '混搭: 弐号機×雨夜',
     split_wide: '视图: 宽屏 (Wide)',
@@ -158,6 +162,10 @@ export const I18N: Record<
     docs_search_placeholder: '搜索文档或命令...',
     back_home: '← 返回主页',
     go_dl: '前往下载页',
+    xmas_pill: '2026 圣诞特别企划 · 欢迎到主题市场发现冬日社区主题',
+    xmas_pill_cta: '逛主题市场 →',
+    xmas_nav_on: '圣诞氛围',
+    xmas_nav_off: '开启圣诞',
   },
   en: {
     nav_home: 'Home',
@@ -173,7 +181,7 @@ export const I18N: Record<
     cta_try: 'Try Live ↓',
     world_hint: 'SCENE SELECT // PRESS 1–4',
     act1_title: '「 Try It Live 」',
-    act1_desc: 'No install required — click below or type a command.',
+    act1_desc: 'No install required — click below or type a command (try merry).',
     try_mix1: 'Mix: Sakura × 8-Bit',
     try_mix2: 'Mix: UNIT-02 × Rain',
     split_wide: 'View: Wide Pane',
@@ -194,5 +202,9 @@ export const I18N: Record<
     docs_search_placeholder: 'Search docs or commands...',
     back_home: '← Back to Home',
     go_dl: 'Go to Download',
+    xmas_pill: 'Christmas 2026 Special · Discover festive themes in Gallery',
+    xmas_pill_cta: 'Explore Gallery →',
+    xmas_nav_on: 'XMAS',
+    xmas_nav_off: 'XMAS OFF',
   },
 };

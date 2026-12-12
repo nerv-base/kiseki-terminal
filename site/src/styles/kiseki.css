@@ -413,8 +413,21 @@ html {
   transform: translateY(0);
 }
 
+/* Architectural Winter Fairy-Light Garland micro-LED shimmer */
+@keyframes k-xmas-twinkle {
+  0%, 100% { opacity: 0.42; transform: translate(-50%, -50%) scale(0.92); }
+  50% { opacity: 0.96; transform: translate(-50%, -50%) scale(1.18); }
+}
+.k-xmas-bulb {
+  position: absolute;
+  border-radius: 9999px;
+  transform: translate(-50%, -50%);
+  animation: k-xmas-twinkle 3.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .k-cursor-blink, .k-scroll-line, .k-curtain-bar { animation: none; }
+  .k-cursor-blink, .k-scroll-line, .k-curtain-bar, .k-xmas-bulb { animation: none; }
+  .k-xmas-bulb { opacity: 0.72; }
   #k-scene-wipe.is-wiping, .k-lockup-anim { animation: none; opacity: 1; transform: none; }
   .k-reveal { opacity: 1; transform: none; transition: none; }
   #k-boot-curtain { display: none; }

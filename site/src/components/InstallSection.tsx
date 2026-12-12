@@ -5,6 +5,7 @@ import type { DocChapterId, InstallTab, Lang, ThemeId } from '../types/theme';
 
 interface InstallSectionProps {
   lang: Lang;
+  xmasMode: boolean;
   atmosphereId: ThemeId;
   detectedOS: DetectedOS;
   installTab: InstallTab;
@@ -26,6 +27,7 @@ const INSTALL_TABS: Array<{ id: InstallTab; label: string }> = [
 
 export const InstallSection: FC<InstallSectionProps> = ({
   lang,
+  xmasMode,
   atmosphereId,
   detectedOS,
   installTab,
@@ -208,7 +210,7 @@ export const InstallSection: FC<InstallSectionProps> = ({
               <span>· kisekiterm.dev</span>
             </div>
             <div id="k-ed-egg" style={{ color: 'var(--k-accent-secondary)' }}>
-              {meta.egg}
+              {xmasMode ? `${meta.egg} · ✶ MERRY XMAS '26` : meta.egg}
             </div>
           </div>
         </footer>

@@ -14,10 +14,11 @@ interface HeroSectionProps {
   typographyId: ThemeId;
   profile: ShaderProfile;
   lang: Lang;
+  xmasMode: boolean;
   heroCmd: string;
   onSelectTheme: (id: ThemeId) => void;
   onToggleShader: () => void;
-  onNavigate: (target: 'terminal' | 'download' | 'docs') => void;
+  onNavigate: (target: 'terminal' | 'download' | 'docs' | 'gallery') => void;
 }
 
 export const HeroSection: FC<HeroSectionProps> = ({
@@ -31,6 +32,7 @@ export const HeroSection: FC<HeroSectionProps> = ({
   typographyId,
   profile,
   lang,
+  xmasMode,
   heroCmd,
   onSelectTheme,
   onToggleShader,
@@ -173,6 +175,30 @@ export const HeroSection: FC<HeroSectionProps> = ({
 
           {/* Horizontal Lockup */}
           <div className="space-y-4 min-w-0">
+            {xmasMode && (
+              <button
+                id="k-hero-xmas-banner"
+                type="button"
+                onClick={() => onNavigate('gallery')}
+                className="group inline-flex items-center gap-2.5 px-2.5 py-1 border backdrop-blur-sm cursor-pointer font-k-mono text-[0.6875rem] tracking-[0.08em] transition-colors"
+                style={{
+                  background: 'rgba(10, 15, 37, 0.72)',
+                  borderColor: 'rgba(255, 212, 121, 0.42)',
+                  color: '#F5F2EB',
+                  borderRadius: '2px',
+                }}
+              >
+                <span style={{ color: '#FFD479' }} aria-hidden="true">✶</span>
+                <span className="truncate">{t.xmas_pill}</span>
+                <span
+                  className="font-bold shrink-0 group-hover:translate-x-0.5 transition-transform"
+                  style={{ color: '#FF7A8A' }}
+                >
+                  {t.xmas_pill_cta}
+                </span>
+              </button>
+            )}
+
             <div className="space-y-2">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <span className="w-5 h-px shrink-0 opacity-75" style={{ background: 'var(--k-accent-primary)' }} />

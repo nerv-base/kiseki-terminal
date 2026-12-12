@@ -7,18 +7,22 @@ interface HeaderProps {
   view: ViewMode;
   scrolled: boolean;
   lang: Lang;
+  xmasMode: boolean;
   galleryMode?: GalleryCanvasMode;
   onNavigate: (target: 'home' | 'terminal' | 'gallery' | 'download' | 'docs') => void;
   onToggleLang: () => void;
+  onToggleXmas: () => void;
 }
 
 export const Header: FC<HeaderProps> = ({
   view,
   scrolled,
   lang,
+  xmasMode,
   galleryMode = 'dark',
   onNavigate,
   onToggleLang,
+  onToggleXmas,
 }) => {
   const t = I18N[lang];
   const isHomeActive = view === 'landing';
@@ -64,44 +68,62 @@ export const Header: FC<HeaderProps> = ({
           className="bg-transparent border-0 p-0 cursor-pointer flex items-center gap-2.5"
           style={{ color: navPrimary }}
         >
-          <svg
-            xmlns="http://www.w3.org/2000/svg"
-            viewBox="0 0 32 32"
-            shapeRendering="crispEdges"
-            className="w-[1.375rem] h-[1.375rem] shrink-0"
-            aria-hidden="true"
-          >
-            <rect x="4" y="4" width="26" height="26" fill="#FF82B8" fillOpacity="0.34" />
-            <rect x="2" y="2" width="26" height="26" fill="#66F0FF" fillOpacity="0.28" />
-            <rect x="3" y="3" width="26" height="26" fill="#0A0F25" />
-            <rect x="4" y="2" width="24" height="1" fill="#7AA2F7" />
-            <rect x="4" y="29" width="24" height="1" fill="#7AA2F7" />
-            <rect x="2" y="4" width="1" height="24" fill="#7AA2F7" />
-            <rect x="29" y="4" width="1" height="24" fill="#7AA2F7" />
-            <rect x="3" y="3" width="1" height="1" fill="#66F0FF" />
-            <rect x="28" y="3" width="1" height="1" fill="#FF82B8" />
-            <rect x="3" y="28" width="1" height="1" fill="#66F0FF" />
-            <rect x="28" y="28" width="1" height="1" fill="#FF82B8" />
-            <rect x="4" y="4" width="24" height="4" fill="#172046" />
-            <rect x="5" y="5" width="2" height="2" fill="#FF6B8B" />
-            <rect x="8" y="5" width="2" height="2" fill="#FFD580" />
-            <rect x="11" y="5" width="2" height="2" fill="#72F1B8" />
-            <rect x="4" y="8" width="24" height="1" fill="#2A376E" />
-            <rect x="7" y="13" width="2" height="2" fill="#66F0FF" />
-            <rect x="9" y="15" width="2" height="2" fill="#66F0FF" />
-            <rect x="11" y="17" width="2" height="2" fill="#99F7FF" />
-            <rect x="9" y="19" width="2" height="2" fill="#66F0FF" />
-            <rect x="7" y="21" width="2" height="2" fill="#66F0FF" />
-            <rect x="14" y="21" width="6" height="2" fill="#FF82B8" />
-            <rect x="22" y="11" width="1" height="5" fill="#FFE5A3" />
-            <rect x="20" y="13" width="5" height="1" fill="#FFE5A3" />
-            <rect x="21" y="12" width="3" height="3" fill="#FFF8DC" />
-            <rect x="22" y="13" width="1" height="1" fill="#FFFFFF" />
-            <rect x="17" y="11" width="1" height="1" fill="#FF82B8" />
-            <rect x="25" y="17" width="1" height="1" fill="#66F0FF" />
-            <rect x="23" y="22" width="2" height="2" fill="#B48EFE" />
-            <rect x="5" y="26" width="22" height="1" fill="#1D2754" />
-          </svg>
+          <span className="relative inline-flex shrink-0">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              viewBox="0 0 32 32"
+              shapeRendering="crispEdges"
+              className="w-[1.375rem] h-[1.375rem] shrink-0"
+              aria-hidden="true"
+            >
+              <rect x="4" y="4" width="26" height="26" fill="#FF82B8" fillOpacity="0.34" />
+              <rect x="2" y="2" width="26" height="26" fill="#66F0FF" fillOpacity="0.28" />
+              <rect x="3" y="3" width="26" height="26" fill="#0A0F25" />
+              <rect x="4" y="2" width="24" height="1" fill="#7AA2F7" />
+              <rect x="4" y="29" width="24" height="1" fill="#7AA2F7" />
+              <rect x="2" y="4" width="1" height="24" fill="#7AA2F7" />
+              <rect x="29" y="4" width="1" height="24" fill="#7AA2F7" />
+              <rect x="3" y="3" width="1" height="1" fill="#66F0FF" />
+              <rect x="28" y="3" width="1" height="1" fill="#FF82B8" />
+              <rect x="3" y="28" width="1" height="1" fill="#66F0FF" />
+              <rect x="28" y="28" width="1" height="1" fill="#FF82B8" />
+              <rect x="4" y="4" width="24" height="4" fill="#172046" />
+              <rect x="5" y="5" width="2" height="2" fill="#FF6B8B" />
+              <rect x="8" y="5" width="2" height="2" fill="#FFD580" />
+              <rect x="11" y="5" width="2" height="2" fill="#72F1B8" />
+              <rect x="4" y="8" width="24" height="1" fill="#2A376E" />
+              <rect x="7" y="13" width="2" height="2" fill="#66F0FF" />
+              <rect x="9" y="15" width="2" height="2" fill="#66F0FF" />
+              <rect x="11" y="17" width="2" height="2" fill="#99F7FF" />
+              <rect x="9" y="19" width="2" height="2" fill="#66F0FF" />
+              <rect x="7" y="21" width="2" height="2" fill="#66F0FF" />
+              <rect x="14" y="21" width="6" height="2" fill="#FF82B8" />
+              <rect x="22" y="11" width="1" height="5" fill="#FFE5A3" />
+              <rect x="20" y="13" width="5" height="1" fill="#FFE5A3" />
+              <rect x="21" y="12" width="3" height="3" fill="#FFF8DC" />
+              <rect x="22" y="13" width="1" height="1" fill="#FFFFFF" />
+              <rect x="17" y="11" width="1" height="1" fill="#FF82B8" />
+              <rect x="25" y="17" width="1" height="1" fill="#66F0FF" />
+              <rect x="23" y="22" width="2" height="2" fill="#B48EFE" />
+              <rect x="5" y="26" width="22" height="1" fill="#1D2754" />
+            </svg>
+            {xmasMode && (
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 12 10"
+                shapeRendering="crispEdges"
+                className="pointer-events-none absolute -top-[7px] -right-[5px] w-[14px] h-[11px]"
+                aria-hidden="true"
+              >
+                <rect x="3" y="1" width="4" height="2" fill="#E6485E" />
+                <rect x="2" y="3" width="6" height="2" fill="#FF667A" />
+                <rect x="7" y="2" width="2" height="2" fill="#E6485E" />
+                <rect x="9" y="3" width="2" height="2" fill="#FFFDF8" />
+                <rect x="1" y="5" width="7" height="2" fill="#FFFDF8" />
+                <rect x="1" y="7" width="7" height="1" fill="#DCE3EC" />
+              </svg>
+            )}
+          </span>
           <span
             className={isGalleryActive ? 'text-[13.5px] font-semibold tracking-[0.14em] uppercase whitespace-nowrap' : 'font-k-display text-xs tracking-[0.28em] uppercase whitespace-nowrap'}
             style={isGalleryActive ? undefined : { fontWeight: 'var(--k-display-weight)' }}
@@ -111,19 +133,21 @@ export const Header: FC<HeaderProps> = ({
           {isGalleryActive ? (
             <span
               className="hidden sm:inline kg-mono text-[12px]"
-              style={{ color: navSecondary }}
+              style={{ color: xmasMode ? '#FFD479' : navSecondary }}
             >
-              v2
+              {xmasMode ? 'v2 · ✶ XMAS' : 'v2'}
             </span>
           ) : (
             <span
-              className="font-k-mono text-[0.6875rem] px-1.5 py-0.5 border opacity-85 whitespace-nowrap"
+              className="font-k-mono text-[0.6875rem] px-1.5 py-0.5 border opacity-90 whitespace-nowrap"
               style={{
-                borderColor: 'color-mix(in srgb, var(--k-border) 60%, transparent)',
-                color: navAccent,
+                borderColor: xmasMode
+                  ? 'rgba(255, 212, 121, 0.45)'
+                  : 'color-mix(in srgb, var(--k-border) 60%, transparent)',
+                color: xmasMode ? '#FFD479' : navAccent,
               }}
             >
-              v2
+              {xmasMode ? 'v2 · ✶' : 'v2'}
             </span>
           )}
         </button>
@@ -184,6 +208,25 @@ export const Header: FC<HeaderProps> = ({
             {t.nav_docs}
           </button>
           <span className="hidden sm:inline-block h-3.5 w-px opacity-40" style={{ background: navDivider }} />
+          <button
+            id="k-xmas-toggle-btn"
+            type="button"
+            onClick={onToggleXmas}
+            aria-pressed={xmasMode}
+            title={lang === 'zh' ? '切换圣诞节氛围灯与飘雪' : 'Toggle Christmas lights & snowfall'}
+            className={`cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 border transition-colors ${
+              isGalleryActive ? 'text-[12px] font-medium' : 'font-k-mono text-[0.6875rem] tracking-[0.1em]'
+            }`}
+            style={{
+              borderColor: xmasMode ? 'rgba(255, 212, 121, 0.55)' : 'rgba(235, 241, 255, 0.16)',
+              background: xmasMode ? 'rgba(255, 212, 121, 0.10)' : 'transparent',
+              color: xmasMode ? '#FFD479' : navSecondary,
+              borderRadius: '2px',
+            }}
+          >
+            <span aria-hidden="true">✶</span>
+            <span className="hidden md:inline">{xmasMode ? t.xmas_nav_on : t.xmas_nav_off}</span>
+          </button>
           <button
             id="k-lang-btn"
             type="button"

@@ -390,8 +390,8 @@ export const LiveTerminal: FC<LiveTerminalProps> = ({
                     spellCheck={false}
                     placeholder={
                       lang === 'zh'
-                        ? '输入 kiseki pick / use nerv-eva / compose / rollback / help...'
-                        : 'Type kiseki pick / use nerv-eva / compose / rollback / help...'
+                        ? '输入 merry / kiseki pick / use nerv-eva / compose / rollback / help...'
+                        : 'Type merry / kiseki pick / use nerv-eva / compose / rollback / help...'
                     }
                     className="w-full bg-transparent border-0 outline-none font-k-mono text-xs"
                     style={{ color: 'var(--k-text-primary)' }}

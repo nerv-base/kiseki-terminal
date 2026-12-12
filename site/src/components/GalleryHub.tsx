@@ -23,6 +23,7 @@ export type GalleryCanvasMode = 'dark' | 'light';
 
 interface GalleryHubProps {
   lang: Lang;
+  xmasMode: boolean;
   canvasMode: GalleryCanvasMode;
   onToggleCanvasMode: () => void;
   onTryOfficialTheme: (id: ThemeId) => void;
@@ -243,6 +244,7 @@ const ThemeScreenshotPlate: FC<{ theme: GalleryThemeEntry; lang: Lang }> = ({ th
 
 export const GalleryHub: FC<GalleryHubProps> = ({
   lang,
+  xmasMode,
   onTryOfficialTheme,
   onOpenDocs,
   onNavigate,
@@ -407,7 +409,7 @@ export const GalleryHub: FC<GalleryHubProps> = ({
             aria-hidden="true"
           >
             <img
-              src="/gallery-mascot.webp"
+              src={xmasMode ? '/gallery-mascot-xmas.webp' : '/gallery-mascot.webp'}
               alt=""
               className="kg-mascot-img h-[238px] sm:h-[296px] lg:h-[332px] xl:h-[340px] w-auto max-w-none object-contain object-right-bottom opacity-60 sm:opacity-95"
             />
@@ -430,15 +432,15 @@ export const GalleryHub: FC<GalleryHubProps> = ({
               <span
                 className="kg-vertical-stamp kg-serif text-[11px] px-1 py-1.5 border"
                 style={{
-                  borderColor: 'rgba(240, 155, 184, 0.55)',
-                  color: 'var(--kg-accent-rose)',
+                  borderColor: xmasMode ? 'rgba(255, 212, 121, 0.58)' : 'rgba(240, 155, 184, 0.55)',
+                  color: xmasMode ? '#FFD479' : 'var(--kg-accent-rose)',
                 }}
               >
-                主題
+                {xmasMode ? '聖夜' : '主題'}
               </span>
               <span
                 className="w-px h-10 opacity-35"
-                style={{ background: 'var(--kg-accent)' }}
+                style={{ background: xmasMode ? '#FF7A8A' : 'var(--kg-accent)' }}
                 aria-hidden="true"
               />
             </div>
@@ -529,7 +531,7 @@ export const GalleryHub: FC<GalleryHubProps> = ({
           className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b"
           style={{ borderColor: 'var(--kg-hairline)' }}
         >
-          <div className="flex items-center gap-5 sm:gap-6 overflow-x-auto">
+          <div className="flex flex-wrap items-center gap-x-5 sm:gap-x-6 gap-y-2">
             {(
               [
                 ['all', isZh ? '全部场景' : 'All'],

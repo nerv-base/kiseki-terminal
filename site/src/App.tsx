@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FC } from 'react';
 import { BootCurtain } from './components/BootCurtain';
+import { ChristmasAtmosphere } from './components/ChristmasAtmosphere';
 import { DocsHub } from './components/DocsHub';
 import { GalleryHub, type GalleryCanvasMode } from './components/GalleryHub';
 import { Header } from './components/Header';
@@ -38,6 +39,19 @@ const ALL_LAYERS_DEFAULT: LayerState = {
 };
 
 const LANG_STORAGE_KEY = 'kiseki-lang';
+const XMAS_STORAGE_KEY = 'kiseki-xmas-2026';
+
+function detectInitialXmas(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    const saved = window.localStorage.getItem(XMAS_STORAGE_KEY);
+    if (saved === '0' || saved === 'false') return false;
+    if (saved === '1' || saved === 'true') return true;
+  } catch {
+    // Ignore storage access errors
+  }
+  return true;
+}
 
 function detectInitialLang(): Lang {
   if (typeof window === 'undefined') return 'zh';
@@ -85,6 +99,15 @@ export const App: FC = () => {
   const [scrolled, setScrolled] = useState(false);
   const [view, setView] = useState<ViewMode>(initialRoute.view);
   const [lang, setLang] = useState<Lang>(() => detectInitialLang());
+  const [xmasMode, setXmasMode] = useState<boolean>(() => detectInitialXmas());
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(XMAS_STORAGE_KEY, xmasMode ? '1' : '0');
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [xmasMode]);
 
   useEffect(() => {
     document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
@@ -121,7 +144,7 @@ export const App: FC = () => {
     {
       id: 1,
       tone: 'muted',
-      text: 'Kiseki v2 ready — type help or press 1–4 to switch themes.',
+      text: 'Kiseki v2 Holy Night ready — type help, merry, or press 1–4 to switch themes.',
     },
   ]);
 
@@ -348,7 +371,16 @@ export const App: FC = () => {
       if (sub === 'help' || sub === '?') {
         appendLog({
           tone: 'primary',
-          text: 'use <id> | pick | compose --palette <id> --atmosphere <id> --typography <id> | compose --reset | live <on|off> | bg <0..1|reset> | rollback | doctor | clear',
+          text: 'use <id> | pick | merry | compose --palette <id> --atmosphere <id> --typography <id> | compose --reset | live <on|off> | bg <0..1|reset> | rollback | doctor | clear',
+        });
+        return;
+      }
+      if (sub === 'merry' || sub === 'xmas' || sub === 'christmas' || sub === 'snow') {
+        setXmasMode(true);
+        fxStageRef.current?.triggerBurst();
+        appendLog({
+          tone: 'ok',
+          text: '✶ Merry Christmas 2026! Snowfall & festive lights enabled — happy hacking with Kiseki v2.',
         });
         return;
       }
@@ -478,18 +510,26 @@ export const App: FC = () => {
   const heroCmd = useMemo(() => INSTALL_SNIPPETS[installTab].split('\n')[0] ?? '', [installTab]);
 
   return (
-    <div id="kiseki-app" data-ui-theme={layers.ui} data-typo-theme={layers.typography} style={appCssVars}>
+    <div id="kiseki-app" data-ui-theme={layers.ui} data-typo-theme={layers.typography} data-xmas={xmasMode ? 'on' : 'off'} style={appCssVars}>
       {view !== 'gallery' && <div className="k-film-grain fixed inset-0 z-0" />}
 
-      <BootCurtain done={bootDone} />
+      <BootCurtain done={bootDone} xmasMode={xmasMode} />
 
       <Header
         view={view}
         scrolled={scrolled}
         lang={lang}
+        xmasMode={xmasMode}
         galleryMode={galleryMode}
         onNavigate={(target) => navigateTo(target)}
         onToggleLang={() => setLang((l) => (l === 'zh' ? 'en' : 'zh'))}
+        onToggleXmas={() => setXmasMode((v) => !v)}
+      />
+
+      <ChristmasAtmosphere
+        enabled={xmasMode}
+        view={view}
+        prefersReducedMotion={prefersReducedMotion}
       />
 
       <div id="k-view-landing" className={view !== 'landing' ? 'hidden' : ''}>
@@ -504,6 +544,7 @@ export const App: FC = () => {
           typographyId={layers.typography}
           profile={profile}
           lang={lang}
+          xmasMode={xmasMode}
           heroCmd={heroCmd}
           onSelectTheme={(id) => activateTheme(id, true, true)}
           onToggleShader={() => setProfile((p) => (p === 'static' ? 'balanced' : 'static'))}
@@ -546,6 +587,7 @@ export const App: FC = () => {
 
         <InstallSection
           lang={lang}
+          xmasMode={xmasMode}
           atmosphereId={layers.atmosphere}
           detectedOS={detectedOS}
           installTab={installTab}
@@ -557,6 +599,7 @@ export const App: FC = () => {
       {view === 'gallery' && (
         <GalleryHub
           lang={lang}
+          xmasMode={xmasMode}
           canvasMode={galleryMode}
           onToggleCanvasMode={() => setGalleryMode((m) => (m === 'dark' ? 'light' : 'dark'))}
           onTryOfficialTheme={(id) => {

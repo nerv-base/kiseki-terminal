@@ -2,9 +2,10 @@ import type { FC } from 'react';
 
 interface BootCurtainProps {
   done: boolean;
+  xmasMode?: boolean;
 }
 
-export const BootCurtain: FC<BootCurtainProps> = ({ done }) => (
+export const BootCurtain: FC<BootCurtainProps> = ({ done, xmasMode = true }) => (
   <div
     id="k-boot-curtain"
     className={`fixed inset-0 z-50 flex flex-col items-center justify-center gap-4 px-6 ${done ? 'is-done' : ''}`}
@@ -25,5 +26,13 @@ export const BootCurtain: FC<BootCurtainProps> = ({ done }) => (
     >
       <div className="w-full h-full k-curtain-bar origin-center" style={{ background: 'var(--k-accent-primary)' }} />
     </div>
+    {xmasMode && (
+      <div
+        className="font-k-mono text-[0.625rem] tracking-[0.26em] uppercase opacity-80"
+        style={{ color: '#FFD479' }}
+      >
+        ✶ HOLY NIGHT EDITION · 2026
+      </div>
+    )}
   </div>
 );
