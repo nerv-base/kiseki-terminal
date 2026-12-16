@@ -2050,6 +2050,18 @@ fn tool_asset_format(url: &str) -> ToolAssetFormat {
     }
 }
 
+fn retry_executable_busy<T>(mut run: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for delay_ms in [5, 10, 20, 40, 80] {
+        match run() {
+            Err(err) if err.kind() == io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(Duration::from_millis(delay_ms));
+            }
+            result => return result,
+        }
+    }
+    run()
+}
+
 fn install_tool_asset(
     job: &PlannedJob,
     asset_path: &Path,
@@ -2077,11 +2089,12 @@ fn install_tool_asset(
     set_executable(&staged_bin)?;
 
     // Health check before replacing any existing live binary.
-    let status = std::process::Command::new(&staged_bin)
+    let mut check = std::process::Command::new(&staged_bin);
+    check
         .arg("--version")
         .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
+        .stderr(std::process::Stdio::null());
+    let status = retry_executable_busy(|| check.status())
         .map_err(|e| KisekiError::other(format!("failed running `{file_name} --version`: {e}")))?;
     if !status.success() {
         return Err(KisekiError::other(format!(
@@ -3976,6 +3989,52 @@ mod tests {
             mode: "0644".into(),
         };
         assert!(validate_row_security(&evil_font).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn tool_probe_recovers_when_the_last_writer_closes() {
+        let dir = tempfile::tempdir().unwrap();
+        let tool = dir.path().join("tool");
+        fs::write(&tool, "#!/bin/sh\nexit 7\n").unwrap();
+        set_executable(&tool).unwrap();
+        let mut writer = Some(File::options().write(true).open(&tool).unwrap());
+        let mut executions = 0;
+        let status = retry_executable_busy(|| {
+            let result = std::process::Command::new(&tool).arg("--version").status();
+            if writer.take().is_some() {
+                assert_eq!(
+                    result.as_ref().unwrap_err().kind(),
+                    io::ErrorKind::ExecutableFileBusy
+                );
+            }
+            if result.is_ok() {
+                executions += 1;
+            }
+            result
+        })
+        .unwrap();
+        assert_eq!(executions, 1);
+        assert_eq!(status.code(), Some(7));
+    }
+
+    #[test]
+    fn tool_probe_bounds_busy_retries_and_propagates_other_errors_immediately() {
+        for (kind, expected) in [
+            (io::ErrorKind::ExecutableFileBusy, 6),
+            (io::ErrorKind::PermissionDenied, 1),
+            (io::ErrorKind::NotFound, 1),
+        ] {
+            let mut attempts = 0;
+            let err = retry_executable_busy::<()>(|| {
+                attempts += 1;
+                assert!(attempts <= expected);
+                Err(kind.into())
+            })
+            .unwrap_err();
+            assert_eq!(attempts, expected);
+            assert_eq!(err.kind(), kind);
+        }
     }
 
     #[test]
