@@ -138,7 +138,7 @@ Full schemas: [schemas/manifest.v1.schema.json](../schemas/manifest.v1.schema.js
 | **L2** | `syntax` / `diff` / `ui` / `markdown` / `agent` | Optional | 19 syntax tokens, line/word diff colors, window/tab/statusline chrome, Markdown typography & Coding Agent semantic slots (deterministically derived from L1 in OKLCH when omitted) |
 | **L3** | `atmosphere` | Optional | Window opacity/blur/padding/Mica, wallpaper path/alignment/`codeSafeZone`, live shader templates & params |
 | **L4** | `typography` | Optional | Recommended font stack (Font Catalog IDs such as `jetbrains-mono-nf`), size, line-height, ligatures |
-| **L5** | `overrides` | Optional | Declarative cursor shape, 6 prompt presets (`tactical-bar` / `shrine-ribbon` / `cinematic-line` / `pixel-frame` / `bubble-pill` / `minimal`), fzf/eza glyphs, Fastfetch title/labels, and per-agent pure-color overrides (`claudeCode` / `opencode` / `pi`) |
+| **L5** | `overrides` | Optional | Declarative cursor shape, 6 prompt presets (`tactical-bar` / `shrine-ribbon` / `cinematic-line` / `pixel-frame` / `bubble-pill` / `minimal`), fzf/eza glyphs, Fastfetch title/labels, plus 11 typed per-agent overrides & `passthrough` escape hatch |
 
 > **Zero-code-execution rule**: L5 `overrides.prompt` allows declarative colors and badge labels only—never Oh My Posh `command` segments or Starship `[custom.*]` shell commands. Per-agent L5 overrides accept validated `#RRGGBB` hex colors and enum values only.
 
@@ -153,7 +153,7 @@ Full schemas: [schemas/manifest.v1.schema.json](../schemas/manifest.v1.schema.js
 
 ## 5. Coding Agent & Universal Themes (RFC-0007)
 
-Kiseki uses one semantic token file for terminal palettes and native themes for OpenCode, Claude Code, Codex CLI, Pi, Gemini CLI, Charm Crush, Kimi Code, MiniMax Code and StepCode.
+Kiseki uses one semantic token file for terminal palettes and native themes for Claude Code, OpenCode, Codex CLI, Pi, Gemini CLI, Qwen Code, Qoder CLI, Charm Crush, Kimi Code, MiniMax Code, and StepCode.
 
 ### `manifest.json` Additions
 
@@ -182,9 +182,9 @@ Inside `tokens.json#agent`:
 
 ### 3 Progressive Authoring Tiers
 
-1. **Minimal Author**: Define L1 `palette` only—the compiler derives every `markdown`, `agent`, and `diff` slot across all 7 Coding Agents.
+1. **Minimal Author**: Define L1 `palette` only—the compiler derives every `markdown`, `agent`, and `diff` slot across all 13 Coding Agents.
 2. **Primary-Agent Author**: Tune on the one agent you use daily (e.g., Claude Code), take a screenshot, set `"tunedFor": ["claude-code"]`, and ship.
-3. **Flagship Author**: Hand-craft `markdown`, `agent`, and `diff` tokens plus optional L5 `overrides.{claudeCode,opencode,pi}` refinements.
+3. **Flagship Author**: Hand-craft `markdown`, `agent`, and `diff` tokens plus optional L5 `overrides.<agent>` or `overrides.passthrough` refinements.
 
 ---
 

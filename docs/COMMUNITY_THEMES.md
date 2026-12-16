@@ -138,7 +138,7 @@ my-theme/
 | **L2** | `syntax` / `diff` / `ui` / `markdown` / `agent` | 可选 | 19 项代码语法色、Diff 行/词级色、窗口/标签/状态栏 Chrome、Markdown 排版色与 Coding Agent 语义槽；省略时由引擎从 L1 在 OKLCH 空间确定性推导 |
 | **L3** | `atmosphere` | 可选 | 窗口透明度/模糊/内边距/Mica、壁纸路径/对齐/安全区（`codeSafeZone`）、动态 Shader 模板与参数 |
 | **L4** | `typography` | 可选 | 推荐字体栈（使用 Font Catalog ID 如 `jetbrains-mono-nf`）、字号、行高、连字 |
-| **L5** | `overrides` | 可选 | 声明式终端光标样式、Prompt 预设（`tactical-bar` / `shrine-ribbon` / `cinematic-line` / `pixel-frame` / `bubble-pill` / `minimal`）、fzf/eza 符标、Fastfetch 标题与字段名，以及单 Agent 白名单纯色精修（`claudeCode` / `opencode` / `pi`） |
+| **L5** | `overrides` | 可选 | 声明式终端光标样式、Prompt 预设（`tactical-bar` / `shrine-ribbon` / `cinematic-line` / `pixel-frame` / `bubble-pill` / `minimal`）、fzf/eza 符标、Fastfetch 标题与字段名，以及 11 家单 Agent 类型化精修与 `passthrough` 逃生口 |
 
 > **零代码执行约束**：L5 `overrides.prompt` 仅支持声明式颜色与文字徽章，严禁注入 Oh My Posh `command` 段或 Starship `[custom.*]` 命令；L5 单 Agent 覆写仅接受受校验的 `#RRGGBB` 色值与白名单枚举。
 
@@ -153,7 +153,7 @@ my-theme/
 
 ## 5. Coding Agent 与双栖主题（RFC-0007）
 
-Kiseki 用同一套语义色生成终端色板，以及 OpenCode、Claude Code、Codex CLI、Pi、Gemini CLI、Charm Crush、Kimi Code、MiniMax Code 和 StepCode 的原生主题。
+Kiseki 用同一套语义色生成终端色板，以及 Claude Code、OpenCode、Codex CLI、Pi、Gemini CLI、Qwen Code、Qoder CLI、Charm Crush、Kimi Code、MiniMax Code 和 StepCode 的原生主题。
 
 ### `manifest.json` 增量字段
 
@@ -182,9 +182,9 @@ Kiseki 用同一套语义色生成终端色板，以及 OpenCode、Claude Code�
 
 ### 三档渐进创作路径
 
-1. **极简作者**：仅填 L1 `palette` → 引擎自动推导 `markdown` / `agent` / `diff` 全部槽位，一次覆盖全部 7 个 Coding Agent。
+1. **极简作者**：仅填 L1 `palette` → 引擎自动推导 `markdown` / `agent` / `diff` 全部槽位，一次覆盖全部 13 个 Coding Agent。
 2. **单主力作者**：在你常用的 Agent（如 Claude Code）里实测微调并截图，在 `manifest.json` 填写 `"tunedFor": ["claude-code"]` 即可上架。
-3. **旗舰精修作者**：完整手调 `markdown` / `agent` / `diff`，并在 `overrides.claudeCode` / `overrides.opencode` / `overrides.pi` 中精修单家独有视觉键。
+3. **旗舰精修作者**：完整手调 `markdown` / `agent` / `diff`，并在 `overrides.<agent>` 或 `overrides.passthrough` 中精修单家独有视觉键。
 
 ---
 

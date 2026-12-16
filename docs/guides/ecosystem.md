@@ -146,5 +146,5 @@ in {
 | **Shader** | `shaders/active.glsl` · `shaders/active.hlsl` |
 | **Shell / Prompt / 信息卡** | `env.zsh` · `env.bash` · `env.fish` · `env.ps1` · `prompt.omp.json` · `prompt.omp.palette.json` · `starship-palette.toml` · `fastfetch.jsonc` |
 | **Tier 2 工具** | `nvim/kiseki.lua` · `vim/kiseki.vim` · `helix/kiseki.toml` · `tmux.conf` · `zellij.kdl` · `bat/Kiseki.tmTheme` · `delta.gitconfig` · `lazygit.yml` · `btop/kiseki.theme` |
-| **Coding Agents** | `agents/opencode.json`（兼容保留 `opencode.json`）· `agents/claude-code.json` · `agents/codex.tmTheme` · `agents/pi.json` · `agents/gemini-cli.json` · `agents/crush.json` |
+| **Coding Agents** | `agents/opencode.json`（兼容保留 `opencode.json`）· `agents/claude-code.json` · `agents/codex.tmTheme` · `agents/pi.json` · `agents/gemini-cli.json` · `agents/qwen-code.json` · `agents/qoder.json` · `agents/crush.json` · `agents/kimi.json` · `agents/minimax-code.json` · `agents/stepcode.json` |
 | **同屏 Agent Profile** | `agents/wt-profile.json` · `agents/iterm2-profile.json` · `agents/wezterm.lua` · `agents/kitty.conf` |

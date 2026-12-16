@@ -43,6 +43,8 @@ Authoritative reference for every **Kiseki Terminal v2** CLI command, `config.to
 | `kiseki agent surface <auto\|transparent\|solid>` | Set Coding Agent canvas transparency mode and re-sync selected agents |
 | `kiseki agent follow` | Return the Agent slot to automatically follow the active terminal theme |
 | `kiseki agent profile [on\|off\|status]` | Inspect or toggle the side-by-side `Kiseki Agent` terminal profile (WT / iTerm2 / WezTerm / Kitty) |
+| `kiseki agent switch [on\|off\|status]` | Inspect or toggle in-place terminal palette auto-switching when launching opted-in Coding Agents |
+| `kiseki agent hud [on\|off\|status]` | Inspect or toggle the optional transparent 8-Bit HUD extension for Pi Coding Agent |
 
 ### Theme Packs & Kiseki Gallery
 
@@ -124,6 +126,12 @@ lang = "auto"
 
 # Dedicated side-by-side `Kiseki Agent` terminal profile (`kiseki agent profile on|off`)
 agentTerminalProfile = false
+
+# In-place terminal auto-switch when launching opted-in Coding Agents (`kiseki agent switch on|off`)
+agentAutoSwitch = false
+
+# Optional transparent 8-Bit HUD extension for Pi Coding Agent (`kiseki agent hud on|off`)
+agentHud = false
 
 [gallery]
 # Custom gallery index.json URLs or local paths (empty uses official built-in sources)

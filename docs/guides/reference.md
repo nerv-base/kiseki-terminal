@@ -43,6 +43,8 @@
 | `kiseki agent surface <auto\|transparent\|solid>` | 切换 Coding Agent 画布透底或实心模式并重编译同步 |
 | `kiseki agent follow` | 解除独立 Agent 槽位绑定，恢复跟随主终端主题 |
 | `kiseki agent profile [on\|off\|status]` | 查看或开关同屏独立的 `Kiseki Agent` 终端 Profile（WT / iTerm2 / WezTerm / Kitty） |
+| `kiseki agent switch [on\|off\|status]` | 查看或开关在交互终端启动已选 Coding Agent 时的就地自动换肤（退出自动还原） |
+| `kiseki agent hud [on\|off\|status]` | 查看或开关 Pi Coding Agent 透明 8-Bit HUD 扩展 |
 
 ### 主题包与社区市场
 
@@ -124,6 +126,12 @@ lang = "auto"
 
 # 是否启用同屏独立的 `Kiseki Agent` 终端 Profile（`kiseki agent profile on|off`）
 agentTerminalProfile = false
+
+# 是否开启交互终端启动已选 Agent 时自动切换 Agent 配色（`kiseki agent switch on|off`）
+agentAutoSwitch = false
+
+# 是否启用 Pi Coding Agent 透明 HUD 扩展（`kiseki agent hud on|off`）
+agentHud = false
 
 [gallery]
 # 自定义社区市场 index.json URL 或本地文件路径列表（为空时使用官方源）

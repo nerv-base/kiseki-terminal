@@ -144,5 +144,5 @@ in {
 | **Shaders** | `shaders/active.glsl` · `shaders/active.hlsl` |
 | **Shell / Prompt / Card** | `env.zsh` · `env.bash` · `env.fish` · `env.ps1` · `prompt.omp.json` · `prompt.omp.palette.json` · `starship-palette.toml` · `fastfetch.jsonc` |
 | **Tier 2 Tools** | `nvim/kiseki.lua` · `vim/kiseki.vim` · `helix/kiseki.toml` · `tmux.conf` · `zellij.kdl` · `bat/Kiseki.tmTheme` · `delta.gitconfig` · `lazygit.yml` · `btop/kiseki.theme` |
-| **Coding Agents** | `agents/opencode.json` (plus compat `opencode.json`) · `agents/claude-code.json` · `agents/codex.tmTheme` · `agents/pi.json` · `agents/gemini-cli.json` · `agents/crush.json` |
+| **Coding Agents** | `agents/opencode.json` (plus compat `opencode.json`) · `agents/claude-code.json` · `agents/codex.tmTheme` · `agents/pi.json` · `agents/gemini-cli.json` · `agents/qwen-code.json` · `agents/qoder.json` · `agents/crush.json` · `agents/kimi.json` · `agents/minimax-code.json` · `agents/stepcode.json` |
 | **Side-by-Side Profiles** | `agents/wt-profile.json` · `agents/iterm2-profile.json` · `agents/wezterm.lua` · `agents/kitty.conf` |

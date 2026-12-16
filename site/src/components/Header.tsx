@@ -28,35 +28,36 @@ export const Header: FC<HeaderProps> = ({
   const isHomeActive = view === 'landing';
   const isGalleryActive = view === 'gallery';
   const isDocsActive = view === 'docs';
+  const isEditorialShell = isGalleryActive || isDocsActive;
 
-  const navPrimary = isGalleryActive ? '#EFF3FA' : 'var(--k-text-primary)';
-  const navSecondary = isGalleryActive ? '#94A0B6' : 'var(--k-text-secondary)';
-  const navAccent = isGalleryActive ? '#78D6EE' : 'var(--k-accent-primary)';
-  const navDivider = isGalleryActive ? 'rgba(235,241,255,0.16)' : 'var(--k-text-muted)';
+  const navPrimary = isEditorialShell ? '#EFF3FA' : 'var(--k-text-primary)';
+  const navSecondary = isEditorialShell ? '#94A0B6' : 'var(--k-text-secondary)';
+  const navAccent = isEditorialShell ? '#78D6EE' : 'var(--k-accent-primary)';
+  const navDivider = isEditorialShell ? 'rgba(235,241,255,0.16)' : 'var(--k-text-muted)';
 
   return (
     <header
       id="k-header"
       className={`fixed top-0 left-0 right-0 z-40 ${
-        isGalleryActive
+        isEditorialShell
           ? 'kg-header-bar h-[60px]'
           : scrolled || view !== 'landing'
             ? 'h-16 is-scrolled'
             : 'h-16'
       }`}
-      data-kg-mode={isGalleryActive ? galleryMode : undefined}
+      data-kg-mode={isEditorialShell ? galleryMode : undefined}
       style={
-        isGalleryActive
+        isEditorialShell
           ? {
-              background: 'rgba(7, 10, 15, 0.86)',
-              borderBottom: '1px solid rgba(235, 241, 255, 0.08)',
+              background: 'rgba(7, 10, 15, 0.95)',
+              borderBottom: '1px solid rgba(235, 241, 255, 0.09)',
             }
           : undefined
       }
     >
       <div
         className={
-          isGalleryActive
+          isEditorialShell
             ? 'kg-container h-full flex items-center justify-between gap-3'
             : 'max-w-[120rem] mx-auto h-full px-4 sm:px-10 lg:px-16 flex items-center justify-between gap-3'
         }
@@ -125,12 +126,12 @@ export const Header: FC<HeaderProps> = ({
             )}
           </span>
           <span
-            className={isGalleryActive ? 'text-[13.5px] font-semibold tracking-[0.14em] uppercase whitespace-nowrap' : 'font-k-display text-xs tracking-[0.28em] uppercase whitespace-nowrap'}
-            style={isGalleryActive ? undefined : { fontWeight: 'var(--k-display-weight)' }}
+            className={isEditorialShell ? 'text-[13.5px] font-semibold tracking-[0.14em] uppercase whitespace-nowrap' : 'font-k-display text-xs tracking-[0.28em] uppercase whitespace-nowrap'}
+            style={isEditorialShell ? undefined : { fontWeight: 'var(--k-display-weight)' }}
           >
             KISEKI
           </span>
-          {isGalleryActive ? (
+          {isEditorialShell ? (
             <span
               className="hidden sm:inline kg-mono text-[12px]"
               style={{ color: xmasMode ? '#FFD479' : navSecondary }}
@@ -154,7 +155,7 @@ export const Header: FC<HeaderProps> = ({
 
         <nav
           className={`flex items-center gap-3.5 sm:gap-7 whitespace-nowrap ${
-            isGalleryActive ? 'text-[13px] sm:text-[13.5px] font-medium' : 'font-k-mono text-xs tracking-[0.12em]'
+            isEditorialShell ? 'text-[13px] sm:text-[13.5px] font-medium' : 'font-k-mono text-xs tracking-[0.12em]'
           }`}
           style={{ color: navSecondary }}
         >
@@ -215,7 +216,7 @@ export const Header: FC<HeaderProps> = ({
             aria-pressed={xmasMode}
             title={lang === 'zh' ? '切换圣诞节氛围灯与飘雪' : 'Toggle Christmas lights & snowfall'}
             className={`cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 border transition-colors ${
-              isGalleryActive ? 'text-[12px] font-medium' : 'font-k-mono text-[0.6875rem] tracking-[0.1em]'
+              isEditorialShell ? 'text-[12px] font-medium' : 'font-k-mono text-[0.6875rem] tracking-[0.1em]'
             }`}
             style={{
               borderColor: xmasMode ? 'rgba(255, 212, 121, 0.55)' : 'rgba(235, 241, 255, 0.16)',
@@ -232,9 +233,9 @@ export const Header: FC<HeaderProps> = ({
             type="button"
             onClick={onToggleLang}
             className={`cursor-pointer whitespace-nowrap bg-transparent border-0 p-0 ${
-              isGalleryActive ? 'text-[0.8125rem] font-medium' : 'font-k-mono text-xs tracking-widest'
+              isEditorialShell ? 'text-[0.8125rem] font-medium' : 'font-k-mono text-xs tracking-widest'
             } opacity-90 hover:opacity-100`}
-            style={{ color: isGalleryActive ? navSecondary : navAccent }}
+            style={{ color: isEditorialShell ? navSecondary : navAccent }}
           >
             <span className="hidden sm:inline">中 / EN</span>
             <span className="sm:hidden">{lang === 'zh' ? 'EN' : '中'}</span>

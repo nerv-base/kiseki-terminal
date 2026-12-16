@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FC } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type FC } from 'react';
 import { BootCurtain } from './components/BootCurtain';
 import { ChristmasAtmosphere } from './components/ChristmasAtmosphere';
-import { DocsHub } from './components/DocsHub';
 import { GalleryHub, type GalleryCanvasMode } from './components/GalleryHub';
 import { Header } from './components/Header';
 import { HeroSection } from './components/HeroSection';
@@ -9,7 +8,11 @@ import { InstallSection } from './components/InstallSection';
 import { LiveTerminal, type TermLogLine } from './components/LiveTerminal';
 import { PromisesSection } from './components/PromisesSection';
 import { KISEKI_BUNDLE } from './data/bundle';
-import { DOC_CHAPTERS_META } from './data/docs';
+import { buildDocsHash, isValidDocChapter } from './data/docsMeta';
+
+const DocsHub = lazy(() =>
+  import('./components/DocsHub').then((m) => ({ default: m.DocsHub })),
+);
 import {
   DEFAULT_OPENING_THEME,
   INSTALL_SNIPPETS,
@@ -73,18 +76,39 @@ function detectInitialLang(): Lang {
   return 'en';
 }
 
-function parseHashRoute(): { view: ViewMode; docChapter?: DocChapterId } {
+function parseHashRoute(): { view: ViewMode; docChapter?: DocChapterId; docAnchor?: string } {
   if (typeof window === 'undefined') return { view: 'landing' };
   const h = window.location.hash.replace(/^#/, '');
   if (h === 'gallery' || h.startsWith('gallery/')) {
     return { view: 'gallery' };
   }
-  if (h.startsWith('docs')) {
-    const sub = h.split('/')[1] as DocChapterId | undefined;
-    const valid = DOC_CHAPTERS_META.some((c) => c.id === sub);
-    return { view: 'docs', docChapter: valid && sub ? sub : 'quickstart' };
+  if (h === 'docs' || h.startsWith('docs/')) {
+    const parts = h.split('/');
+    const sub = parts[1];
+    const rawAnchor = parts.slice(2).join('/');
+    let docAnchor: string | undefined;
+    if (rawAnchor) {
+      try {
+        docAnchor = decodeURIComponent(rawAnchor);
+      } catch {
+        docAnchor = rawAnchor;
+      }
+    }
+    return {
+      view: 'docs',
+      docChapter: isValidDocChapter(sub) ? sub : 'quickstart',
+      docAnchor,
+    };
   }
   return { view: 'landing' };
+}
+
+function pushHash(nextHash: string) {
+  if (typeof window === 'undefined') return;
+  const target = nextHash.startsWith('#') ? nextHash : `#${nextHash}`;
+  if (window.location.hash !== target) {
+    window.history.pushState(null, '', target);
+  }
 }
 
 export const App: FC = () => {
@@ -95,7 +119,9 @@ export const App: FC = () => {
   const detectedOS = useMemo(() => detectOS(), []);
   const initialRoute = useMemo(() => parseHashRoute(), []);
 
-  const [bootDone, setBootDone] = useState(prefersReducedMotion);
+  const [bootDone, setBootDone] = useState(
+    prefersReducedMotion || initialRoute.view !== 'landing',
+  );
   const [scrolled, setScrolled] = useState(false);
   const [view, setView] = useState<ViewMode>(initialRoute.view);
   const [lang, setLang] = useState<Lang>(() => detectInitialLang());
@@ -136,7 +162,8 @@ export const App: FC = () => {
 
   const [installTab, setInstallTab] = useState<InstallTab>(() => defaultInstallTabForOS(detectedOS));
   const [docChapter, setDocChapter] = useState<DocChapterId>(initialRoute.docChapter ?? 'quickstart');
-  const [docSearch, setDocSearch] = useState('');
+  const [docAnchor, setDocAnchor] = useState<string | undefined>(initialRoute.docAnchor);
+  const [docAnchorTick, setDocAnchorTick] = useState(0);
   const [galleryMode, setGalleryMode] = useState<GalleryCanvasMode>('dark');
 
   const nextLogId = useRef(2);
@@ -269,6 +296,28 @@ export const App: FC = () => {
     return () => window.clearTimeout(id);
   }, [narrowSplit]);
 
+  // Keep view & docs chapter/anchor synchronized with browser Back/Forward and hash edits
+  useEffect(() => {
+    const syncFromHash = () => {
+      const next = parseHashRoute();
+      setView(next.view);
+      if (next.view === 'docs') {
+        if (next.docChapter) setDocChapter(next.docChapter);
+        setDocAnchor(next.docAnchor);
+        setDocAnchorTick((n) => n + 1);
+        if (!next.docAnchor) {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }
+      }
+    };
+    window.addEventListener('popstate', syncFromHash);
+    window.addEventListener('hashchange', syncFromHash);
+    return () => {
+      window.removeEventListener('popstate', syncFromHash);
+      window.removeEventListener('hashchange', syncFromHash);
+    };
+  }, []);
+
   // Scroll spy & header blur
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 48);
@@ -329,29 +378,36 @@ export const App: FC = () => {
     [activeTheme, layers, profile, bgOpacityOverride, pushSnapshot],
   );
 
-  const navigateTo = useCallback((target: 'home' | 'terminal' | 'gallery' | 'download' | 'docs', docId?: DocChapterId) => {
-    if (target === 'gallery') {
-      setView('gallery');
-      window.history.replaceState(null, '', '#gallery');
-      window.scrollTo({ top: 0, behavior: 'auto' });
-    } else if (target === 'docs') {
-      const nextDoc = docId ?? docChapter;
-      setView('docs');
-      if (docId) setDocChapter(docId);
-      window.history.replaceState(null, '', `#docs/${nextDoc}`);
-      window.scrollTo({ top: 0, behavior: 'auto' });
-    } else {
-      setView('landing');
-      window.history.replaceState(null, '', target === 'home' ? '#' : `#${target}`);
-      if (target === 'home') {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
+  const navigateTo = useCallback(
+    (target: 'home' | 'terminal' | 'gallery' | 'download' | 'docs', docId?: DocChapterId, anchor?: string) => {
+      if (target === 'gallery') {
+        setView('gallery');
+        pushHash('#gallery');
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      } else if (target === 'docs') {
+        const nextDoc = docId ?? docChapter;
+        setView('docs');
+        setDocChapter(nextDoc);
+        setDocAnchor(anchor);
+        setDocAnchorTick((n) => n + 1);
+        pushHash(buildDocsHash(nextDoc, anchor));
+        if (!anchor) {
+          window.scrollTo({ top: 0, behavior: 'auto' });
+        }
       } else {
-        window.setTimeout(() => {
-          document.getElementById(target)?.scrollIntoView({ behavior: 'smooth' });
-        }, 30);
+        setView('landing');
+        pushHash(target === 'home' ? '#' : `#${target}`);
+        if (target === 'home') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          window.setTimeout(() => {
+            document.getElementById(target)?.scrollIntoView({ behavior: 'smooth' });
+          }, 30);
+        }
       }
-    }
-  }, [docChapter]);
+    },
+    [docChapter],
+  );
 
   const executeCmd = useCallback(
     (raw: string) => {
@@ -496,11 +552,13 @@ export const App: FC = () => {
         }
       }
 
+      if (view !== 'landing') return;
       const tag = (document.activeElement?.tagName ?? '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea') return;
+      if (tag === 'input' || tag === 'textarea' || (document.activeElement as HTMLElement | null)?.isContentEditable) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key >= '1' && e.key <= '4') {
         const chosen = THEME_ORDER[parseInt(e.key, 10) - 1];
-        if (chosen) activateTheme(chosen, true, view === 'landing');
+        if (chosen) activateTheme(chosen, true, true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -511,7 +569,7 @@ export const App: FC = () => {
 
   return (
     <div id="kiseki-app" data-ui-theme={layers.ui} data-typo-theme={layers.typography} data-xmas={xmasMode ? 'on' : 'off'} style={appCssVars}>
-      {view !== 'gallery' && <div className="k-film-grain fixed inset-0 z-0" />}
+      {view === 'landing' && <div className="k-film-grain fixed inset-0 z-0" />}
 
       <BootCurtain done={bootDone} xmasMode={xmasMode} />
 
@@ -612,17 +670,30 @@ export const App: FC = () => {
       )}
 
       {view === 'docs' && (
-        <DocsHub
-          lang={lang}
-          docChapter={docChapter}
-          docSearch={docSearch}
-          onSelectChapter={(id) => {
-            setDocChapter(id);
-            window.history.replaceState(null, '', `#docs/${id}`);
-          }}
-          onSearchChange={setDocSearch}
-          onNavigate={(target) => navigateTo(target)}
-        />
+        <Suspense
+          fallback={
+            <div className="kd-shell min-h-screen flex items-center justify-center text-sm" style={{ color: '#8692AA' }}>
+              {lang === 'zh' ? '正在载入文档…' : 'Loading documentation…'}
+            </div>
+          }
+        >
+          <DocsHub
+            lang={lang}
+            docChapter={docChapter}
+            docAnchor={docAnchor}
+            docAnchorTick={docAnchorTick}
+            onSelectLocation={(chapter, anchor) => {
+              setDocChapter(chapter);
+              setDocAnchor(anchor);
+              setDocAnchorTick((n) => n + 1);
+              pushHash(buildDocsHash(chapter, anchor));
+              if (!anchor) {
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }
+            }}
+            onNavigate={(target) => navigateTo(target)}
+          />
+        </Suspense>
       )}
     </div>
   );

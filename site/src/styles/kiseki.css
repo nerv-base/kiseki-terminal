@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "./fonts.css";
 @import "./gallery.css";
+@import "./docs.css";
 
 html {
   font-size: clamp(16px, calc(16px + (min(100vw, 177.78vh) - 1680px) * 0.0052), 25px);
@@ -60,7 +61,7 @@ html {
   color: var(--k-text-primary);
   min-height: 100vh;
   position: relative;
-  overflow-x: hidden;
+  overflow-x: clip;
   transition: background-color 0.32s ease, color 0.25s ease;
 }
 
@@ -184,9 +185,7 @@ html {
 #kiseki-app[data-typo-theme="starlight-8bit"] .font-k-serif,
 #kiseki-app[data-typo-theme="starlight-8bit"] .k-hero-wordmark,
 #kiseki-app[data-typo-theme="starlight-8bit"] .k-act-heading,
-#kiseki-app[data-typo-theme="starlight-8bit"] .k-col-num,
-#kiseki-app[data-typo-theme="starlight-8bit"] #k-docs-article h1,
-#kiseki-app[data-typo-theme="starlight-8bit"] #k-docs-article h3 {
+#kiseki-app[data-typo-theme="starlight-8bit"] .k-col-num {
   font-weight: 400 !important;
   -webkit-font-smoothing: none;
 }
@@ -476,23 +475,6 @@ html {
   right: -1px;
   border-bottom: 1px solid color-mix(in srgb, var(--k-accent-secondary) 80%, transparent);
   border-right: 1px solid color-mix(in srgb, var(--k-accent-secondary) 80%, transparent);
-}
-
-/* Docs Editorial Micro-Typography */
-.k-docs-prose p,
-.k-docs-prose li {
-  line-height: 1.75;
-  letter-spacing: 0.015em;
-}
-.k-docs-prose code:not(pre code) {
-  padding: 0.08em 0.36em;
-  border-radius: 2px;
-  background: color-mix(in srgb, var(--k-surface1) 68%, transparent);
-}
-.k-docs-prose table th,
-.k-docs-prose table td {
-  vertical-align: top;
-  line-height: 1.55;
 }
 
 /* Terminal TrueColor ANSI block logo (locked to fixed-advance JetBrains Mono) */

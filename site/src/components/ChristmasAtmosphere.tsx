@@ -44,7 +44,7 @@ export const ChristmasAtmosphere: FC<ChristmasAtmosphereProps> = ({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas || !enabled || prefersReducedMotion) return;
+    if (!canvas || !enabled || prefersReducedMotion || view === 'docs') return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
@@ -124,9 +124,10 @@ export const ChristmasAtmosphere: FC<ChristmasAtmosphereProps> = ({
     };
   }, [enabled, view, prefersReducedMotion]);
 
-  if (!enabled) return null;
+  if (!enabled || view === 'docs') return null;
 
   const topClass = view === 'gallery' ? 'top-[60px]' : 'top-16';
+  const showSnowCanvas = !prefersReducedMotion;
 
   return (
     <>
@@ -165,8 +166,8 @@ export const ChristmasAtmosphere: FC<ChristmasAtmosphereProps> = ({
         ))}
       </div>
 
-      {/* Subtle ambient winter snow motes across non-hero sections, Gallery & Docs */}
-      {!prefersReducedMotion && (
+      {/* Subtle ambient winter snow motes across landing & Gallery (paused on Docs for distraction-free reading) */}
+      {showSnowCanvas && (
         <canvas
           ref={canvasRef}
           aria-hidden="true"
