@@ -351,16 +351,22 @@ jobs:
     if: needs.prepare.outputs.draft == 'false' && needs.prepare.outputs.publish_brew == 'true'
     runs-on: ubuntu-latest
     steps:
-      - name: Check HOMEBREW_TAP_TOKEN
+      - name: Check Homebrew tap credentials
         id: check
         env:
+          TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          if [ -z "${TAP_TOKEN:-}" ]; then
-            echo "::notice::HOMEBREW_TAP_TOKEN is not set; skipping automatic push to nerv-base/homebrew-tap. Formula/kiseki.rb is attached to the GitHub Release."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
+          if [ -n "${TAP_DEPLOY_KEY:-}" ]; then
+            echo "auth=deploy_key" >> "$GITHUB_OUTPUT"
             echo "enabled=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "${TAP_TOKEN:-}" ]; then
+            echo "auth=token" >> "$GITHUB_OUTPUT"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Neither HOMEBREW_TAP_DEPLOY_KEY nor HOMEBREW_TAP_TOKEN is set; skipping automatic push to nerv-base/homebrew-tap. Formula/kiseki.rb is attached to the GitHub Release."
+            echo "auth=none" >> "$GITHUB_OUTPUT"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Download rendered Formula
@@ -370,8 +376,16 @@ jobs:
           name: release-manifests
           path: dist/manifests
 
-      - name: Checkout nerv-base/homebrew-tap
-        if: steps.check.outputs.enabled == 'true'
+      - name: Checkout nerv-base/homebrew-tap (Deploy Key)
+        if: steps.check.outputs.auth == 'deploy_key'
+        uses: actions/checkout@v4
+        with:
+          repository: nerv-base/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+
+      - name: Checkout nerv-base/homebrew-tap (Token)
+        if: steps.check.outputs.auth == 'token'
         uses: actions/checkout@v4
         with:
           repository: nerv-base/homebrew-tap
