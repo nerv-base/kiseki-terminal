@@ -18,6 +18,10 @@ mod agent_channels;
 #[path = "cli/shell_hooks.rs"]
 mod shell_hooks;
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[path = "cli/terminal.rs"]
+mod terminal;
+
 struct Sandbox {
     dir: TempDir,
 }

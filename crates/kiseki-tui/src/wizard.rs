@@ -6,8 +6,8 @@
 //! (Oh My Posh / Starship) is detected, an explicit inline prompt-policy choice
 //! is surfaced directly on the main screen (ADR-006).
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use kiseki_types::{KisekiError, Lang, PromptPolicy, RenderingProfile, Result};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use kiseki_types::{Lang, PromptPolicy, RenderingProfile, Result};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -164,7 +164,7 @@ pub(crate) fn run(input: InitWizardInput) -> Result<Option<InitWizardChoices>> {
     loop {
         guard.draw(|frame| draw_wizard(frame, &session, color_mode))?;
 
-        let Event::Key(key) = event::read().map_err(|e| KisekiError::other(e.to_string()))? else {
+        let Event::Key(key) = guard.read_event()? else {
             continue;
         };
         if key.kind == KeyEventKind::Release {

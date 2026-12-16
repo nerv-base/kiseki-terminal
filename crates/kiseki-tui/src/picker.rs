@@ -12,8 +12,8 @@ use crossterm::execute;
 use crossterm::terminal::{
     disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
 };
-use kiseki_types::{Appearance, KisekiError, Lang, Result};
-use ratatui::backend::CrosstermBackend;
+use kiseki_types::{Appearance, Lang, Result};
+use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -62,34 +62,33 @@ fn install_panic_hook() {
 /// RAII terminal guard guaranteeing alternate screen & raw mode are restored,
 /// including on panic under `panic = "abort"` release builds.
 pub(crate) struct TerminalGuard {
-    terminal: Terminal<CrosstermBackend<io::Stdout>>,
+    terminal: Terminal<CrosstermBackend<Box<dyn io::Write>>>,
     kitty_cleanup: bool,
+    #[cfg(unix)]
+    hangup: crate::tty::HangupGuard,
 }
 
 impl TerminalGuard {
     pub fn enter() -> Result<Self> {
         install_panic_hook();
-        enable_raw_mode().map_err(|e| KisekiError::other(e.to_string()))?;
-        let mut stdout = io::stdout();
-        if let Err(err) = execute!(stdout, EnterAlternateScreen) {
-            let _ = disable_raw_mode();
-            return Err(KisekiError::other(err.to_string()));
-        }
-        let backend = CrosstermBackend::new(stdout);
-        let mut terminal = match Terminal::new(backend) {
-            Ok(term) => term,
-            Err(err) => {
-                restore_terminal_best_effort();
-                return Err(KisekiError::other(err.to_string()));
-            }
-        };
-        TUI_ACTIVE.store(true, Ordering::SeqCst);
-        let _ = terminal.hide_cursor();
-        let _ = terminal.clear();
-        Ok(Self {
+        #[cfg(unix)]
+        let hangup = crate::tty::HangupGuard::new()?;
+        let writer: Box<dyn io::Write> = Box::new(io::stdout());
+        let terminal = Terminal::new(CrosstermBackend::new(writer))?;
+        enable_raw_mode()?;
+        let mut guard = Self {
             terminal,
             kitty_cleanup: false,
-        })
+            #[cfg(unix)]
+            hangup,
+        };
+        TUI_ACTIVE.store(true, Ordering::SeqCst);
+        #[cfg(unix)]
+        crate::tty::configure_poll_reads()?;
+        execute!(guard.terminal.backend_mut(), EnterAlternateScreen)?;
+        guard.terminal.hide_cursor()?;
+        guard.clear()?;
+        Ok(guard)
     }
 
     pub fn set_kitty_cleanup(&mut self, enabled: bool) {
@@ -102,18 +101,34 @@ impl TerminalGuard {
         // cells are overwritten, whereas deleting all Kitty images mid-session
         // invalidates `StatefulKitty` entries still cached in `PreviewImageManager`.
         // Full Kitty memory cleanup runs once in `Drop` on TUI exit.
-        self.terminal
-            .clear()
-            .map_err(|e| KisekiError::other(e.to_string()))
+        self.terminal.backend_mut().clear()?;
+        self.terminal.swap_buffers();
+        Ok(())
+    }
+
+    fn poll_event(&self, timeout: Duration) -> Result<Option<Event>> {
+        #[cfg(unix)]
+        let ready = self.hangup.poll_event(timeout)?;
+        #[cfg(not(unix))]
+        let ready = event::poll(timeout)?;
+        Ok(ready.then(event::read).transpose()?)
+    }
+
+    pub fn read_event(&self) -> Result<Event> {
+        loop {
+            if let Some(event) = self.poll_event(Duration::from_millis(250))? {
+                return Ok(event);
+            }
+        }
     }
 
     pub fn draw<F>(&mut self, render: F) -> Result<()>
     where
         F: FnOnce(&mut Frame<'_>),
     {
-        self.terminal
-            .draw(render)
-            .map_err(|e| KisekiError::other(e.to_string()))?;
+        #[cfg(unix)]
+        self.hangup.check()?;
+        self.terminal.draw(render)?;
         Ok(())
     }
 }
@@ -126,7 +141,9 @@ impl Drop for TerminalGuard {
         }
         let _ = disable_raw_mode();
         let _ = execute!(self.terminal.backend_mut(), LeaveAlternateScreen);
-        let _ = self.terminal.show_cursor();
+        if self.terminal.show_cursor().is_err() {
+            *self.terminal.backend_mut() = CrosstermBackend::new(Box::new(io::sink()));
+        }
     }
 }
 
@@ -217,7 +234,7 @@ pub(crate) fn run(
             ) && last_had_image
                 && (!now_has_image || last_preview_src != current_preview);
             if needs_clear {
-                let _ = guard.clear();
+                guard.clear()?;
             }
             last_had_image = now_has_image;
             last_preview_src = current_preview.clone();
@@ -244,14 +261,12 @@ pub(crate) fn run(
         } else {
             250
         };
-        if !event::poll(Duration::from_millis(poll_ms))
-            .map_err(|e| KisekiError::other(e.to_string()))?
-        {
+        let Some(event) = guard.poll_event(Duration::from_millis(poll_ms))? else {
             tick = tick.wrapping_add(1);
             continue;
-        }
+        };
 
-        let Event::Key(key) = event::read().map_err(|e| KisekiError::other(e.to_string()))? else {
+        let Event::Key(key) = event else {
             continue;
         };
         if key.kind == KeyEventKind::Release {
@@ -266,7 +281,7 @@ pub(crate) fn run(
             match key.code {
                 KeyCode::Esc | KeyCode::Char('p') | KeyCode::Char(' ') | KeyCode::Char('q') => {
                     lightbox = false;
-                    let _ = guard.clear();
+                    guard.clear()?;
                     None
                 }
                 KeyCode::Up | KeyCode::Char('k') | KeyCode::Left => Some(PickerInput::Up),
@@ -275,7 +290,7 @@ pub(crate) fn run(
                 KeyCode::End | KeyCode::Char('G') => Some(PickerInput::End),
                 KeyCode::Enter => Some(PickerInput::Enter),
                 KeyCode::Tab | KeyCode::BackTab => {
-                    let _ = guard.clear();
+                    guard.clear()?;
                     Some(PickerInput::SwitchTab)
                 }
                 _ => None,
@@ -293,7 +308,7 @@ pub(crate) fn run(
                 }
                 KeyCode::Tab | KeyCode::BackTab => {
                     search_mode = false;
-                    let _ = guard.clear();
+                    guard.clear()?;
                     Some(PickerInput::SwitchTab)
                 }
                 KeyCode::Up => Some(PickerInput::Up),
@@ -320,13 +335,13 @@ pub(crate) fn run(
                 KeyCode::End | KeyCode::Char('G') => Some(PickerInput::End),
                 KeyCode::Enter => Some(PickerInput::Enter),
                 KeyCode::Tab | KeyCode::BackTab => {
-                    let _ = guard.clear();
+                    guard.clear()?;
                     Some(PickerInput::SwitchTab)
                 }
                 KeyCode::Char('p') | KeyCode::Char(' ') => {
                     if preview_mgr.is_some() {
                         lightbox = true;
-                        let _ = guard.clear();
+                        guard.clear()?;
                     }
                     None
                 }
@@ -588,7 +603,7 @@ fn draw_brand_panel(
             if let PreviewLookup::Ready(proto) = mgr.get_mut(src) {
                 if img_inner.width >= 4 && img_inner.height >= 2 {
                     let resize = Resize::Fit(Some(FilterType::Triangle));
-                    let fitted = proto.size_for(resize.clone(), img_inner);
+                    let fitted = proto.size_for(resize.clone(), img_inner.as_size());
                     let target = center_rect(img_inner, fitted.width, fitted.height);
                     frame.render_stateful_widget(
                         StatefulImage::new().resize(resize),
@@ -937,7 +952,7 @@ fn draw_lightbox(
             PreviewLookup::Ready(proto) => {
                 if canvas.width >= 6 && canvas.height >= 4 {
                     let resize = Resize::Fit(Some(FilterType::Triangle));
-                    let fitted = proto.size_for(resize.clone(), canvas);
+                    let fitted = proto.size_for(resize.clone(), canvas.as_size());
                     let target = center_rect(canvas, fitted.width, fitted.height);
                     frame.render_stateful_widget(
                         StatefulImage::new().resize(resize),

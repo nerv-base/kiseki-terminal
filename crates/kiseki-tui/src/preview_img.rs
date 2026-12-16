@@ -20,10 +20,10 @@ use image::imageops::FilterType;
 use image::{DynamicImage, GenericImageView, ImageReader, Limits, RgbImage};
 use ratatui::backend::CrosstermBackend;
 use ratatui::buffer::{Buffer, CellDiffOption};
-use ratatui::layout::Rect;
+use ratatui::layout::{Rect, Size};
 use ratatui::style::{Color, Modifier};
 use ratatui::{Terminal, TerminalOptions, Viewport};
-use ratatui_image::picker::{Picker, ProtocolType};
+use ratatui_image::picker::{cap_parser::QueryStdioOptions, Picker, ProtocolType};
 use ratatui_image::protocol::StatefulProtocol;
 use ratatui_image::{Image, Resize};
 
@@ -97,7 +97,7 @@ pub fn detect_image_picker() -> Option<Picker> {
     let mut picker = if in_screen {
         Picker::halfblocks()
     } else {
-        Picker::from_query_stdio().unwrap_or_else(|_| Picker::halfblocks())
+        query_image_picker().unwrap_or_else(Picker::halfblocks)
     };
 
     if let Some(proto_name) = forced.as_deref() {
@@ -110,6 +110,29 @@ pub fn detect_image_picker() -> Option<Picker> {
     }
 
     Some(picker)
+}
+
+fn query_image_picker() -> Option<Picker> {
+    use crossterm::terminal::{disable_raw_mode, enable_raw_mode, is_raw_mode_enabled};
+
+    #[cfg(unix)]
+    crate::tty::poll_stdio(Duration::ZERO).ok()?;
+    #[cfg(not(unix))]
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return None;
+    }
+    let already_raw = is_raw_mode_enabled().ok()?;
+    if !already_raw {
+        enable_raw_mode().ok()?;
+    }
+    let picker = Picker::from_query_stdio_with_options(QueryStdioOptions {
+        timeout_ms: 500,
+        ..Default::default()
+    });
+    if !already_raw {
+        let _ = disable_raw_mode();
+    }
+    picker.ok()
 }
 
 /// Returns true when the user disabled terminal image previews via environment.
@@ -292,7 +315,7 @@ pub fn clear_kitty_graphics<W: Write>(writer: &mut W, protocol: ProtocolType) {
 }
 
 /// Fixes `ratatui 0.30` `BufferDiff` width accounting and foreground SGR sync
-/// for terminal graphics escape cells written by `ratatui-image 10.x` (Kitty,
+/// for terminal graphics escape cells written by `ratatui-image` (Kitty,
 /// iTerm2, Sixel).
 ///
 /// Without `CellDiffOption::ForcedWidth(1)`, `ratatui-core`'s `BufferDiff`
@@ -616,11 +639,11 @@ pub fn render_inline_preview_stdout_cached(
         let picker = detect_image_picker()?;
         let proto_type = picker.protocol_type();
         let label = protocol_label(proto_type);
-        let target = Rect::new(0, 0, avail_cols, avail_rows);
+        let target = Size::new(avail_cols, avail_rows);
         let proto = picker
             .new_protocol(img.clone(), target, Resize::Fit(Some(FilterType::Triangle)))
             .ok()?;
-        let img_area = proto.area();
+        let img_area = proto.size();
         if img_area.width == 0 || img_area.height == 0 {
             return None;
         }
@@ -637,7 +660,7 @@ pub fn render_inline_preview_stdout_cached(
 
 fn render_protocol_inline_viewport(
     proto: &ratatui_image::protocol::Protocol,
-    img_area: Rect,
+    img_area: Size,
 ) -> io::Result<()> {
     let backend = CrosstermBackend::new(io::stdout());
     let mut terminal = Terminal::with_options(
