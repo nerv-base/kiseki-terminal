@@ -19,6 +19,10 @@ struct Session {
 
 impl Session {
     fn start(sandbox: &Sandbox, args: &[&str]) -> Self {
+        Self::start_with_env(sandbox, args, &[])
+    }
+
+    fn start_with_env(sandbox: &Sandbox, args: &[&str], env: &[(&str, &str)]) -> Self {
         let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
         fcntl_setfd(&master, FdFlags::CLOEXEC).unwrap();
         grantpt(&master).unwrap();
@@ -43,6 +47,7 @@ impl Session {
             .env_remove("NO_COLOR")
             .env("TERM", "xterm-256color")
             .env("KISEKI_GALLERY_SOURCE", sandbox.path("missing-index"))
+            .envs(env.iter().copied())
             .stdin(slave.try_clone().unwrap())
             .stdout(slave.try_clone().unwrap())
             .stderr(slave)
@@ -84,6 +89,18 @@ impl Session {
 
     fn send(&mut self, input: &[u8]) {
         self.master.as_mut().unwrap().write_all(input).unwrap();
+    }
+
+    fn expect_idle(&mut self) {
+        self.expect("\x1b[?25l");
+        assert!(self.pending.is_empty());
+        let mut fds = [PollFd::new(self.master.as_ref().unwrap(), PollFlags::IN)];
+        let timeout = Timespec::try_from(Duration::from_millis(550)).unwrap();
+        assert_eq!(
+            poll(&mut fds, Some(&timeout)).unwrap(),
+            0,
+            "unexpected redraw"
+        );
     }
 
     fn expect_exit(&mut self, code: i32) {
@@ -145,6 +162,46 @@ fn sighup_restores_live_terminal() {
     assert!(mode
         .local_modes
         .contains(LocalModes::ICANON | LocalModes::ECHO));
+}
+
+#[test]
+fn picker_sleeps_after_render_and_gallery_load_but_wakes_on_resize() {
+    let sandbox = Sandbox::new();
+    let index = sandbox.path("index.json");
+    std::fs::write(
+        &index,
+        r#"{"schemaVersion":1,"generatedAt":"2026-11-28T10:00:00Z","themes":[]}"#,
+    )
+    .unwrap();
+    let source = format!("file://{}", index.display());
+    let mut session = Session::start_with_env(
+        &sandbox,
+        &["pick"],
+        &[
+            ("KISEKI_NO_PREVIEW", "1"),
+            ("KISEKI_GALLERY_SOURCE", &source),
+        ],
+    );
+    session.expect("Local (");
+    session.send(b"z\x1b[I\x1b[O");
+    session.expect_idle();
+    session.send(b"/");
+    session.expect("Search Themes");
+    session.send(b"\t");
+    session.expect("(0/0)");
+    session.expect_idle();
+
+    let size = Winsize {
+        ws_col: 22,
+        ws_row: 10,
+        ws_xpixel: 176,
+        ws_ypixel: 160,
+    };
+    tcsetwinsize(session.master.as_ref().unwrap(), size).unwrap();
+    kill_process(Pid::from_child(&session.child), Signal::WINCH).unwrap();
+    session.expect("Window too small");
+    session.send(b"q");
+    session.expect_exit(0);
 }
 
 #[test]

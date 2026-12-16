@@ -171,10 +171,15 @@ impl AgentTargetsSession {
 pub(crate) fn run(mut session: AgentTargetsSession) -> Result<Option<Vec<String>>> {
     let mut guard = TerminalGuard::enter()?;
     let color_mode = detect_color_mode();
+    let mut needs_redraw = true;
     loop {
-        guard.draw(|frame| draw_agent_targets(frame, &session, color_mode))?;
+        if needs_redraw {
+            guard.draw(|frame| draw_agent_targets(frame, &session, color_mode))?;
+        }
 
-        let Event::Key(key) = guard.read_event()? else {
+        let event = guard.read_event(None)?;
+        needs_redraw = matches!(event, Some(Event::Resize(..)));
+        let Some(Event::Key(key)) = event else {
             continue;
         };
         if key.kind == KeyEventKind::Release {
@@ -197,6 +202,7 @@ pub(crate) fn run(mut session: AgentTargetsSession) -> Result<Option<Vec<String>
         };
 
         if let Some(ev) = ev {
+            needs_redraw = true;
             match session.handle(ev) {
                 AgentTargetsOutcome::Continue => {}
                 AgentTargetsOutcome::Confirm(selected) => return Ok(Some(selected)),
