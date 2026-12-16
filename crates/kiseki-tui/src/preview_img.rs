@@ -10,7 +10,7 @@ use std::io::{self, Cursor, IsTerminal, Write};
 use std::num::NonZeroU16;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -116,7 +116,7 @@ fn query_image_picker() -> Option<Picker> {
     use crossterm::terminal::{disable_raw_mode, enable_raw_mode, is_raw_mode_enabled};
 
     #[cfg(unix)]
-    crate::tty::poll_stdio(Duration::ZERO).ok()?;
+    crate::tty::check_stdio().ok()?;
     #[cfg(not(unix))]
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         return None;
@@ -373,30 +373,19 @@ struct ReadyPreview {
 }
 
 enum CacheEntry {
-    Loading,
     Ready(Box<ReadyPreview>),
     Unavailable,
-}
-
-struct WorkerRequest {
-    source: PreviewImageSource,
-    interactive: bool,
-}
-
-struct WorkerReply {
-    source: PreviewImageSource,
-    image: Option<DynamicImage>,
 }
 
 /// Asynchronous debounced preview image loader + dual-slot LRU cache for `kiseki pick`.
 pub struct PreviewImageManager {
     picker: Picker,
-    req_tx: Sender<WorkerRequest>,
-    resp_rx: Receiver<WorkerReply>,
+    req_tx: Sender<PreviewImageSource>,
+    resp_rx: Receiver<Option<DynamicImage>>,
     cache: HashMap<PreviewImageSource, CacheEntry>,
     lru: VecDeque<PreviewImageSource>,
     pending_debounce: Option<(PreviewImageSource, Instant)>,
-    inflight: usize,
+    inflight: Option<PreviewImageSource>,
 }
 
 impl PreviewImageManager {
@@ -409,26 +398,14 @@ impl PreviewImageManager {
         fetcher: PreviewImageFetcher,
         cache_dir: Option<PathBuf>,
     ) -> Self {
-        let (req_tx, req_rx) = mpsc::channel::<WorkerRequest>();
-        let (resp_tx, resp_rx) = mpsc::channel::<WorkerReply>();
+        let (req_tx, req_rx) = mpsc::channel();
+        let (resp_tx, resp_rx) = mpsc::channel();
 
         std::thread::spawn(move || {
-            while let Ok(mut latest) = req_rx.recv() {
-                // Coalesce rapid cursor jumps: interactive requests supersede older ones.
-                while let Ok(newer) = req_rx.try_recv() {
-                    if newer.interactive || !latest.interactive {
-                        latest = newer;
-                    }
-                }
-                let image = fetcher(&latest.source)
+            while let Ok(source) = req_rx.recv() {
+                let image = fetcher(&source)
                     .and_then(|bytes| decode_preview_image_cached(&bytes, cache_dir.as_deref()));
-                if resp_tx
-                    .send(WorkerReply {
-                        source: latest.source,
-                        image,
-                    })
-                    .is_err()
-                {
+                if resp_tx.send(image).is_err() {
                     break;
                 }
             }
@@ -441,7 +418,7 @@ impl PreviewImageManager {
             cache: HashMap::new(),
             lru: VecDeque::new(),
             pending_debounce: None,
-            inflight: 0,
+            inflight: None,
         }
     }
 
@@ -455,7 +432,12 @@ impl PreviewImageManager {
 
     /// Requests that `source` be loaded (debounced to keep scrolling silky smooth).
     pub fn request(&mut self, source: PreviewImageSource) {
+        if self.inflight.as_ref() == Some(&source) {
+            self.pending_debounce = None;
+            return;
+        }
         if self.cache.contains_key(&source) {
+            self.pending_debounce = None;
             self.touch_lru(&source);
             return;
         }
@@ -476,16 +458,14 @@ impl PreviewImageManager {
         if self.has_pending_work() || self.cache.contains_key(&source) {
             return;
         }
-        self.insert_entry(source.clone(), CacheEntry::Loading);
-        if self
-            .req_tx
-            .send(WorkerRequest {
-                source,
-                interactive: false,
-            })
-            .is_ok()
-        {
-            self.inflight += 1;
+        self.start_fetch(source);
+    }
+
+    fn start_fetch(&mut self, source: PreviewImageSource) {
+        if self.req_tx.send(source.clone()).is_ok() {
+            self.inflight = Some(source);
+        } else {
+            self.insert_entry(source, CacheEntry::Unavailable);
         }
     }
 
@@ -494,30 +474,16 @@ impl PreviewImageManager {
     pub fn poll(&mut self) -> bool {
         let mut changed = false;
 
-        if let Some((_, deadline)) = &self.pending_debounce {
-            if Instant::now() >= *deadline {
-                if let Some((source, _)) = self.pending_debounce.take() {
-                    if !self.cache.contains_key(&source) {
-                        self.insert_entry(source.clone(), CacheEntry::Loading);
-                        if self
-                            .req_tx
-                            .send(WorkerRequest {
-                                source,
-                                interactive: true,
-                            })
-                            .is_ok()
-                        {
-                            self.inflight += 1;
-                            changed = true;
-                        }
-                    }
+        if let Some(source) = self.inflight.take() {
+            let image = match self.resp_rx.try_recv() {
+                Ok(image) => image,
+                Err(TryRecvError::Empty) => {
+                    self.inflight = Some(source);
+                    return false;
                 }
-            }
-        }
-
-        while let Ok(reply) = self.resp_rx.try_recv() {
-            self.inflight = self.inflight.saturating_sub(1);
-            let entry = match reply.image {
+                Err(TryRecvError::Disconnected) => None,
+            };
+            let entry = match image {
                 Some(img) => {
                     let side = self.picker.new_resize_protocol(img.clone());
                     CacheEntry::Ready(Box::new(ReadyPreview {
@@ -528,7 +494,15 @@ impl PreviewImageManager {
                 }
                 None => CacheEntry::Unavailable,
             };
-            self.insert_entry(reply.source, entry);
+            self.insert_entry(source, entry);
+            changed = true;
+        }
+
+        if let Some((source, _)) = self
+            .pending_debounce
+            .take_if(|(_, deadline)| Instant::now() >= *deadline)
+        {
+            self.start_fetch(source);
             changed = true;
         }
 
@@ -537,7 +511,7 @@ impl PreviewImageManager {
 
     /// True while a debounced or background image fetch is in progress.
     pub fn has_pending_work(&self) -> bool {
-        self.inflight > 0 || self.pending_debounce.is_some()
+        self.inflight.is_some() || self.pending_debounce.is_some()
     }
 
     /// Looks up the side-panel rendering state for `source`.
@@ -552,10 +526,13 @@ impl PreviewImageManager {
         source: &PreviewImageSource,
         slot: PreviewSlot,
     ) -> PreviewLookup<'_> {
-        if let Some((pending, _)) = &self.pending_debounce {
-            if pending == source {
-                return PreviewLookup::Loading;
-            }
+        if self.inflight.as_ref() == Some(source)
+            || self
+                .pending_debounce
+                .as_ref()
+                .is_some_and(|(pending, _)| pending == source)
+        {
+            return PreviewLookup::Loading;
         }
         let picker = &self.picker;
         match self.cache.get_mut(source) {
@@ -568,7 +545,6 @@ impl PreviewImageManager {
                     PreviewLookup::Ready(proto)
                 }
             },
-            Some(CacheEntry::Loading) => PreviewLookup::Loading,
             Some(CacheEntry::Unavailable) | None => PreviewLookup::Unavailable,
         }
     }
@@ -578,11 +554,6 @@ impl PreviewImageManager {
         self.touch_lru(&key);
         while self.lru.len() > MAX_CACHE_ENTRIES {
             if let Some(oldest) = self.lru.pop_front() {
-                if matches!(self.cache.get(&oldest), Some(CacheEntry::Loading)) {
-                    // Don't evict an actively loading slot.
-                    self.lru.push_back(oldest);
-                    break;
-                }
                 self.cache.remove(&oldest);
             }
         }
@@ -818,6 +789,39 @@ mod tests {
             std::thread::sleep(Duration::from_millis(15));
         }
         assert!(unavailable, "missing image should settle to Unavailable");
+    }
+
+    #[test]
+    fn preview_manager_coalesces_while_busy_and_returns_to_idle() {
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let worker = barrier.clone();
+        let first = PreviewImageSource::LocalTheme("first".into());
+        let skipped = PreviewImageSource::LocalTheme("skipped".into());
+        let latest = PreviewImageSource::LocalTheme("latest".into());
+        let blocked = first.clone();
+        let fetcher = Arc::new(move |source: &PreviewImageSource| {
+            if source == &blocked {
+                worker.wait();
+            }
+            None
+        });
+        let mut mgr = PreviewImageManager::new(Picker::halfblocks(), fetcher);
+        mgr.prefetch(first);
+        mgr.request(skipped.clone());
+        mgr.pending_debounce.as_mut().unwrap().1 = Instant::now();
+        assert!(!mgr.poll());
+        mgr.request(latest.clone());
+        assert!(matches!(mgr.get_mut(&skipped), PreviewLookup::Unavailable));
+        assert!(matches!(mgr.get_mut(&latest), PreviewLookup::Loading));
+        barrier.wait();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while mgr.has_pending_work() {
+            assert!(Instant::now() < deadline, "preview manager did not settle");
+            mgr.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(mgr.cache.contains_key(&latest));
+        assert!(!mgr.cache.contains_key(&skipped));
     }
 
     #[test]

@@ -106,20 +106,18 @@ impl TerminalGuard {
         Ok(())
     }
 
-    fn poll_event(&self, timeout: Duration) -> Result<Option<Event>> {
+    pub fn read_event(&mut self, timeout: Option<Duration>) -> Result<Option<Event>> {
         #[cfg(unix)]
-        let ready = self.hangup.poll_event(timeout)?;
+        if !self.hangup.poll_event(timeout)? {
+            return Ok(None);
+        }
         #[cfg(not(unix))]
-        let ready = event::poll(timeout)?;
-        Ok(ready.then(event::read).transpose()?)
-    }
-
-    pub fn read_event(&self) -> Result<Event> {
-        loop {
-            if let Some(event) = self.poll_event(Duration::from_millis(250))? {
-                return Ok(event);
+        if let Some(timeout) = timeout {
+            if !event::poll(timeout)? {
+                return Ok(None);
             }
         }
+        Ok(Some(event::read()?))
     }
 
     pub fn draw<F>(&mut self, render: F) -> Result<()>
@@ -160,6 +158,19 @@ fn spawn_gallery_load(
     Some(rx)
 }
 
+#[derive(Default)]
+struct Spinner {
+    tick: usize,
+    visible: bool,
+}
+
+impl Spinner {
+    fn symbol(&mut self, mode: TuiColorMode) -> &'static str {
+        self.visible = true;
+        mode.spinner(self.tick)
+    }
+}
+
 pub(crate) fn run(
     session: &mut PickerSession,
     loader: Option<GalleryLoader>,
@@ -184,39 +195,39 @@ pub(crate) fn run(
     let mut last_had_image = false;
     let mut last_preview_src: Option<PreviewImageSource> = None;
     let mut gallery_rx: Option<Receiver<Result<Vec<GalleryPickerItem>>>> = None;
-    let mut tick: usize = 0;
+    let mut spinner = Spinner::default();
+    let mut needs_redraw = true;
 
     loop {
         if let Some(rx) = gallery_rx.as_ref() {
-            match rx.try_recv() {
-                Ok(Ok(items)) => {
-                    session.set_gallery_state(GalleryLoadState::Ready(items));
-                    gallery_rx = None;
-                }
-                Ok(Err(error)) => {
-                    session.set_gallery_state(GalleryLoadState::Failed(error.to_string()));
-                    gallery_rx = None;
-                }
-                Err(TryRecvError::Disconnected) => {
-                    session.set_gallery_state(GalleryLoadState::Failed(
-                        "gallery loader exited unexpectedly".to_string(),
-                    ));
-                    gallery_rx = None;
-                }
-                Err(TryRecvError::Empty) => {}
+            let state = match rx.try_recv() {
+                Ok(Ok(items)) => Some(GalleryLoadState::Ready(items)),
+                Ok(Err(error)) => Some(GalleryLoadState::Failed(error.to_string())),
+                Err(TryRecvError::Disconnected) => Some(GalleryLoadState::Failed(
+                    "gallery loader exited unexpectedly".to_string(),
+                )),
+                Err(TryRecvError::Empty) => None,
+            };
+            if let Some(state) = state {
+                session.set_gallery_state(state);
+                gallery_rx = None;
+                needs_redraw = true;
             }
         }
 
-        let current_preview = session.current_preview_source();
         if let Some(mgr) = preview_mgr.as_mut() {
-            if let Some(src) = current_preview.as_ref() {
-                mgr.request(src.clone());
+            let current_preview = session.current_preview_source();
+            if current_preview != last_preview_src {
+                if let Some(src) = current_preview.as_ref() {
+                    mgr.request(src.clone());
+                }
             }
-            mgr.poll();
+            let preview_changed = mgr.poll();
             let now_has_image = current_preview
                 .as_ref()
                 .is_some_and(|src| matches!(mgr.get_mut(src), PreviewLookup::Ready(_)));
-            if now_has_image && !mgr.has_pending_work() {
+            needs_redraw |= preview_changed && !last_had_image && current_preview.is_some();
+            if (needs_redraw || preview_changed) && now_has_image && !mgr.has_pending_work() {
                 for neighbor in session.adjacent_local_preview_sources() {
                     mgr.prefetch(neighbor);
                     if mgr.has_pending_work() {
@@ -235,49 +246,72 @@ pub(crate) fn run(
                 && (!now_has_image || last_preview_src != current_preview);
             if needs_clear {
                 guard.clear()?;
+                needs_redraw = true;
             }
             last_had_image = now_has_image;
-            last_preview_src = current_preview.clone();
+            last_preview_src = current_preview;
         }
 
-        guard.draw(|frame| {
-            draw_picker(
-                frame,
-                session,
-                search_mode,
-                lightbox,
-                color_mode,
-                tick,
-                preview_mgr.as_mut(),
-            )
-        })?;
+        if needs_redraw {
+            spinner.visible = false;
+            guard.draw(|frame| {
+                draw_picker(
+                    frame,
+                    session,
+                    search_mode,
+                    lightbox,
+                    color_mode,
+                    &mut spinner,
+                    preview_mgr.as_mut(),
+                )
+            })?;
+            needs_redraw = false;
+        }
 
-        let poll_ms = if gallery_rx.is_some()
+        let pending = gallery_rx.is_some()
             || preview_mgr
                 .as_ref()
-                .is_some_and(PreviewImageManager::has_pending_work)
-        {
-            45
-        } else {
-            250
+                .is_some_and(PreviewImageManager::has_pending_work);
+        let timeout = pending.then_some(Duration::from_millis(45));
+        let key = match guard.read_event(timeout)? {
+            None if spinner.visible => {
+                spinner.tick = spinner.tick.wrapping_add(1);
+                needs_redraw = true;
+                continue;
+            }
+            Some(Event::Resize(..)) => {
+                needs_redraw = true;
+                continue;
+            }
+            Some(Event::Key(key)) if key.kind != KeyEventKind::Release => key,
+            _ => continue,
         };
-        let Some(event) = guard.poll_event(Duration::from_millis(poll_ms))? else {
-            tick = tick.wrapping_add(1);
-            continue;
-        };
-
-        let Event::Key(key) = event else {
-            continue;
-        };
-        if key.kind == KeyEventKind::Release {
-            continue;
-        }
         if key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL) {
             session.cancel();
             return Ok(());
         }
 
-        let input = if lightbox {
+        let view = |session: &PickerSession, search_mode, lightbox| {
+            (
+                session.tab(),
+                session.cursor(),
+                session.gallery_cursor(),
+                session.gallery_sort(),
+                session.category_filter(),
+                session.query().len(),
+                search_mode,
+                lightbox,
+            )
+        };
+        let before = view(session, search_mode, lightbox);
+        let input = if matches!(key.code, KeyCode::Tab | KeyCode::BackTab) {
+            if !session.gallery_enabled() {
+                continue;
+            }
+            search_mode = false;
+            guard.clear()?;
+            Some(PickerInput::SwitchTab)
+        } else if lightbox {
             match key.code {
                 KeyCode::Esc | KeyCode::Char('p') | KeyCode::Char(' ') | KeyCode::Char('q') => {
                     lightbox = false;
@@ -289,11 +323,7 @@ pub(crate) fn run(
                 KeyCode::Home | KeyCode::Char('g') => Some(PickerInput::Home),
                 KeyCode::End | KeyCode::Char('G') => Some(PickerInput::End),
                 KeyCode::Enter => Some(PickerInput::Enter),
-                KeyCode::Tab | KeyCode::BackTab => {
-                    guard.clear()?;
-                    Some(PickerInput::SwitchTab)
-                }
-                _ => None,
+                _ => continue,
             }
         } else if search_mode {
             match key.code {
@@ -305,11 +335,6 @@ pub(crate) fn run(
                 KeyCode::Enter => {
                     search_mode = false;
                     None
-                }
-                KeyCode::Tab | KeyCode::BackTab => {
-                    search_mode = false;
-                    guard.clear()?;
-                    Some(PickerInput::SwitchTab)
                 }
                 KeyCode::Up => Some(PickerInput::Up),
                 KeyCode::Down => Some(PickerInput::Down),
@@ -325,7 +350,7 @@ pub(crate) fn run(
                 {
                     Some(PickerInput::Char(ch))
                 }
-                _ => None,
+                _ => continue,
             }
         } else {
             match key.code {
@@ -334,15 +359,9 @@ pub(crate) fn run(
                 KeyCode::Home | KeyCode::Char('g') => Some(PickerInput::Home),
                 KeyCode::End | KeyCode::Char('G') => Some(PickerInput::End),
                 KeyCode::Enter => Some(PickerInput::Enter),
-                KeyCode::Tab | KeyCode::BackTab => {
+                KeyCode::Char('p') | KeyCode::Char(' ') if preview_mgr.is_some() => {
+                    lightbox = true;
                     guard.clear()?;
-                    Some(PickerInput::SwitchTab)
-                }
-                KeyCode::Char('p') | KeyCode::Char(' ') => {
-                    if preview_mgr.is_some() {
-                        lightbox = true;
-                        guard.clear()?;
-                    }
                     None
                 }
                 KeyCode::Char('s') if session.tab() == PickerTab::Gallery => {
@@ -354,6 +373,7 @@ pub(crate) fn run(
                 {
                     if gallery_rx.is_none() {
                         gallery_rx = spawn_gallery_load(session, &loader);
+                        needs_redraw = gallery_rx.is_some();
                     }
                     None
                 }
@@ -382,7 +402,7 @@ pub(crate) fn run(
                     None
                 }
                 KeyCode::Backspace if !session.query().is_empty() => Some(PickerInput::Backspace),
-                _ => None,
+                _ => continue,
             }
         };
 
@@ -402,6 +422,7 @@ pub(crate) fn run(
                 PickerAction::Preview(_) | PickerAction::None => {}
             }
         }
+        needs_redraw |= before != view(session, search_mode, lightbox);
     }
 }
 
@@ -411,7 +432,7 @@ fn draw_picker(
     search_mode: bool,
     lightbox: bool,
     color_mode: TuiColorMode,
-    tick: usize,
+    spinner: &mut Spinner,
     preview_mgr: Option<&mut PreviewImageManager>,
 ) {
     let area = frame.area();
@@ -491,7 +512,7 @@ fn draw_picker(
     }
 
     if lightbox {
-        draw_lightbox(frame, inner, session, &swatch, &pal, tick, preview_mgr);
+        draw_lightbox(frame, inner, session, &swatch, &pal, spinner, preview_mgr);
         return;
     }
 
@@ -504,7 +525,7 @@ fn draw_picker(
     let footer_area = chunks[1];
     let preview_available = preview_mgr.is_some();
 
-    if main_area.width >= 82 {
+    let list_area = if main_area.width >= 82 {
         let left_width = if preview_available && main_area.width >= 104 {
             (main_area.width * 40 / 100).clamp(38, 48)
         } else if preview_available && main_area.width >= 94 {
@@ -516,24 +537,24 @@ fn draw_picker(
             .direction(Direction::Horizontal)
             .constraints([Constraint::Length(left_width), Constraint::Min(46)])
             .split(main_area);
-        draw_brand_panel(frame, cols[0], session, &swatch, &pal, tick, preview_mgr);
-        match session.tab() {
-            PickerTab::Local => {
-                draw_local_list_panel(frame, cols[1], session, search_mode, &swatch, &pal)
-            }
-            PickerTab::Gallery => {
-                draw_gallery_list_panel(frame, cols[1], session, search_mode, &swatch, &pal, tick)
-            }
-        }
+        draw_brand_panel(frame, cols[0], session, &swatch, &pal, spinner, preview_mgr);
+        cols[1]
     } else {
-        match session.tab() {
-            PickerTab::Local => {
-                draw_local_list_panel(frame, main_area, session, search_mode, &swatch, &pal)
-            }
-            PickerTab::Gallery => {
-                draw_gallery_list_panel(frame, main_area, session, search_mode, &swatch, &pal, tick)
-            }
+        main_area
+    };
+    match session.tab() {
+        PickerTab::Local => {
+            draw_local_list_panel(frame, list_area, session, search_mode, &swatch, &pal)
         }
+        PickerTab::Gallery => draw_gallery_list_panel(
+            frame,
+            list_area,
+            session,
+            search_mode,
+            &swatch,
+            &pal,
+            spinner,
+        ),
     }
 
     draw_footer(
@@ -552,7 +573,7 @@ fn draw_brand_panel(
     session: &PickerSession,
     swatch: &ThemeSwatch,
     pal: &SwatchColors,
-    tick: usize,
+    spinner: &mut Spinner,
     mut preview_mgr: Option<&mut PreviewImageManager>,
 ) {
     let lang = session.lang();
@@ -620,7 +641,7 @@ fn draw_brand_panel(
             *line = line.clone().alignment(Alignment::Center);
         }
         if is_loading_image {
-            let spinner = pal.mode.spinner(tick);
+            let spinner = spinner.symbol(pal.mode);
             logo_lines.push(
                 Line::from(Span::styled(
                     match lang {
@@ -817,7 +838,7 @@ fn draw_lightbox(
     session: &PickerSession,
     swatch: &ThemeSwatch,
     pal: &SwatchColors,
-    tick: usize,
+    spinner: &mut Spinner,
     preview_mgr: Option<&mut PreviewImageManager>,
 ) {
     let lang = session.lang();
@@ -963,7 +984,7 @@ fn draw_lightbox(
                 }
             }
             PreviewLookup::Loading => {
-                let spinner = pal.mode.spinner(tick);
+                let spinner = spinner.symbol(pal.mode);
                 let msg = Paragraph::new(vec![
                     Line::raw(""),
                     Line::from(Span::styled(
@@ -1246,7 +1267,7 @@ fn draw_gallery_list_panel(
     search_mode: bool,
     swatch: &ThemeSwatch,
     pal: &SwatchColors,
-    tick: usize,
+    spinner: &mut Spinner,
 ) {
     let lang = session.lang();
     let constraints = if search_mode || !session.query().is_empty() {
@@ -1274,7 +1295,7 @@ fn draw_gallery_list_panel(
 
     match session.gallery_state() {
         GalleryLoadState::Idle | GalleryLoadState::Loading => {
-            let spinner = pal.mode.spinner(tick);
+            let spinner = spinner.symbol(pal.mode);
             let text = match lang {
                 Lang::Zh => format!(
                     "\n  {spinner} 正在从 Kiseki Gallery 加载社区主题索引...\n\n  按 Tab 可随时切回本地主题。"
