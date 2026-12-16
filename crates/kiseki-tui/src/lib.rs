@@ -9,6 +9,8 @@ pub mod agent_targets;
 pub mod logo;
 pub mod picker;
 pub mod preview_img;
+#[cfg(unix)]
+mod tty;
 pub mod wizard;
 
 use std::io::IsTerminal;

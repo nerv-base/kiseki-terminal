@@ -4,8 +4,8 @@
 //! selectable below, and lets users toggle with `Space`, toggle all detected
 //! with `a`, and confirm with `Enter`.
 
-use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use kiseki_types::{KisekiError, Lang, Result};
+use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
+use kiseki_types::{Lang, Result};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -174,7 +174,7 @@ pub(crate) fn run(mut session: AgentTargetsSession) -> Result<Option<Vec<String>
     loop {
         guard.draw(|frame| draw_agent_targets(frame, &session, color_mode))?;
 
-        let Event::Key(key) = event::read().map_err(|e| KisekiError::other(e.to_string()))? else {
+        let Event::Key(key) = guard.read_event()? else {
             continue;
         };
         if key.kind == KeyEventKind::Release {

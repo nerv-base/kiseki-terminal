@@ -5,7 +5,7 @@
 //! `TERM=dumb`, `--quiet`, or non-TTY stdout.
 
 use std::collections::BTreeSet;
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 
 use kiseki_adapters::DetectionReport;
 use kiseki_compiler::ArtifactMap;
@@ -199,7 +199,7 @@ impl Ui {
     }
 
     pub fn error(&self, message: &str) {
-        eprintln!("{} {}", self.red("✗"), message);
+        let _ = writeln!(std::io::stderr(), "{} {}", self.red("✗"), message);
     }
 
     pub fn kv(&self, key: &str, value: &str) {
