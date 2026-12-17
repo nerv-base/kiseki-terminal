@@ -181,6 +181,42 @@ fn localize_root_zh(cmd: Command) -> Command {
                 .mut_arg("lock", |a| a.help("锁定字体栈，切换主题时不再被覆盖"))
                 .mut_arg("unlock", |a| a.help("解除字体锁定，允许主题接管字体栈"))
         })
+        .mut_subcommand("prompt", |sc| {
+            sc.about("管理 Prompt 集成策略与工具链段（bun、uv、rust、docker 等）")
+                .mut_subcommand("status", |c| {
+                    c.about("查看当前 Prompt 策略、预设与已开启的工具链")
+                })
+                .mut_subcommand("list", |c| {
+                    c.about("列出全部内置工具链（Tier 1/2/3）、触发条件与本机探测状态")
+                })
+                .mut_subcommand("toolchains", |c| {
+                    c.about("打开交互式多选框勾选 Prompt 工具链，或用 `--set` 直接指定")
+                        .mut_arg("set", |a| {
+                            a.help("非交互设置逗号分隔的工具链 ID 或分组（如 `rust,bun,uv,docker`、`default`、`all`、`none`）")
+                        })
+                })
+                .mut_subcommand("enable", |c| {
+                    c.about("开启一个或多个 Prompt 工具链或分组（如 `docker`、`kubectl`、`@tier3`、`@cloud`）")
+                        .mut_arg("targets", |a| {
+                            a.help("工具链 ID 或 `@group` 分组名（支持空格或逗号分隔）")
+                        })
+                })
+                .mut_subcommand("disable", |c| {
+                    c.about("关闭一个或多个 Prompt 工具链或分组")
+                        .mut_arg("targets", |a| {
+                            a.help("要关闭的工具链 ID 或 `@group` 分组名（支持空格或逗号分隔）")
+                        })
+                })
+                .mut_subcommand("policy", |c| {
+                    c.about("切换 Prompt 集成策略（`managed-template`、`palette-only` 或 `disabled`）")
+                        .mut_arg("policy", |a| {
+                            a.help("目标策略：`managed-template`、`palette-only` 或 `disabled`")
+                        })
+                })
+                .mut_subcommand("reset", |c| {
+                    c.about("重置 Prompt 工具链为内置默认集合（Tier 1 + Tier 2）")
+                })
+        })
         .mut_subcommand("init", |sc| {
             sc.about("一键初始化向导（环境探测、v1 迁移与宿主挂载）")
                 .mut_arg("aliases", |a| a.help("启用可选的 `theme` / `themes` 短别名"))

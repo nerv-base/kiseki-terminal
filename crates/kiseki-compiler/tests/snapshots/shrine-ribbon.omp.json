@@ -49,19 +49,40 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0F0B19,transparent> </>  {{ .Major }}.{{ .Minor }} ",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
           "type": "rust"
         },
         {
           "background": "#1C142B",
-          "foreground": "#86E3CE",
+          "foreground": "#FFC971",
           "properties": {
             "display_mode": "files",
+            "extensions": [
+              "bun.lock",
+              "bun.lockb",
+              "bunfig.toml"
+            ],
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0F0B19,transparent> </>  {{ .Major }}.{{ .Minor }} ",
-          "type": "node"
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "bun"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#86E3CE",
+          "properties": {
+            "display_mode": "files",
+            "extensions": [
+              "deno.json",
+              "deno.jsonc",
+              "deno.lock"
+            ],
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "deno"
         },
         {
           "background": "#1C142B",
@@ -71,7 +92,51 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0F0B19,transparent> </>  {{ if .Venv }}{{ .Venv }} {{ end }}{{ .Major }}.{{ .Minor }} ",
+          "template": "{{ if and .Full (not (or (.Segments.Contains \"Bun\") (.Segments.Contains \"Deno\"))) }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "node"
+        },
+        {
+          "alias": "Uv",
+          "background": "#1C142B",
+          "foreground": "#FF9EC7",
+          "properties": {
+            "display_mode": "files",
+            "extensions": [
+              "uv.lock"
+            ],
+            "fetch_version": true,
+            "fetch_virtual_env": true,
+            "folders": [],
+            "tooling": [
+              "uv",
+              "python",
+              "python3",
+              "py"
+            ]
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  uv {{ if .Venv }}{{ .Venv }} {{ end }}{{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "python"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#86E3CE",
+          "properties": {
+            "display_mode": "context",
+            "extensions": [
+              "*.py",
+              "*.ipynb",
+              "pyproject.toml",
+              "requirements.txt",
+              "Pipfile",
+              ".python-version",
+              "venv.bak"
+            ],
+            "fetch_version": true,
+            "fetch_virtual_env": true
+          },
+          "style": "plain",
+          "template": "{{ if and .Full (not (.Segments.Contains \"Uv\")) }}<#0F0B19,transparent> </>  {{ if .Venv }}{{ .Venv }} {{ end }}{{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
           "type": "python"
         },
         {
@@ -82,8 +147,142 @@
             "fetch_version": true
           },
           "style": "plain",
-          "template": "<#0F0B19,transparent> </>  {{ .Major }}.{{ .Minor }} ",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
           "type": "go"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#FFC971",
+          "properties": {
+            "display_mode": "files",
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "java"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#C4A7FF",
+          "properties": {
+            "display_mode": "files",
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "kotlin"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#FF9EC7",
+          "properties": {
+            "display_mode": "files",
+            "extensions": [
+              "*.swift",
+              "*.SWIFT",
+              "Package.swift",
+              "Podfile"
+            ],
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "swift"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#FFC971",
+          "properties": {
+            "display_mode": "files",
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "ruby"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#C4A7FF",
+          "properties": {
+            "display_mode": "files",
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "php"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#94B4FF",
+          "properties": {
+            "display_mode": "files",
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "dotnet"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#C4A7FF",
+          "properties": {
+            "display_mode": "files",
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "elixir"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#FFC971",
+          "properties": {
+            "display_mode": "files",
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "zig"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#94B4FF",
+          "properties": {
+            "display_mode": "files",
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "lua"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#94B4FF",
+          "properties": {
+            "display_mode": "files",
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "dart"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#FFC971",
+          "properties": {
+            "display_mode": "files",
+            "fetch_version": true
+          },
+          "style": "plain",
+          "template": "{{ if .Full }}<#0F0B19,transparent> </>  {{ if .Major }}{{ .Major }}.{{ .Minor }}{{ else }}{{ .Full }}{{ end }} {{ end }}",
+          "type": "cmake"
+        },
+        {
+          "background": "#1C142B",
+          "foreground": "#94B4FF",
+          "style": "plain",
+          "template": "{{ if .Type }}<#0F0B19,transparent> </>  {{ .Type }} {{ end }}",
+          "type": "nix-shell"
         }
       ],
       "type": "prompt"

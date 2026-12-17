@@ -32,6 +32,7 @@
 | `kiseki live [on\|off\|toggle]` | 快速开关动态 Shader（或直接传入档位名） |
 | `kiseki bg <0..1\|off\|reset>` | 调整壁纸不透明度、关闭壁纸或恢复主题默认值 |
 | `kiseki font [style] [size]` | 覆盖字体栈或字号；支持 `--lock` / `--unlock` 或 `kiseki font reset` |
+| `kiseki prompt [status\|list\|toolchains\|enable\|disable\|policy\|reset]` | 查看或开关 Prompt 工具链段（支持 Tier 1 语言/运行时含 `bun`/`uv`、Tier 2 `nix-shell`、Tier 3 云/容器/构建与包管理，`toolchains` 打开空格多选框或 `--set` 非交互设置，支持 `@tier3`/`@cloud`/`@infra`/`@build`/`@pkg`/`@all` 分组） |
 | `kiseki status` | 查看终端与 Coding Agent 双槽位、宿主适配器、产物与依赖摘要（支持 `--json`） |
 | `kiseki fetch` | 使用当前主题渲染 Fastfetch 系统信息卡 |
 
@@ -132,6 +133,12 @@ agentAutoSwitch = false
 
 # 是否启用 Pi Coding Agent 透明 HUD 扩展（`kiseki agent hud on|off`）
 agentHud = false
+
+# Prompt 工具链段覆盖（默认开启 Tier 1 语言/运行时 + Tier 2 nix-shell，完全默认时自动省略）
+# [prompt]
+# preset = "default"               # "default" (T1+T2) | "all" (T1+T2+T3) | "none"
+# enable = ["docker", "kubectl"]   # 额外开启的 Tier 3 工具链
+# disable = ["php"]                # 隐藏不需要的默认工具链
 
 [gallery]
 # 自定义社区市场 index.json URL 或本地文件路径列表（为空时使用官方源）

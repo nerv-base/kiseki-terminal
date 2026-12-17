@@ -14,8 +14,8 @@ use std::path::{Path, PathBuf};
 
 use kiseki_platform::{KisekiPaths, Platform, SyncMode, WriteOutcome};
 use kiseki_types::{
-    AgentSurfaceMode, Durability, KisekiError, LangPreference, PromptPolicy, RenderingProfile,
-    Result, ThemeId,
+    AgentSurfaceMode, Durability, KisekiError, LangPreference, PromptPolicy, PromptToolchainConfig,
+    RenderingProfile, Result, ThemeId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -494,6 +494,10 @@ pub struct Config {
     /// Opt-in transparent Kiseki HUD extension for Pi Coding Agent (`kiseki agent hud on`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub agent_hud: bool,
+    /// Prompt toolchain visibility configuration (`[prompt]` in `config.toml`).
+    /// Omitted when at built-in defaults (Tier 1 + Tier 2) for backward compatibility.
+    #[serde(default, skip_serializing_if = "PromptToolchainConfig::is_default")]
+    pub prompt: PromptToolchainConfig,
 }
 
 fn is_false(value: &bool) -> bool {
@@ -519,6 +523,7 @@ impl Default for Config {
             agent_terminal_profile: false,
             agent_auto_switch: false,
             agent_hud: false,
+            prompt: PromptToolchainConfig::default(),
         }
     }
 }
@@ -801,6 +806,14 @@ mod tests {
                 github_proxy: Some("https://mirror.example/".to_string()),
                 cache_ttl_secs: 600,
             },
+            prompt: PromptToolchainConfig {
+                preset: kiseki_types::PromptToolchainPreset::Default,
+                enable: vec![
+                    kiseki_types::PromptToolchain::Docker,
+                    kiseki_types::PromptToolchain::Kubectl,
+                ],
+                disable: vec![kiseki_types::PromptToolchain::Php],
+            },
         };
         config.save(&platform, &paths).unwrap();
         let loaded = Config::load(&platform, &paths).unwrap();
@@ -816,6 +829,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(!raw_toml.contains("updateChannel"), "{raw_toml}");
+        assert!(!raw_toml.contains("[prompt]"), "{raw_toml}");
         assert_eq!(
             "stable".parse::<UpdateChannel>().unwrap(),
             UpdateChannel::Stable

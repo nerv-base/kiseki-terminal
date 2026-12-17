@@ -2141,6 +2141,7 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
             "autoUpdateCheck",
             "fontLocked",
             "promptPolicy",
+            "promptToolchains",
             "renderOnly",
             "updateChannel",
         ]
@@ -4333,5 +4334,148 @@ fn windows_cli_reports_pre_init_restricted_gpo_and_clean_ps7_distinctly() {
     assert!(
         !recorded.contains("Set-ExecutionPolicy"),
         "Set-ExecutionPolicy must never run without explicit consent:\n{recorded}"
+    );
+}
+
+#[test]
+fn prompt_toolchains_cli_lifecycle_updates_omp_starship_and_config() {
+    let sb = Sandbox::new();
+    sb.run_ok(&["--render-only", "use", "nerv-eva"]);
+
+    // 1. Default status and list expose all 32 toolchains (19 enabled by default: T1 + T2).
+    let status = sb.json(&["prompt", "--json"]);
+    assert_eq!(status["promptPolicy"], "managed-template");
+    assert_eq!(status["promptToolchains"]["preset"], "default");
+    let enabled = status["promptToolchains"]["enabled"].as_array().unwrap();
+    assert_eq!(enabled.len(), 19);
+    assert!(enabled.iter().any(|v| v == "bun"));
+    assert!(enabled.iter().any(|v| v == "uv"));
+    assert!(enabled.iter().any(|v| v == "nix-shell"));
+    assert!(!enabled.iter().any(|v| v == "docker"));
+
+    let list = sb.json(&["prompt", "list", "--json"]);
+    assert_eq!(list["toolchains"].as_array().unwrap().len(), 32);
+
+    // `kiseki status --json` also exposes promptToolchains.
+    let global_status = sb.json(&["status", "--json"]);
+    assert_eq!(
+        global_status["config"]["promptToolchains"]["preset"],
+        "default"
+    );
+
+    // 2. Enable Tier 3 toolchains and verify both OMP and Starship artifacts update.
+    let gen_before: u64 = fs::read_to_string(sb.kiseki_home().join("state.gen"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let en_res = sb.json(&[
+        "--render-only",
+        "prompt",
+        "enable",
+        "docker",
+        "k8s",
+        "--json",
+    ]);
+    let en_list = en_res["promptToolchains"]["enabled"].as_array().unwrap();
+    assert!(en_list.iter().any(|v| v == "docker"));
+    assert!(en_list.iter().any(|v| v == "kubectl"));
+
+    let gen_after: u64 = fs::read_to_string(sb.kiseki_home().join("state.gen"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert!(
+        gen_after > gen_before,
+        "state.gen must bump for live shell reload"
+    );
+
+    let omp: Value = serde_json::from_str(
+        &fs::read_to_string(sb.kiseki_home().join("generated/prompt.omp.json")).unwrap(),
+    )
+    .unwrap();
+    let segs = omp["blocks"][0]["segments"].as_array().unwrap();
+    assert!(segs.iter().any(|s| s["type"] == "docker"));
+    assert!(segs.iter().any(|s| s["type"] == "kubectl"));
+    assert!(segs.iter().any(|s| s["type"] == "bun"));
+    assert!(segs.iter().any(|s| s["alias"] == "Uv"));
+
+    let starship =
+        fs::read_to_string(sb.kiseki_home().join("generated/starship-palette.toml")).unwrap();
+    assert!(starship.contains("[docker_context]"), "{starship}");
+    assert!(starship.contains("[kubernetes]"), "{starship}");
+    assert!(starship.contains("disabled = false"), "{starship}");
+    assert!(!starship.contains("[custom."), "{starship}");
+
+    // 3. Group shorthand `@tier3` enables all 32 toolchains, then disable specific ones.
+    let all_res = sb.json(&["--render-only", "prompt", "enable", "@tier3", "--json"]);
+    assert_eq!(
+        all_res["promptToolchains"]["enabled"]
+            .as_array()
+            .unwrap()
+            .len(),
+        32
+    );
+    let dis_res = sb.json(&["--render-only", "prompt", "disable", "php,ruby", "--json"]);
+    let dis_enabled = dis_res["promptToolchains"]["enabled"].as_array().unwrap();
+    assert!(!dis_enabled.iter().any(|v| v == "php"));
+    assert!(!dis_enabled.iter().any(|v| v == "ruby"));
+
+    // 4. Non-interactive `--set` writes an exact minimal subset.
+    let set_res = sb.json(&[
+        "--render-only",
+        "prompt",
+        "toolchains",
+        "--set",
+        "rust,bun,uv",
+        "--json",
+    ]);
+    assert_eq!(
+        set_res["promptToolchains"]["enabled"],
+        serde_json::json!(["rust", "bun", "uv"])
+    );
+    let omp_min: Value = serde_json::from_str(
+        &fs::read_to_string(sb.kiseki_home().join("generated/prompt.omp.json")).unwrap(),
+    )
+    .unwrap();
+    let min_segs = omp_min["blocks"][0]["segments"].as_array().unwrap();
+    assert_eq!(min_segs.len(), 6); // text + path + git + rust + bun + uv
+    let starship_min =
+        fs::read_to_string(sb.kiseki_home().join("generated/starship-palette.toml")).unwrap();
+    assert!(starship_min.contains("detect_files = [\"uv.lock\"]"));
+    assert!(!starship_min.contains("[nodejs]"));
+
+    // 5. Switch policy and reset toolchains back to built-in defaults.
+    let pol = sb.json(&[
+        "--render-only",
+        "prompt",
+        "policy",
+        "palette-only",
+        "--json",
+    ]);
+    assert_eq!(pol["promptPolicy"], "palette-only");
+    let pol2 = sb.json(&[
+        "--render-only",
+        "prompt",
+        "policy",
+        "managed-template",
+        "--json",
+    ]);
+    assert_eq!(pol2["promptPolicy"], "managed-template");
+
+    let reset = sb.json(&["--render-only", "prompt", "reset", "--json"]);
+    assert_eq!(reset["promptToolchains"]["preset"], "default");
+    assert_eq!(
+        reset["promptToolchains"]["enabled"]
+            .as_array()
+            .unwrap()
+            .len(),
+        19
+    );
+    let cfg_toml = fs::read_to_string(sb.kiseki_home().join("config.toml")).unwrap();
+    assert!(
+        !cfg_toml.contains("[prompt]"),
+        "default prompt config should be omitted:\n{cfg_toml}"
     );
 }

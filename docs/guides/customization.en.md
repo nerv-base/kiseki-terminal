@@ -117,7 +117,37 @@ kiseki fonts install lxgw-wenkai-mono
 
 ---
 
-## 5. Exploring & Updating Community Themes (Kiseki Gallery)
+## 5. Prompt Toolchains (Oh My Posh & Starship)
+
+Kiseki's managed prompt presets render **32 strictly declarative (ADR-012) built-in toolchain segments** on the left side of line 1, organized into three tiers:
+
+- **Tier 1 (default on)**: `rust`, `bun`, `deno`, `node`, `uv`, `python`, `go`, `java`, `kotlin`, `swift`, `ruby`, `php`, `dotnet`, `elixir`, `zig`, `lua`, `dart`, `cmake` (file-triggered only; `bun`/`deno` automatically hide `node`, and `uv` replaces the plain `python` badge in `uv.lock` repos)
+- **Tier 2 (default on)**: `nix-shell` (only appears inside an active Nix shell)
+- **Tier 3 (opt-in)**: `docker`, `kubectl`, `terraform`, `aws`, `gcp`, `azure`, `helm`, `flutter`, `gradle`, `maven`, `npm`, `pnpm`, `yarn`
+
+```bash
+# Inspect prompt policy & active toolchains
+kiseki prompt
+
+# List all 32 built-in toolchains with local binary detection
+kiseki prompt list
+
+# Open the interactive Space multi-select checklist (hot-reloads on next prompt)
+kiseki prompt toolchains
+
+# Toggle individual IDs or @groups (@tier1/@tier2/@tier3/@js/@py/@cloud/@infra/@build/@pkg/@all)
+kiseki prompt enable docker kubectl terraform
+kiseki prompt enable @tier3
+kiseki prompt disable php ruby
+
+# Non-interactive exact set or reset to defaults (T1+T2)
+kiseki prompt toolchains --set rust,bun,uv,docker
+kiseki prompt reset
+```
+
+---
+
+## 6. Exploring & Updating Community Themes (Kiseki Gallery)
 
 ```bash
 # Press Tab inside the TUI picker to browse and install directly from Kiseki Gallery
