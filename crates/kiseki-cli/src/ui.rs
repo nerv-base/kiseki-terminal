@@ -25,7 +25,7 @@ use kiseki_tui::{
 use kiseki_tx::{DoctorCheckStatus, DoctorReport, RollbackReport, TargetStatus, TransactionReport};
 use kiseki_types::{
     AgentSurfaceMode, Diagnostic, DiagnosticSeverity, EnvContext, Lang, PromptPolicy,
-    RenderingProfile, ThemeCategory,
+    PromptToolchain, PromptToolchainConfig, RenderingProfile, ThemeCategory, ToolchainTier,
 };
 
 /// CLI presentation renderer.
@@ -675,6 +675,10 @@ impl Ui {
         self.kv(
             lang.pick("Prompt 策略", "Prompt Policy"),
             prompt_policy_label_for(config.prompt_policy, lang),
+        );
+        self.kv(
+            lang.pick("Prompt 工具链", "Prompt Toolchains"),
+            &config.prompt.summary(lang),
         );
         if config.update_channel.is_beta() {
             self.kv(
@@ -1797,6 +1801,10 @@ impl Ui {
             lang.pick("Prompt 策略", "Prompt Policy"),
             prompt_policy_label_for(config.prompt_policy, lang),
         );
+        self.kv(
+            lang.pick("Prompt 工具链", "Prompt Toolchains"),
+            &config.prompt.summary(lang),
+        );
         if config.update_channel.is_beta() {
             self.kv(
                 lang.pick("更新渠道", "Update Channel"),
@@ -1996,6 +2004,110 @@ impl Ui {
             ),
         };
         self.success(&msg);
+    }
+
+    pub fn prompt_status(
+        &self,
+        policy: PromptPolicy,
+        preset_name: &str,
+        toolchains: &PromptToolchainConfig,
+        omp_path: &std::path::Path,
+        starship_path: &std::path::Path,
+    ) {
+        if self.quiet {
+            return;
+        }
+        let lang = self.lang;
+        self.header(lang.pick("Prompt 配置", "Prompt Configuration"));
+        self.kv(
+            lang.pick("Prompt 策略", "Prompt Policy"),
+            prompt_policy_label_for(policy, lang),
+        );
+        self.kv(lang.pick("视觉预设", "Visual Preset"), preset_name);
+        self.kv(
+            lang.pick("工具链摘要", "Toolchains"),
+            &toolchains.summary(lang),
+        );
+        let enabled = toolchains.resolve();
+        for tier in [
+            ToolchainTier::Tier1,
+            ToolchainTier::Tier2,
+            ToolchainTier::Tier3,
+        ] {
+            let names: Vec<String> = enabled
+                .iter()
+                .filter(|tc| tc.tier() == tier)
+                .map(|tc| tc.as_str().to_string())
+                .collect();
+            let value = if names.is_empty() {
+                lang.pick("（无）", "(none)").to_string()
+            } else {
+                names.join(", ")
+            };
+            self.kv(tier.short_badge(), &value);
+        }
+        self.header(lang.pick("生成产物", "Generated Artifacts"));
+        self.kv("Oh My Posh", &shorten_home(omp_path));
+        self.kv("Starship", &shorten_home(starship_path));
+        println!();
+        self.info(lang.pick(
+            "运行 `kiseki prompt toolchains` 打开交互式多选框，或 `kiseki prompt list` 查看全部 32 个工具链",
+            "Run `kiseki prompt toolchains` for interactive selection, or `kiseki prompt list` to inspect all 32 toolchains",
+        ));
+    }
+
+    pub fn prompt_list(
+        &self,
+        toolchains: &PromptToolchainConfig,
+        installed: &std::collections::BTreeSet<PromptToolchain>,
+    ) {
+        if self.quiet {
+            return;
+        }
+        let lang = self.lang;
+        for tier in [
+            ToolchainTier::Tier1,
+            ToolchainTier::Tier2,
+            ToolchainTier::Tier3,
+        ] {
+            self.header(tier.label(lang));
+            for &tc in PromptToolchain::ALL.iter().filter(|tc| tc.tier() == tier) {
+                let on = toolchains.is_enabled(tc);
+                let mark = if on {
+                    self.green("✓")
+                } else {
+                    self.dim("·")
+                };
+                let state = if on {
+                    lang.pick("开启", "on")
+                } else {
+                    lang.pick("关闭", "off")
+                };
+                let detected = if installed.contains(&tc) {
+                    self.green(lang.pick("已探测", "found"))
+                } else {
+                    self.dim(lang.pick("未安装", "absent"))
+                };
+                let engine = if tc.supports_starship() {
+                    "OMP+Starship"
+                } else {
+                    "OMP"
+                };
+                println!(
+                    "  {mark} {:<11} {}  {}  {}  {}",
+                    tc.as_str(),
+                    pad_display_width(state, 5),
+                    detected,
+                    self.dim(&format!("{engine:<12}")),
+                    self.dim(tc.description(lang)),
+                );
+            }
+        }
+        println!();
+        self.info(lang.pick(
+            "分组快捷名：@tier1 @tier2 @tier3 @js @py @cloud @infra @build @pkg @all @default",
+            "Group shorthands: @tier1 @tier2 @tier3 @js @py @cloud @infra @build @pkg @all @default",
+        ));
     }
 
     pub fn compose(&self, state: &State) {

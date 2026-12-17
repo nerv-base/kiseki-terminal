@@ -32,6 +32,7 @@ Authoritative reference for every **Kiseki Terminal v2** CLI command, `config.to
 | `kiseki live [on\|off\|toggle]` | Quickly toggle live shaders (or pass a tier name directly) |
 | `kiseki bg <0..1\|off\|reset>` | Set wallpaper opacity, turn wallpaper off, or reset to theme default |
 | `kiseki font [style] [size]` | Override font stack/size; `--lock` / `--unlock` or `kiseki font reset` |
+| `kiseki prompt [status\|list\|toolchains\|enable\|disable\|policy\|reset]` | Configure prompt policy and toolchain segments (Tier 1 languages/runtimes incl. `bun`/`uv`, Tier 2 `nix-shell`, Tier 3 cloud/containers/build/pkg; `toolchains` opens Space multi-select or `--set`, with `@tier3`/`@cloud`/`@infra`/`@build`/`@pkg`/`@all` groups) |
 | `kiseki status` | Inspect Terminal & Coding Agent slots, detected hosts, artifacts & deps summary (`--json`) |
 | `kiseki fetch` | Render themed Fastfetch system card |
 
@@ -132,6 +133,12 @@ agentAutoSwitch = false
 
 # Optional transparent 8-Bit HUD extension for Pi Coding Agent (`kiseki agent hud on|off`)
 agentHud = false
+
+# Prompt toolchain overrides (defaults to Tier 1 languages/runtimes + Tier 2 nix-shell; omitted when default)
+# [prompt]
+# preset = "default"               # "default" (T1+T2) | "all" (T1+T2+T3) | "none"
+# enable = ["docker", "kubectl"]   # opt-in Tier 3 toolchains
+# disable = ["php"]                # hide default toolchains
 
 [gallery]
 # Custom gallery index.json URLs or local paths (empty uses official built-in sources)

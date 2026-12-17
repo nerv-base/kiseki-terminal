@@ -126,7 +126,12 @@ impl Drop for Session {
 #[test]
 fn closing_pty_exits_all_interactive_commands_without_sighup() {
     let sandbox = Sandbox::new();
-    for args in [&["pick"][..], &["init"], &["agent", "targets"]] {
+    for args in [
+        &["pick"][..],
+        &["init"],
+        &["agent", "targets"],
+        &["prompt", "toolchains"],
+    ] {
         let mut session = Session::start(&sandbox, args);
         session.expect("\x1b[2J");
         if args == ["pick"] {

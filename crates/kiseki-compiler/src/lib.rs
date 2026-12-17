@@ -26,7 +26,9 @@ pub mod zsh_assets;
 use std::path::PathBuf;
 
 use kiseki_schema::ResolvedTheme;
-use kiseki_types::{Diagnostic, DiagnosticReport, KisekiError, PromptPolicy, Result};
+use kiseki_types::{
+    Diagnostic, DiagnosticReport, KisekiError, PromptPolicy, PromptToolchainConfig, Result,
+};
 
 pub use artifact::names as artifact_names;
 pub use artifact::{ArtifactMap, ArtifactPath};
@@ -82,6 +84,8 @@ pub struct CompileOptions {
     pub windows_vendor_bin: Option<PathBuf>,
     /// How prompt artefacts should be produced.
     pub prompt_policy: PromptPolicy,
+    /// Prompt toolchain selection (defaults to Tier 1 + Tier 2).
+    pub prompt_toolchains: PromptToolchainConfig,
     /// Whether opt-in `theme` / `themes` aliases are added to shell artefacts.
     pub aliases: bool,
     /// Concrete font families to write into terminal configs. Empty means
@@ -123,6 +127,7 @@ impl CompileOptions {
             overrides_dir: None,
             windows_vendor_bin: None,
             prompt_policy: PromptPolicy::ManagedTemplate,
+            prompt_toolchains: PromptToolchainConfig::default(),
             aliases: false,
             font_families: Vec::new(),
             macos_font_scale: MacOsFontScale::default(),
@@ -178,6 +183,11 @@ impl CompileOptions {
 
     pub fn with_prompt_policy(mut self, policy: PromptPolicy) -> Self {
         self.prompt_policy = policy;
+        self
+    }
+
+    pub fn with_prompt_toolchains(mut self, toolchains: PromptToolchainConfig) -> Self {
+        self.prompt_toolchains = toolchains;
         self
     }
 
@@ -611,7 +621,9 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
             "prompt artefacts disabled by config",
         )),
     }
-    for (path, content) in prompt::artifacts(theme, options.prompt_policy) {
+    for (path, content) in
+        prompt::artifacts_with_toolchains(theme, options.prompt_policy, &options.prompt_toolchains)
+    {
         artifacts.insert(path, content)?;
     }
 

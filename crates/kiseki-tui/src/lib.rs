@@ -9,13 +9,16 @@ pub mod agent_targets;
 pub mod logo;
 pub mod picker;
 pub mod preview_img;
+pub mod prompt_toolchains;
 #[cfg(unix)]
 mod tty;
 pub mod wizard;
 
 use std::io::IsTerminal;
 
-use kiseki_types::{Appearance, Lang, PromptPolicy, RenderingProfile, Result, ThemeCategory};
+use kiseki_types::{
+    Appearance, Lang, PromptPolicy, PromptToolchain, RenderingProfile, Result, ThemeCategory,
+};
 
 pub use agent_targets::{
     AgentTargetItem, AgentTargetsEvent, AgentTargetsOutcome, AgentTargetsSession,
@@ -26,6 +29,9 @@ pub use logo::{
 pub use preview_img::{
     render_inline_preview_stdout, render_inline_preview_stdout_cached, PreviewImageFetcher,
     PreviewImageSource,
+};
+pub use prompt_toolchains::{
+    PromptToolchainItem, PromptToolchainsEvent, PromptToolchainsOutcome, PromptToolchainsSession,
 };
 pub use wizard::{InitWizardSession, WizardEvent, WizardOutcome};
 
@@ -881,6 +887,22 @@ pub fn run_agent_targets_picker(
     }
     let session = AgentTargetsSession::new(title, items, lang).with_swatch(swatch);
     agent_targets::run(session)
+}
+
+/// Runs the interactive Space multi-select prompt toolchain checklist.
+///
+/// Non-TTY callers return `Ok(None)` so automated runs never block.
+pub fn run_prompt_toolchains_picker(
+    title: impl Into<String>,
+    items: Vec<PromptToolchainItem>,
+    swatch: ThemeSwatch,
+    lang: Lang,
+) -> Result<Option<Vec<PromptToolchain>>> {
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Ok(None);
+    }
+    let session = PromptToolchainsSession::new(title, items, lang).with_swatch(swatch);
+    prompt_toolchains::run(session)
 }
 
 /// Runs the Ratatui interactive theme picker (local tab only).

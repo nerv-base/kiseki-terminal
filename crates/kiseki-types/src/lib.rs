@@ -12,6 +12,7 @@ pub mod env;
 pub mod error;
 pub mod i18n;
 pub mod policy;
+pub mod prompt;
 pub mod rendering;
 
 pub use capability::CapabilityFlags;
@@ -21,6 +22,7 @@ pub use env::{Appearance, EnvContext, Multiplexer, OsKind, PowerSource};
 pub use error::{KisekiError, Result};
 pub use i18n::{Lang, LangPreference, LocalizedText};
 pub use policy::{AgentSurfaceMode, Durability, PromptPolicy, ThemeCategory, KNOWN_CODING_AGENTS};
+pub use prompt::{PromptToolchain, PromptToolchainConfig, PromptToolchainPreset, ToolchainTier};
 pub use rendering::RenderingProfile;
 
 /// Default point-size multiplier for themes authored against Windows 96 DPI.

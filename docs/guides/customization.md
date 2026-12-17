@@ -117,7 +117,37 @@ kiseki fonts install lxgw-wenkai-mono
 
 ---
 
-## 5. 社区市场探索与更新
+## 5. Prompt 工具链定制（Oh My Posh & Starship）
+
+Kiseki 托管的 Prompt 预设在第一行左侧内置 **32 个零命令执行（ADR-012）的原生工具链段**，并按触发特性分为三档：
+
+- **Tier 1（默认开启）**：`rust`、`bun`、`deno`、`node`、`uv`、`python`、`go`、`java`、`kotlin`、`swift`、`ruby`、`php`、`dotnet`、`elixir`、`zig`、`lua`、`dart`、`cmake`（均仅按项目文件触发；在 `bun.lock` / `deno.json` 目录自动隐藏 `node`，在 `uv.lock` 目录自动以 `uv` 接管 `python` 展示）
+- **Tier 2（默认开启）**：`nix-shell`（仅在进入 Nix 壳环境时显示）
+- **Tier 3（按需开启）**：`docker`、`kubectl`、`terraform`、`aws`、`gcp`、`azure`、`helm`、`flutter`、`gradle`、`maven`、`npm`、`pnpm`、`yarn`
+
+```bash
+# 查看当前 Prompt 策略与已启用工具链
+kiseki prompt
+
+# 查看全部 32 个工具链及本机探测状态
+kiseki prompt list
+
+# 打开交互式空格多选框勾选工具链（立即热重载）
+kiseki prompt toolchains
+
+# 按单个 ID 或分组快捷名开关（支持 @tier1/@tier2/@tier3/@js/@py/@cloud/@infra/@build/@pkg/@all）
+kiseki prompt enable docker kubectl terraform
+kiseki prompt enable @tier3
+kiseki prompt disable php ruby
+
+# 非交互精确指定或重置为默认（T1+T2）
+kiseki prompt toolchains --set rust,bun,uv,docker
+kiseki prompt reset
+```
+
+---
+
+## 6. 社区市场探索与更新
 
 无需离开终端即可按热度、下载量、Star、分类或主力 Agent 逛 **Kiseki Gallery**：
 

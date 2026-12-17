@@ -37,6 +37,7 @@ use kiseki_state::{
 use kiseki_tui::{
     AgentPreviewInfo, AgentTargetItem, GalleryPickerItem, InitWizardChoices, InitWizardInput,
     PickerAction, PickerCategoryFilter, PickerItem, PreviewImageFetcher, PreviewImageSource,
+    PromptToolchainItem,
 };
 use kiseki_tx::{
     doctor_for_lang, JournalSummary, TargetStatus, TransactionManager, TransactionOptions,
@@ -44,7 +45,8 @@ use kiseki_tx::{
 };
 use kiseki_types::{
     AgentSurfaceMode, Appearance, Diagnostic, DiagnosticSeverity, EnvContext, KisekiError, Lang,
-    LangPreference, PromptPolicy, RenderingProfile, Result, ThemeCategory, ThemeId,
+    LangPreference, PromptPolicy, PromptToolchain, RenderingProfile, Result, ThemeCategory,
+    ThemeId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -119,6 +121,8 @@ pub enum Command {
     },
     /// Override terminal font stack or point size.
     Font(FontArgs),
+    /// Configure prompt integration policy and toolchain segments (`bun`, `uv`, `rust`, `docker`, ...).
+    Prompt(PromptArgs),
     /// Launch the interactive setup wizard (detect hosts, migrate v1 & mount).
     Init(InitArgs),
     /// Diagnose terminals, fonts, shaders, and configuration conflicts.
@@ -298,6 +302,48 @@ pub struct FontArgs {
     /// Allow theme switches to change the stack again.
     #[arg(long)]
     pub unlock: bool,
+}
+
+#[derive(Debug, Default, clap::Args)]
+pub struct PromptArgs {
+    #[command(subcommand)]
+    pub command: Option<PromptCommand>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum PromptCommand {
+    /// Show active prompt policy, preset, and enabled toolchains.
+    Status,
+    /// List all built-in prompt toolchains (Tier 1/2/3), triggers, and local detection.
+    List,
+    /// Interactively toggle prompt toolchains (Space multi-select), or set them with `--set`.
+    Toolchains(PromptToolchainsArgs),
+    /// Enable one or more prompt toolchains or `@group` shorthands (e.g. `docker`, `kubectl`, `@tier3`, `@cloud`).
+    Enable {
+        /// Toolchain IDs or `@group` shorthands (space- or comma-separated).
+        #[arg(required = true)]
+        targets: Vec<String>,
+    },
+    /// Disable one or more prompt toolchains or `@group` shorthands.
+    Disable {
+        /// Toolchain IDs or `@group` shorthands to disable (space- or comma-separated).
+        #[arg(required = true)]
+        targets: Vec<String>,
+    },
+    /// Set prompt integration policy (`managed-template`, `palette-only`, or `disabled`).
+    Policy {
+        /// Prompt policy: `managed-template`, `palette-only`, or `disabled`.
+        policy: String,
+    },
+    /// Reset prompt toolchains back to built-in defaults (Tier 1 + Tier 2).
+    Reset,
+}
+
+#[derive(Debug, Default, clap::Args)]
+pub struct PromptToolchainsArgs {
+    /// Non-interactively set comma-separated toolchain IDs or groups (e.g. `rust,bun,uv,docker`), or `default`, `all`, `none`.
+    #[arg(long)]
+    pub set: Option<String>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -930,6 +976,7 @@ fn run_tracked(cli: Cli, ui: Ui) -> (Result<()>, bool) {
         Command::Live { action } => app.live(action),
         Command::Bg { value } => app.bg(value),
         Command::Font(args) => app.font(args),
+        Command::Prompt(args) => app.prompt(args),
         Command::Init(args) => app.init(args),
         Command::Doctor(args) => app.doctor(args),
         Command::Rollback(args) => app.rollback(args),
@@ -1386,6 +1433,7 @@ impl App {
         let switch_targets = self.config.agent_targets.clone().unwrap_or_default();
         let mut options = CompileOptions::new(self.paths.config_dir(), loaded.root.clone())
             .with_prompt_policy(self.config.prompt_policy)
+            .with_prompt_toolchains(self.config.prompt.clone())
             .with_aliases(self.config.shell_aliases)
             .with_font_families(families)
             .with_macos_font_scale(macos_font_scale.then_some(self.config.dpi_scale))
@@ -1640,6 +1688,12 @@ impl App {
                 "state": self.state.as_ref().map(state_json),
                 "config": {
                     "promptPolicy": self.config.prompt_policy.as_str(),
+                    "promptToolchains": {
+                        "preset": self.config.prompt.preset.as_str(),
+                        "enabled": self.config.prompt.resolve().iter().map(|tc| tc.as_str()).collect::<Vec<_>>(),
+                        "enable": self.config.prompt.enable.iter().map(|tc| tc.as_str()).collect::<Vec<_>>(),
+                        "disable": self.config.prompt.disable.iter().map(|tc| tc.as_str()).collect::<Vec<_>>(),
+                    },
                     "renderOnly": self.config.render_only,
                     "aliases": self.config.shell_aliases,
                     "fontLocked": self.config.font_locked,
@@ -3536,6 +3590,359 @@ impl App {
         let loaded = self.load_theme_for_profile(&id, profile)?;
         let report = self.apply(&loaded, state, profile, "font", None, false)?;
         self.after_simple(&report, &font_label)
+    }
+
+    fn probe_installed_prompt_toolchains(&self) -> BTreeSet<PromptToolchain> {
+        PromptToolchain::ALL
+            .iter()
+            .copied()
+            .filter(|tc| {
+                tc.probe_binaries()
+                    .iter()
+                    .any(|bin| self.platform.which(bin).is_some())
+            })
+            .collect()
+    }
+
+    fn parse_toolchain_tokens(raw_tokens: &[String]) -> Result<Vec<PromptToolchain>> {
+        let mut out = Vec::new();
+        for raw in raw_tokens {
+            for part in raw.split(',') {
+                let token = part.trim();
+                if token.is_empty() {
+                    continue;
+                }
+                for tc in PromptToolchain::expand_token(token)? {
+                    if !out.contains(&tc) {
+                        out.push(tc);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    fn active_prompt_preset_name(&self) -> String {
+        let state = self.state_or_initial();
+        let profile = state.rendering.profile;
+        self.load_theme_for_profile(&state.active_theme, profile)
+            .ok()
+            .and_then(|loaded| self.resolve(&loaded, &state, profile).ok())
+            .and_then(|resolved| {
+                resolved
+                    .overrides
+                    .as_ref()
+                    .and_then(|ov| ov.prompt.as_ref())
+                    .and_then(|p| p.preset)
+            })
+            .unwrap_or(kiseki_schema::PromptPreset::TacticalBar)
+            .as_str()
+            .to_string()
+    }
+
+    fn apply_prompt_update(&mut self, command_label: &str) -> Result<TransactionReport> {
+        if !self.dry_run {
+            self.save_config()?;
+        }
+        let state = self.state_or_initial();
+        let id = state.active_theme.clone();
+        let profile = state.rendering.profile;
+        let loaded = self.load_theme_for_profile(&id, profile)?;
+        self.apply(
+            &loaded,
+            state,
+            profile,
+            command_label,
+            Some("prompt,shell"),
+            false,
+        )
+    }
+
+    fn emit_prompt_mutation_result(
+        &mut self,
+        report: &TransactionReport,
+        summary_zh: &str,
+        summary_en: &str,
+    ) -> Result<()> {
+        let lang = self.ui.lang();
+        if self.json {
+            let enabled: Vec<&str> = self
+                .config
+                .prompt
+                .resolve()
+                .into_iter()
+                .map(PromptToolchain::as_str)
+                .collect();
+            self.emit_json(json!({
+                "promptPolicy": self.config.prompt_policy.as_str(),
+                "promptToolchains": {
+                    "preset": self.config.prompt.preset.as_str(),
+                    "enabled": enabled,
+                    "enable": self.config.prompt.enable.iter().map(|tc| tc.as_str()).collect::<Vec<_>>(),
+                    "disable": self.config.prompt.disable.iter().map(|tc| tc.as_str()).collect::<Vec<_>>(),
+                },
+                "transaction": transaction_json(report),
+            }));
+        } else {
+            let msg = lang.pick(summary_zh, summary_en);
+            if self.dry_run {
+                self.ui
+                    .info(lang.pick("干跑模式：未写入任何文件", "Dry run: no files were written"));
+                self.ui.info(msg);
+            } else {
+                self.ui.success(msg);
+                if self.config.prompt_policy != PromptPolicy::ManagedTemplate {
+                    self.ui.info(lang.pick(
+                        "提示：当前 Prompt 策略并非主题完整模板；运行 `kiseki prompt policy managed-template` 即可立即生效",
+                        "Tip: prompt policy is not `managed-template`; run `kiseki prompt policy managed-template` to activate",
+                    ));
+                }
+                self.ui.print_reloads(report);
+            }
+        }
+        check_apply_results(report, lang)
+    }
+
+    fn prompt(&mut self, args: PromptArgs) -> Result<()> {
+        let lang = self.ui.lang();
+        let sub = args.command.unwrap_or(PromptCommand::Status);
+        match sub {
+            PromptCommand::Status => {
+                let preset_name = self.active_prompt_preset_name();
+                let omp_path = self
+                    .paths
+                    .generated(kiseki_compiler::artifact_names::PROMPT_OMP);
+                let starship_path = self
+                    .paths
+                    .generated(kiseki_compiler::artifact_names::STARSHIP_PALETTE);
+                if self.json {
+                    let enabled: Vec<&str> = self
+                        .config
+                        .prompt
+                        .resolve()
+                        .into_iter()
+                        .map(PromptToolchain::as_str)
+                        .collect();
+                    self.emit_json(json!({
+                        "promptPolicy": self.config.prompt_policy.as_str(),
+                        "visualPreset": preset_name,
+                        "promptToolchains": {
+                            "preset": self.config.prompt.preset.as_str(),
+                            "enabled": enabled,
+                            "enable": self.config.prompt.enable.iter().map(|tc| tc.as_str()).collect::<Vec<_>>(),
+                            "disable": self.config.prompt.disable.iter().map(|tc| tc.as_str()).collect::<Vec<_>>(),
+                        },
+                        "artifacts": {
+                            "omp": omp_path,
+                            "starship": starship_path,
+                        },
+                    }));
+                } else {
+                    self.ui.prompt_status(
+                        self.config.prompt_policy,
+                        &preset_name,
+                        &self.config.prompt,
+                        &omp_path,
+                        &starship_path,
+                    );
+                }
+                Ok(())
+            }
+            PromptCommand::List => {
+                let installed = self.probe_installed_prompt_toolchains();
+                if self.json {
+                    let entries: Vec<serde_json::Value> = PromptToolchain::ALL
+                        .iter()
+                        .copied()
+                        .map(|tc| {
+                            json!({
+                                "id": tc.as_str(),
+                                "name": tc.display_name(),
+                                "icon": tc.icon(),
+                                "tier": tc.tier().as_str(),
+                                "defaultEnabled": tc.default_enabled(),
+                                "enabled": self.config.prompt.is_enabled(tc),
+                                "installed": installed.contains(&tc),
+                                "supportsStarship": tc.supports_starship(),
+                                "description": tc.description(lang),
+                            })
+                        })
+                        .collect();
+                    self.emit_json(json!({
+                        "promptPolicy": self.config.prompt_policy.as_str(),
+                        "toolchains": entries,
+                    }));
+                } else {
+                    self.ui.prompt_list(&self.config.prompt, &installed);
+                }
+                Ok(())
+            }
+            PromptCommand::Toolchains(tc_args) => {
+                let installed = self.probe_installed_prompt_toolchains();
+                let chosen_opt = if let Some(raw_set) = tc_args.set.as_deref() {
+                    let trimmed = raw_set.trim();
+                    match trimmed.to_ascii_lowercase().as_str() {
+                        "" | "none" | "off" | "clear" => Some(Vec::new()),
+                        "default" | "@default" => Some(
+                            PromptToolchain::ALL
+                                .iter()
+                                .copied()
+                                .filter(|tc| tc.default_enabled())
+                                .collect(),
+                        ),
+                        "all" | "@all" => Some(PromptToolchain::ALL.to_vec()),
+                        _ => Some(Self::parse_toolchain_tokens(&[trimmed.to_string()])?),
+                    }
+                } else if !self.json
+                    && std::io::stdin().is_terminal()
+                    && std::io::stdout().is_terminal()
+                {
+                    let state = self.state_or_initial();
+                    let swatch = self
+                        .load_theme_for_profile(&state.active_theme, state.rendering.profile)
+                        .ok()
+                        .and_then(|loaded| {
+                            self.resolve(&loaded, &state, state.rendering.profile).ok()
+                        })
+                        .map(|t| ui::swatch_from_resolved(&t))
+                        .unwrap_or_default();
+                    let items: Vec<PromptToolchainItem> = PromptToolchain::ALL
+                        .iter()
+                        .copied()
+                        .map(|tc| PromptToolchainItem {
+                            toolchain: tc,
+                            installed: installed.contains(&tc),
+                            selected: self.config.prompt.is_enabled(tc),
+                        })
+                        .collect();
+                    let title = lang.pick("选择 Prompt 工具链", "Select Prompt Toolchains");
+                    match kiseki_tui::run_prompt_toolchains_picker(title, items, swatch, lang)? {
+                        Some(selected) => Some(selected),
+                        None => {
+                            self.ui.info(lang.pick(
+                                "已取消，未修改 Prompt 工具链",
+                                "Cancelled; prompt toolchains unchanged",
+                            ));
+                            return Ok(());
+                        }
+                    }
+                } else {
+                    None
+                };
+
+                let Some(chosen) = chosen_opt else {
+                    if self.json {
+                        self.emit_json(json!({
+                            "promptPolicy": self.config.prompt_policy.as_str(),
+                            "enabled": self.config.prompt.resolve().iter().map(|tc| tc.as_str()).collect::<Vec<_>>(),
+                        }));
+                    } else {
+                        self.ui.prompt_list(&self.config.prompt, &installed);
+                    }
+                    return Ok(());
+                };
+
+                self.config.prompt.set_from_selection(&chosen);
+                let report = self.apply_prompt_update("prompt toolchains")?;
+                let summary_zh = format!(
+                    "Prompt 工具链已更新：{}",
+                    self.config.prompt.summary(Lang::Zh)
+                );
+                let summary_en = format!(
+                    "Prompt toolchains updated: {}",
+                    self.config.prompt.summary(Lang::En)
+                );
+                self.emit_prompt_mutation_result(&report, &summary_zh, &summary_en)
+            }
+            PromptCommand::Enable { targets } => {
+                let items = Self::parse_toolchain_tokens(&targets)?;
+                if items.is_empty() {
+                    return Err(KisekiError::other(lang.pick(
+                        "请至少指定一个工具链 ID 或 @分组",
+                        "specify at least one toolchain ID or @group",
+                    )));
+                }
+                self.config.prompt.enable_all(&items);
+                let names: Vec<&str> = items.iter().map(|tc| tc.as_str()).collect();
+                let report = self.apply_prompt_update("prompt enable")?;
+                let summary_zh = format!(
+                    "已开启 Prompt 工具链：{}（{}）",
+                    names.join(", "),
+                    self.config.prompt.summary(Lang::Zh)
+                );
+                let summary_en = format!(
+                    "Enabled prompt toolchains: {} ({})",
+                    names.join(", "),
+                    self.config.prompt.summary(Lang::En)
+                );
+                self.emit_prompt_mutation_result(&report, &summary_zh, &summary_en)
+            }
+            PromptCommand::Disable { targets } => {
+                let items = Self::parse_toolchain_tokens(&targets)?;
+                if items.is_empty() {
+                    return Err(KisekiError::other(lang.pick(
+                        "请至少指定一个工具链 ID 或 @分组",
+                        "specify at least one toolchain ID or @group",
+                    )));
+                }
+                self.config.prompt.disable_all(&items);
+                let names: Vec<&str> = items.iter().map(|tc| tc.as_str()).collect();
+                let report = self.apply_prompt_update("prompt disable")?;
+                let summary_zh = format!(
+                    "已关闭 Prompt 工具链：{}（{}）",
+                    names.join(", "),
+                    self.config.prompt.summary(Lang::Zh)
+                );
+                let summary_en = format!(
+                    "Disabled prompt toolchains: {} ({})",
+                    names.join(", "),
+                    self.config.prompt.summary(Lang::En)
+                );
+                self.emit_prompt_mutation_result(&report, &summary_zh, &summary_en)
+            }
+            PromptCommand::Policy { policy } => {
+                let parsed: PromptPolicy = policy.parse()?;
+                self.config.prompt_policy = parsed;
+                let report =
+                    self.apply_prompt_update(&format!("prompt policy {}", parsed.as_str()))?;
+                let summary_zh = format!(
+                    "Prompt 策略已切换为：{}",
+                    ui::prompt_policy_label_for(parsed, Lang::Zh)
+                );
+                let summary_en = format!(
+                    "Prompt policy set to: {}",
+                    ui::prompt_policy_label_for(parsed, Lang::En)
+                );
+                if self.json {
+                    self.emit_json(json!({
+                        "promptPolicy": parsed.as_str(),
+                        "transaction": transaction_json(&report),
+                    }));
+                } else if self.dry_run {
+                    self.ui.info(
+                        lang.pick("干跑模式：未写入任何文件", "Dry run: no files were written"),
+                    );
+                    self.ui.info(lang.pick(&summary_zh, &summary_en));
+                } else {
+                    self.ui.success(lang.pick(&summary_zh, &summary_en));
+                    self.ui.print_reloads(&report);
+                }
+                check_apply_results(&report, lang)
+            }
+            PromptCommand::Reset => {
+                self.config.prompt.reset();
+                let report = self.apply_prompt_update("prompt reset")?;
+                let summary_zh = format!(
+                    "Prompt 工具链已重置为默认：{}",
+                    self.config.prompt.summary(Lang::Zh)
+                );
+                let summary_en = format!(
+                    "Prompt toolchains reset to defaults: {}",
+                    self.config.prompt.summary(Lang::En)
+                );
+                self.emit_prompt_mutation_result(&report, &summary_zh, &summary_en)
+            }
+        }
     }
 
     fn print_adapter_hints(&self, report: &TransactionReport) {
