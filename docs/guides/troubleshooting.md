@@ -87,7 +87,7 @@ kiseki migrate --apply
 kiseki agent surface transparent
 ```
 
-即可让 OpenCode、Pi、Claude Code、Gemini CLI、Codex 等输出透底画布；如果是 `agy`，在 `~/.gemini/antigravity-cli/settings.json` 中设置 `"colorScheme": "terminal"` 即可完整继承终端壁纸与 Shader。
+该命令适用于 OpenCode、Pi、Claude Code、Gemini CLI、Codex 和 agy v1.6.1+ 等。若 agy 仍显示旧配色，请确认已在 `kiseki agent targets` 中勾选 `agy`，再执行 `/theme kiseki`。旧版 agy 可在 `~/.gemini/antigravity-cli/settings.json` 中设置 `"colorScheme": "terminal"`。
 
 ### 国内网络下载安装脚本、字体或社区主题较慢怎么办？
 - `kisekiterm.dev` 会自动将中国大陆流量分流至 EdgeOne 加速节点；你也可以显式强制指定国内镜像：

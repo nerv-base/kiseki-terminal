@@ -2736,8 +2736,8 @@ fn localize_reload_detail(detail: &str, lang: Lang) -> String {
         "Charm Crush theme file updated (~/.config/crush/themes/kiseki.json)" => {
             "Charm Crush 主题已更新（~/.config/crush/themes/kiseki.json）".to_string()
         }
-        "Antigravity CLI (agy) inherits terminal palette automatically when `colorScheme` is `terminal`" => {
-            "Antigravity CLI（agy）在 `colorScheme: terminal` 下自动继承终端配色".to_string()
+        "agy watches active themes; run '/theme kiseki' to switch and restart for fenced Markdown code blocks" => {
+            "agy 自动重载当前主题，可用 /theme kiseki 切换。Markdown 围栏代码块高亮需重启后生效".to_string()
         }
         "bat binary not found; run `bat cache --build` after installing bat" => {
             "未找到 bat，安装后请运行 `bat cache --build`".to_string()

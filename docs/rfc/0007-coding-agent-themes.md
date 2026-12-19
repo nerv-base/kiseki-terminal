@@ -14,7 +14,7 @@
 普通终端（Shell）与 Coding Agent TUI（Claude Code、OpenCode、Codex CLI、Pi Coding Agent、Gemini CLI、Charm Crush、Antigravity CLI `agy` 等）在视觉密度、交互语义与渲染物理机制上存在结构性差异：
 
 1. **语义槽位差异**：普通终端强调 L3 氛围（分区壁纸、动态 Shader）与 L5 装饰（Prompt、Fastfetch、FZF）；Coding Agent TUI 高频渲染 **Markdown 长文、行级/词级 Diff、Thinking 推理弱化区、Tool 执行状态卡片、Permission 审批警示、多行输入框与 Shell 边界**。
-2. **开源社区极度碎片化**：主流 Coding Agent 均演化出了各自独立的主题格式（OpenCode JSON、Claude Code `~/.claude/themes/*.json`、Codex CLI `~/.codex/themes/*.tmTheme`、Gemini CLI `settings.json#ui.customThemes`、Pi Coding Agent JSON、`agy` 终端色板透传），社区工具大多只服务单一 Agent。
+2. **开源社区极度碎片化**：主流 Coding Agent 均演化出了各自独立的主题格式（OpenCode JSON、Claude Code `~/.claude/themes/*.json`、Codex CLI `~/.codex/themes/*.tmTheme`、Gemini CLI `settings.json#ui.customThemes`、Pi Coding Agent JSON、`agy` 原生 JSON），社区工具大多只服务单一 Agent。
 3. **立绘与 Shader 的核心卡点是「背景透底」而非强制禁用**：是否在 Coding Agent 中保留立绘壁纸和动态 Shader 属于用户个人偏好；但在技术上，若 Agent TUI 给网格单元刷实心背景色（`SGR 48`），会直接遮挡终端壁纸并导致 Windows Terminal 分层 HLSL Shader（`t0`/`t1` Source-Over 合成）彻底失效。
 
 ### 1.2 核心设计原则（ADR-017）
@@ -188,7 +188,7 @@ flowchart LR
 
 除上述三段外，现已补齐到与 13 个 Agent 对齐的 11 个类型化覆写段：`claudeCode`、`opencode`、`codex`（10）、`pi`（3）、`stepcode`（2）、`gemini`（6）、`qwenCode`（1）、`qoder`（25）、`crush`（31）、`kimi`（19）、`minimaxCode`（14 + 13）。逐段键名与典型用途见 [Coding Agent 主题指南 §7.1](../guides/coding-agents.md)。每个覆写 struct 均为 `deny_unknown_fields`，写错键名会在校验期直接报错而非静默忽略。
 
-为避免上游发版新增 token 时被迫等 Kiseki 跟进，另开放 `overrides.passthrough.<agent>` 逃生口：只允许 `claude-code` / `opencode` / `codex` / `pi` / `stepcode` / `gemini-cli` / `qwen-code` / `qoder` / `crush` / `kimi` / `minimax-code` 这 11 个键，值必须是 JSON 对象，`null` 表示删除该键，并在所有类型化覆写**之后**合并（优先级最高）。`codex` 的 passthrough 会逐条校验 scope 语法、颜色（3/6/8 位 hex）与 `fontStyle`（`bold` / `underline` / `italic` / `normal`），非法条目直接丢弃——因为 syntect 遇到一个坏值就会让整个主题加载失败、Codex 静默回落到默认主题。未文档化的上游 token（如 Claude Code 的 9 个未文档化 token、14 个 `rainbow_*` 与 8 个 `*_FOR_SUBAGENTS_ONLY`）只能通过 passthrough 使用。
+为避免上游发版新增 token 时被迫等 Kiseki 跟进，另开放 `overrides.passthrough.<agent>` 逃生口：只允许 `claude-code` / `opencode` / `codex` / `pi` / `stepcode` / `gemini-cli` / `qwen-code` / `qoder` / `crush` / `kimi` / `minimax-code` / `agy` 这 12 个键，值必须是 JSON 对象，`null` 表示删除该键，并在所有类型化覆写**之后**合并（优先级最高）。`codex` 的 passthrough 会逐条校验 scope 语法、颜色（3/6/8 位 hex）与 `fontStyle`（`bold` / `underline` / `italic` / `normal`），非法条目直接丢弃——因为 syntect 遇到一个坏值就会让整个主题加载失败、Codex 静默回落到默认主题。未文档化的上游 token（如 Claude Code 的 9 个未文档化 token、14 个 `rainbow_*` 与 8 个 `*_FOR_SUBAGENTS_ONLY`）只能通过 passthrough 使用。
 
 所有覆写键均受 `hexColor` 或白名单枚举校验，继续严格遵守 ADR-012 零代码执行红线；主题包不得自带 Agent 主题文件（安装器只接受 `png` / `jpg` / `jpeg` / `webp` 四种资源扩展名，Agent 产物 100% 由编译器生成）。
 
@@ -219,7 +219,7 @@ flowchart LR
 | **Charm Crush** | `base` 继承内置主题 + 完整 palette | 适配器写 `options.tui.transparent = true` | 主题文件里 `"none"` / `"transparent"` 是**非法颜色**，会让整个主题被拒并回落默认；透底只能靠这个全局开关 |
 | **Kimi Code** | 19 个 token 全部写入实色 | 天然透底（无需额外产物） | 上游 19 个 token 里**没有任何背景槽位**，也没有 `""` 形式，所以一直是透底的（但背景也不可调） |
 | **MiniMax Code** | 写入实色 | **不支持** | 已安装版本里 `""` 是 falsy，会静默回退到 appearance 默认色，因此 Kiseki 始终输出实色 |
-| **Antigravity CLI (`agy`)** | 提示配对预设或独立 Agent Profile | 建议 `"colorScheme": "terminal"` 继承宿主终端画布 | `colorScheme` 只有 8 个内置枚举，无外部自定义主题文件，天然透传终端配置 |
+| **Antigravity CLI (`agy`)** | `base: "dark"/"light"`、`colors.bg: surfaces.base`、`paintScreen: true` | `base: "terminal"`、`colors.bg: "none"`、`paintScreen: false` | v1.6.1+ 支持 23 个界面色和 13 个语法色，Markdown 围栏代码块需重启后更新 |
 | **GitHub Copilot CLI** | 无产物（Tier 3 终端色板透传） | 提示使用 `/theme default` | `theme` 是闭合枚举，无任何自定义主题入口；非 `github` 家族从查询到的终端颜色派生 |
 
 ---
@@ -301,7 +301,7 @@ flowchart LR
 │    [ ] Codex CLI       已探测 (~/.codex)          · .tmTheme 高亮   │
 │    [ ] Pi Agent        未检测到                   · 全透明透底      │
 │    [ ] Gemini CLI      未检测到                   · customThemes    │
-│    [ ] Antigravity CLI 已探测 (~/.gemini/...)     · 终端色板透传    │
+│    [✓] Antigravity CLI 已探测 (~/.gemini/...)     · 原生 JSON       │
 ╰─────────────────────────────────────────────────────────────────────╯
 ```
 
@@ -338,12 +338,12 @@ flowchart LR
 | **Phase 2 (P1)** | **Kimi Code** | `generated/agents/kimi.json` | `$KIMI_CODE_HOME/themes/kiseki.json`（默认 `~/.kimi-code/`；Drop-in）；自动写 `tui.toml` 的 `theme = "kiseki"`；**无热重载**，需 `/reload-tui` |
 | **Phase 2 (P1)** | **MiniMax Code** | `generated/agents/minimax-code.json` | `<data-dir>/tui/themes/kiseki.json`（`$MINIMAX_DATA_DIR` / `$MAVIS_DATA_DIR` / `~/.minimax`；Drop-in）；自动写 `tui/tui-settings.json` 的 `theme = "kiseki"` |
 | **Phase 2 (P1)** | **StepCode** | `generated/agents/stepcode.json` | `$STEP_CODING_AGENT_DIR/themes/kiseki.json`（默认 `~/.stepcode/agent/`；Drop-in）；自动写 `settings.json` 的 `theme = "kiseki"` |
-| **Phase 2 (P1)** | **Antigravity CLI (`agy`)** | 终端色板 / `Kiseki Agent` Profile | 探测 `~/.gemini/antigravity-cli/settings.json`，`doctor` 提示配置 `"colorScheme": "terminal"` |
+| **Phase 2 (P1)** | **Antigravity CLI (`agy`)** | `generated/agents/agy.json` | v1.6.1+ 写入 `~/.gemini/antigravity-cli/themes/kiseki.json`，自动设置同一配置目录下 `settings.json` 的 `colorScheme = "kiseki"`。旧版或版本未知时仅生成产物 |
 | **Phase 2 (P1)** | **GitHub Copilot CLI** | 终端色板 | Tier 3 终端色板透传，`doctor` 提示使用 `/theme default` |
 | **Phase 2 (P1)** | **同屏 Profile & 市场分类** | 终端可选 `Kiseki Agent` Profile；Gallery `index.json` 新增 `category` / `tunedFor` / `supportsTransparent` | WT / iTerm2 / WezTerm / Kitty 同屏双主题；官网 `#gallery` 与 CLI 市场支持按 `Terminal / Agent` 筛选 |
 | **Phase 3 (P2)** | **社区主题升维导入** | `kiseki theme import --from claude-code\|opencode\|tmtheme <path>` | 一键将单 Agent 社区主题转换为跨 Agent / 跨终端的标准 Kiseki 主题包 |
 
-> **自动激活已实现（全部 Tier 2 Agent）**：当用户在 `kiseki agent targets` 里勾选了某个 Agent 且其宿主配置文件可写时，Kiseki 除了生成 `generated/agents/*` 产物，还会直接写入该宿主自己的主题键——Claude Code `settings.json` 的 `theme = "custom:kiseki"`；OpenCode `tui.json` 的 `theme = "kiseki"`；Codex `config.toml` 的 `[tui] theme = "kiseki"`；Pi `settings.json` 的 `theme = "kiseki"`；StepCode `settings.json` 的 `theme = "kiseki"`；Gemini CLI `ui.theme = "Kiseki"`；Qwen Code / Qoder `ui.theme = "Kiseki"`；Crush `crush.json` 的 `options.tui.active_theme = "kiseki"`；Kimi `tui.toml` 的 `theme = "kiseki"`（无热重载，需 `/reload-tui`）；MiniMax Code `tui/tui-settings.json` 的 `theme = "kiseki"`。宿主配置文件不可写时降级为「只生成产物」并提示手动设置。取消勾选、`kiseki rollback` 或 `kiseki uninstall` 都会还原这些激活键与补丁块，且**只会删掉 Kiseki 自己写下的值**。
+> **自动激活已实现（全部 Tier 2 Agent）**：当用户在 `kiseki agent targets` 里勾选了某个 Agent 且其宿主配置文件可写时，Kiseki 除了生成 `generated/agents/*` 产物，还会直接写入该宿主自己的主题键——Claude Code `settings.json` 的 `theme = "custom:kiseki"`；OpenCode `tui.json` 的 `theme = "kiseki"`；Codex `config.toml` 的 `[tui] theme = "kiseki"`；Pi `settings.json` 的 `theme = "kiseki"`；StepCode `settings.json` 的 `theme = "kiseki"`；Gemini CLI `ui.theme = "Kiseki"`；Qwen Code / Qoder `ui.theme = "Kiseki"`；Crush `crush.json` 的 `options.tui.active_theme = "kiseki"`；Kimi `tui.toml` 的 `theme = "kiseki"`（无热重载，需 `/reload-tui`）；Antigravity CLI v1.6.1+ `settings.json` 的 `colorScheme = "kiseki"`；MiniMax Code `tui/tui-settings.json` 的 `theme = "kiseki"`。宿主配置文件不可写时降级为「只生成产物」并提示手动设置。取消勾选、`kiseki rollback` 或 `kiseki uninstall` 都会还原这些激活键与补丁块，且**只会删掉 Kiseki 自己写下的值**。
 
 ---
 

@@ -1614,7 +1614,7 @@ pub struct OverrideTokens {
     ///
     /// Keys are coding-agent ids (`claude-code`, `opencode`, `codex`, `pi`,
     /// `gemini-cli`, `crush`, `kimi`, `minimax-code`, `stepcode`, `qwen-code`,
-    /// `qoder`). Values are agent-specific: a JSON object merged into a JSON
+    /// `qoder`, `agy`). Values are agent-specific: a JSON object merged into a JSON
     /// artifact, or for Codex a scope map `{ "<scope>": { "foreground":
     /// "#rrggbb", "background": "#rrggbb", "fontStyle": "bold" } }` plus an
     /// optional `settings` object. See `validate_overrides` for the limits.

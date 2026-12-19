@@ -2156,6 +2156,7 @@ fn status_json_and_human_output_match_baseline_for_plain_and_composed() {
     assert_eq!(
         plain_json["artifacts"],
         serde_json::json!([
+            "agents/agy.json",
             "agents/alacritty.toml",
             "agents/claude-code.json",
             "agents/codex.tmTheme",
@@ -3925,6 +3926,72 @@ fn powershell_qoder_shim_receives_pipeline_arguments_and_preserves_exit_code() {
             "stdin": ["from the pipeline"],
         })
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn agy_activates_native_themes_only_on_supported_versions_and_preserves_user_choices() {
+    use std::os::unix::fs::PermissionsExt;
+    let sandbox = Sandbox::new();
+    let launcher = sandbox.dir.path().join("bin/agy");
+    let host = sandbox.path(".gemini/antigravity-cli");
+    let settings = host.join("settings.json");
+    let theme = host.join("themes/kiseki.json");
+    fs::create_dir_all(&host).unwrap();
+    let original =
+        r#"{"colorScheme":"terminal","lightColorScheme":"light","darkColorScheme":"dark"}"#;
+    fs::write(&settings, original).unwrap();
+    let select = |value: &str| {
+        sandbox.run_ok(&["agent", "targets", "--set", value, "--quiet"]);
+    };
+    let set_version = |version: &str| {
+        fs::write(
+            &launcher,
+            format!("#!/bin/sh\n[ \"$1\" = --version ] || exit 1\necho '{version}'\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    set_version("1.6.0");
+    sandbox.run_ok(&["use", "nerv-eva", "--only", "windows-terminal", "--quiet"]);
+    select("agy");
+    assert!(sandbox
+        .kiseki_home()
+        .join("generated/agents/agy.json")
+        .exists());
+    assert!(!theme.exists());
+    assert_eq!(fs::read_to_string(&settings).unwrap(), original);
+
+    set_version("1.6.1");
+    sandbox.run_ok(&["agent", "surface", "transparent", "--quiet"]);
+    let read = |path: &Path| serde_json::from_slice::<Value>(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(read(&theme)["colors"]["bg"], "none");
+    assert_eq!(read(&settings)["colorScheme"], "kiseki");
+    assert_eq!(read(&settings)["darkColorScheme"], "dark");
+    assert_eq!(read(&settings)["lightColorScheme"], "light");
+    let doctor = sandbox.json(&["doctor", "--json"]);
+    assert!(doctor["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["name"] == "agent.agy.color-scheme"
+            && c["status"] == "ok"
+            && c["message"].as_str().unwrap().contains("kiseki")));
+    select("none");
+    assert!(!theme.exists());
+    assert!(read(&settings).get("colorScheme").is_none());
+    select("agy");
+    fs::write(&settings, original).unwrap();
+    select("none");
+    assert_eq!(fs::read_to_string(&settings).unwrap().trim_end(), original);
+    assert!(!theme.exists());
+
+    let personal = r#"{"name":"Personal","base":"dark"}"#;
+    fs::write(&theme, personal).unwrap();
+    select("agy");
+    select("none");
+    assert_eq!(fs::read_to_string(&theme).unwrap(), personal);
+    assert_eq!(read(&settings)["colorScheme"], "terminal");
 }
 
 #[test]

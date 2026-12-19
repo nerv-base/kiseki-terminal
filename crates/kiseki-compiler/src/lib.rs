@@ -691,6 +691,10 @@ pub fn compile(input: &CompileInput<'_>) -> Result<CompileOutput> {
         tier2::render_crush(agent_theme),
     );
     artifacts.insert_known(
+        artifact::names::AGENTS_AGY_JSON,
+        tier2::render_agy(agent_theme),
+    );
+    artifacts.insert_known(
         artifact::names::AGENTS_KIMI_JSON,
         tier2::render_kimi(agent_theme),
     );

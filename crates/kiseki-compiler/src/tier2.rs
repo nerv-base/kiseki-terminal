@@ -23,7 +23,7 @@ pub use agent_claude_code::render_claude_code;
 pub use agent_codex::render_codex_tmtheme;
 pub use agent_crush::render_crush;
 pub use agent_gemini_family::{render_gemini_cli, render_qoder, render_qwen_code};
-pub use agent_native::{render_kimi, render_minimax_code, render_pi, render_stepcode};
+pub use agent_native::{render_agy, render_kimi, render_minimax_code, render_pi, render_stepcode};
 pub use agent_opencode::render_opencode;
 
 /// Renders `generated/nvim/kiseki.lua` (Neovim `nvim_set_hl` + Treesitter + LSP).
@@ -2163,6 +2163,25 @@ mod tests {
             serde_json::from_str(&render_gemini_cli(&transparent)).unwrap();
         assert_eq!(gem_trans["Background"], "#0B090A");
 
+        let agy: serde_json::Value = serde_json::from_str(&render_agy(&solid)).unwrap();
+        assert_eq!(agy["name"], "kiseki");
+        assert_eq!(agy["base"], "dark");
+        assert_eq!(agy["light"], false);
+        assert_eq!(agy["paintScreen"], true);
+        assert_eq!(agy["colors"].as_object().unwrap().len(), 23);
+        assert_eq!(agy["code"].as_object().unwrap().len(), 13);
+        assert_eq!(agy["colors"]["bg"], solid.palette.surfaces.base.to_hex());
+        assert_eq!(agy["cursor"], solid.palette.interaction.cursor.to_hex());
+        let clear: serde_json::Value = serde_json::from_str(&render_agy(&transparent)).unwrap();
+        assert_eq!(clear["base"], "terminal");
+        assert_eq!(clear["paintScreen"], false);
+        assert_eq!(clear["colors"]["bg"], "none");
+        assert_eq!(
+            clear["colors"]["addWordBg"],
+            transparent.diff.inline_add_bg.to_hex()
+        );
+        assert_eq!(clear["code"], agy["code"]);
+
         // Charm Crush solid vs transparent
         // Crush themes are a flat 57-key palette document with no `defs`/`theme`
         // wrapper, and `none`/`transparent` are illegal palette colours — so both
@@ -2174,6 +2193,20 @@ mod tests {
         let crush_trans: serde_json::Value =
             serde_json::from_str(&render_crush(&transparent)).unwrap();
         assert_eq!(crush_trans, crush_solid);
+    }
+
+    #[test]
+    fn agy_keeps_light_polarity_and_merges_theme_overrides() {
+        let mut theme = theme();
+        theme.appearance = kiseki_types::Appearance::Light;
+        let overrides = serde_json::json!({"code": {"keyword": "#123456"}});
+        kiseki_schema::security::validate_passthrough_document("agy", &overrides).unwrap();
+        theme.overrides.get_or_insert_default().passthrough =
+            Some([("agy".to_owned(), overrides)].into());
+        let doc: serde_json::Value = serde_json::from_str(&render_agy(&theme)).unwrap();
+        assert_eq!(doc["light"], true);
+        assert_eq!(doc["code"]["keyword"], "#123456");
+        assert_eq!(doc["code"]["func"], theme.syntax.function.to_hex());
     }
 
     #[test]
@@ -2232,6 +2265,9 @@ mod tests {
         let artifact = |name| -> serde_json::Value {
             serde_json::from_str(out.artifacts.get(name).unwrap()).unwrap()
         };
+        let agy = artifact(crate::artifact_names::AGENTS_AGY_JSON);
+        assert_eq!(agy["colors"]["fg"], agent.palette.text.primary.to_hex());
+        assert_eq!(agy["code"]["func"], agent.syntax.function.to_hex());
         let kimi = artifact(crate::artifact_names::AGENTS_KIMI_JSON);
         assert_eq!(kimi["name"], "kiseki");
         assert_eq!(kimi["base"], agent.appearance.as_str());

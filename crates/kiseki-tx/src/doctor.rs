@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use kiseki_adapters::{AdapterRegistry, DetectionReport};
+use kiseki_adapters::{AdapterRegistry, AgyAdapter, DetectionReport};
 use kiseki_compiler::marker::{has_marker_block, MARKER_BEGIN, MARKER_END};
 use kiseki_platform::powershell::{
     probe_execution_policies, profile_matches_edition, CURRENT_USER_REMOTE_SIGNED_COMMAND,
@@ -350,6 +350,9 @@ pub fn doctor_for_lang(
         let name = format!("adapter.{}", adapter.id());
         match adapter.detect(env, platform) {
             Ok(detection) => {
+                if adapter.id() == "agy" && detection.installed {
+                    report.push(agy_color_scheme_check(platform, &detection, lang));
+                }
                 if adapter.id() == "pwsh" {
                     pwsh_detection = Some(detection.clone());
                 }
@@ -450,51 +453,6 @@ pub fn doctor_for_lang(
     }
 
     // --- coding agent diagnostics (RFC-0007 §4.2 & §7) ------------------
-    if let Some(agy_settings) = kiseki_adapters::AgyAdapter::settings_path(platform) {
-        let agy_present = platform.which("agy").is_some() || platform.exists(&agy_settings);
-        if agy_present {
-            let mut is_terminal_scheme = false;
-            if let Ok(Some(raw)) = platform.read_to_string(&agy_settings) {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    is_terminal_scheme = val
-                        .get("colorScheme")
-                        .and_then(|v| v.as_str())
-                        .is_some_and(|s| s == "terminal");
-                }
-            }
-            if is_terminal_scheme {
-                report.push(DoctorCheck::new(
-                    "agent.agy.color-scheme",
-                    DoctorCheckStatus::Ok,
-                    lang.pick(
-                        "Antigravity CLI (agy) 已配置 colorScheme = \"terminal\"，可自动透传终端色板与 Shader",
-                        "Antigravity CLI (agy) uses colorScheme = \"terminal\" and inherits Kiseki palette & shaders",
-                    ),
-                ));
-            } else {
-                report.push(
-                    DoctorCheck::new(
-                        "agent.agy.color-scheme",
-                        DoctorCheckStatus::Info,
-                        lang.pick(
-                            "检测到 Antigravity CLI (agy)，但未启用 colorScheme = \"terminal\"",
-                            "Antigravity CLI (agy) detected without colorScheme = \"terminal\"",
-                        ),
-                    )
-                    .with_hint(match lang {
-                        Lang::Zh => format!(
-                            "在 {} 中设置 `\"colorScheme\": \"terminal\"`（或运行 `kiseki agent profile on`）以继承终端主题与壁纸",
-                            agy_settings.display()
-                        ),
-                        Lang::En => format!(
-                            "set `\"colorScheme\": \"terminal\"` in {} (or run `kiseki agent profile on`) to inherit terminal theme & wallpaper",
-                            agy_settings.display()
-                        ),
-                    }),
-                );
-            }
-        }
-    }
     if let (Some(state), Some(cfg)) = (state, loaded_config.as_ref()) {
         let has_opencode = cfg
             .agent_targets
@@ -565,6 +523,52 @@ fn inspect_powershell_profile(platform: &dyn Platform, path: &Path) -> ProfileIn
         has_marker,
         has_motw,
     }
+}
+
+fn agy_color_scheme_check(
+    platform: &dyn Platform,
+    detection: &DetectionReport,
+    lang: Lang,
+) -> DoctorCheck {
+    let name = "agent.agy.color-scheme";
+    let scheme = AgyAdapter::color_scheme(platform);
+    let issue = AgyAdapter::activation_issue(detection, lang);
+    if issue.is_none()
+        && scheme.as_deref() == Some("kiseki")
+        && detection.path_kind != PathKind::Missing
+    {
+        return DoctorCheck::new(
+            name,
+            DoctorCheckStatus::Ok,
+            lang.pick(
+                "Antigravity CLI 已启用 kiseki 原生主题",
+                "Antigravity CLI uses the native kiseki theme",
+            ),
+        );
+    }
+    if scheme.as_deref() == Some("terminal") {
+        return DoctorCheck::new(
+            name,
+            DoctorCheckStatus::Ok,
+            lang.pick(
+                "Antigravity CLI 正在使用终端色板",
+                "Antigravity CLI inherits the terminal palette",
+            ),
+        );
+    }
+    let hint = issue.unwrap_or_else(|| lang.pick(
+        "在 'kiseki agent targets' 中勾选 agy 安装主题，已打开的会话可执行 /theme kiseki",
+        "Select agy in 'kiseki agent targets' to install the theme, then use /theme kiseki in open sessions",
+    ));
+    DoctorCheck::new(
+        name,
+        DoctorCheckStatus::Info,
+        lang.pick(
+            "Antigravity CLI 尚未启用 Kiseki 配色",
+            "Antigravity CLI is not using Kiseki colors",
+        ),
+    )
+    .with_hint(hint)
 }
 
 fn format_path_list(paths: &[&Path]) -> String {

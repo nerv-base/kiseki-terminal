@@ -324,12 +324,12 @@ pub const COVERAGE_MATRIX: &[CoverageEntry] = &[
     CoverageEntry { target: "minimax-code", family: F::Ansi16, support: S::Degraded, note: "no ANSI slots; `\"\"` is falsy in 0.8.2 so transparency is impossible" },
     CoverageEntry { target: "minimax-code", family: F::CursorAndSelection, support: S::Degraded, note: "no cursor/selection tokens" },
 
-    CoverageEntry { target: "agy", family: F::CanvasAndText, support: S::Adapted, note: "colorScheme: terminal — inherits the terminal background/foreground" },
-    CoverageEntry { target: "agy", family: F::Ansi16, support: S::Exact, note: "16-colour terminal passthrough" },
-    CoverageEntry { target: "agy", family: F::Syntax19, support: S::Degraded, note: "no custom theme support at all" },
-    CoverageEntry { target: "agy", family: F::DiffAndInline, support: S::Degraded, note: "no custom theme support at all" },
-    CoverageEntry { target: "agy", family: F::UiChrome, support: S::Degraded, note: "no custom theme support at all" },
-    CoverageEntry { target: "agy", family: F::CursorAndSelection, support: S::Degraded, note: "no custom theme support at all" },
+    CoverageEntry { target: "agy", family: F::CanvasAndText, support: S::Exact, note: "colors.bg / fg, paintScreen and terminal base" },
+    CoverageEntry { target: "agy", family: F::Ansi16, support: S::Degraded, note: "no ANSI slots" },
+    CoverageEntry { target: "agy", family: F::Syntax19, support: S::Adapted, note: "code.* (13 tokens)" },
+    CoverageEntry { target: "agy", family: F::DiffAndInline, support: S::Exact, note: "add/remove foreground, line and word backgrounds" },
+    CoverageEntry { target: "agy", family: F::UiChrome, support: S::Adapted, note: "accent / border / toolFg / taskFg / hoverBg" },
+    CoverageEntry { target: "agy", family: F::CursorAndSelection, support: S::Adapted, note: "cursor when painting, searchBg / searchActiveBg" },
 
     CoverageEntry { target: "copilot", family: F::CanvasAndText, support: S::Adapted, note: "`/theme default` — inherits the terminal background/foreground" },
     CoverageEntry { target: "copilot", family: F::Ansi16, support: S::Adapted, note: "16-colour passthrough; non-`github` families derive from queried terminal colours" },

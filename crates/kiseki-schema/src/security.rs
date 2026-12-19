@@ -144,6 +144,7 @@ pub const PASSTHROUGH_AGENT_IDS: &[&str] = &[
     "crush",
     "kimi",
     "minimax-code",
+    "agy",
     "stepcode",
     "qwen-code",
     "qoder",

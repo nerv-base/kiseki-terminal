@@ -10,7 +10,7 @@ Kiseki v2 ships a complete **dual-slot + native multi-agent compilation** archit
 
 ## 1. Supported Coding Agents
 
-Kiseki currently adapts **13 Coding Agents**: 11 use **Tier 2 native theme artifacts**, and 2 (`agy`, `copilot`) use **Tier 3 terminal palette passthrough**.
+Kiseki supports **13 Coding Agents**. Twelve use **Tier 2 native theme artifacts** and GitHub Copilot CLI uses **Tier 3 terminal palette passthrough**.
 
 | Coding Agent | Adapter ID | Artifact path (`generated/`) | Host target path / integration mechanism | Activation |
 | :--- | :--- | :--- | :--- | :--- |
@@ -25,17 +25,17 @@ Kiseki currently adapts **13 Coding Agents**: 11 use **Tier 2 native theme artif
 | **Kimi Code** | `kimi` | `agents/kimi.json` | `$KIMI_CODE_HOME/themes/kiseki.json` (default `~/.kimi-code/`) | **Automatic**: writes `theme = "kiseki"` into `tui.toml`; **no hot reload** — run `/reload-tui` |
 | **MiniMax Code** | `minimax-code` | `agents/minimax-code.json` | `<data-dir>/tui/themes/kiseki.json` (`$MINIMAX_DATA_DIR` / `$MAVIS_DATA_DIR` / `~/.minimax`) | **Automatic**: writes `theme = "kiseki"` into `tui/tui-settings.json` |
 | **StepCode** | `stepcode` | `agents/stepcode.json` | `$STEP_CODING_AGENT_DIR/themes/kiseki.json` (default `~/.stepcode/agent/`) | **Automatic**: writes `theme = "kiseki"` into `settings.json`; or `step --use-theme kiseki` |
-| **Antigravity CLI (`agy`)** | `agy` | Terminal palette / `Kiseki Agent` profile | Tier 3 terminal palette passthrough (probes `~/.gemini/antigravity-cli/settings.json`, never modifies it) | Set `"colorScheme": "terminal"` to inherit Kiseki's palette and shaders |
+| **Antigravity CLI v1.6.1+** | `agy` | `agents/agy.json` | `~/.gemini/antigravity-cli/themes/kiseki.json` | **Automatically** sets `"colorScheme": "kiseki"` in `settings.json`. Run `/theme kiseki` in an open session |
 | **GitHub Copilot CLI** | `copilot` | Terminal palette | Tier 3 terminal palette passthrough | Use `/theme default` |
 
 > **Automatic activation** only takes effect when you have checked that agent in `kiseki agent targets` *and* its host config file is writable; otherwise Kiseki degrades to "generate the artifact only" and tells you to set the key manually. Every write goes through the `kiseki-tx` transaction journal: unchecking an agent, `kiseki rollback`, or `kiseki uninstall` restores both the activation key and the patched block — **only the values Kiseki itself wrote are removed**, so anything you changed afterwards is never overwritten.
 
 **Measured conclusions about upstream capability**
 
-- `agy` and `copilot` genuinely have **no custom theme entry point at all** (`agy`'s `colorScheme` has only 8 built-in enum values; `copilot`'s `theme` is a closed enum), so Tier 3 passthrough is already the ceiling.
+- Select `agy` in `kiseki agent targets` to install 23 UI colors and 13 syntax colors. The active theme reloads UI and diff colors immediately. Restart agy to refresh syntax colors in fenced Markdown blocks. If `agy --version` reports a version below 1.6.1 or cannot be read, Kiseki only generates the artifact. On older versions set `"colorScheme": "terminal"` or run `agy update`. [Official theme documentation](https://antigravity.google/docs/themes/)
 - **ZCode CLI has been removed from Kiseki**: its TUI theme is fully hardcoded hex with no theme file loader, no `themes` directory and no custom-theme code at all — it only infers light/dark from the terminal palette's brightness. Listing it as a "16-colour passthrough agent" was an overstatement of capability.
 
-Check the tools you want to use in `kiseki agent targets`, then pick the agent theme with `kiseki use <theme-id> --target agent`. After `kiseki agent switch on`, launching these CLIs from an interactive terminal that has Kiseki loaded switches the palette and restores it on exit. Headless commands such as `kimi -p`, `mcode exec` and `step -p` run directly. Each CLI manages its own model, context, and keybinding settings.
+Check the tools you want to use in `kiseki agent targets`, then pick the agent theme with `kiseki use <theme-id> --target agent`. After `kiseki agent switch on`, launching these CLIs from an interactive terminal that has Kiseki loaded switches the palette and restores it on exit. Headless commands such as `agy -p`, `kimi -p`, `mcode exec` and `step -p` run directly. Each CLI manages its own model, context, and keybinding settings.
 
 On both macOS and Linux these CLIs work under Zsh, Bash, or Fish. `~` in the table means the current user's home directory. StepCode's standard command path is `~/.stepcode/bin/step`; if Smallstep is installed on the same machine, the shell launches whichever program comes first on `PATH`, and only StepCode triggers the theme switch.
 
@@ -138,7 +138,7 @@ How each agent behaves in `transparent` mode (all implemented against measured u
 | **Charm Crush** | The adapter writes `options.tui.transparent = true` | `"none"` / `"transparent"` are **illegal palette colors** in the theme file and would make the whole theme be rejected and fall back to the default; see-through is only possible through this global switch |
 | **Kimi Code** | Naturally see-through | None of the 19 upstream tokens is a **background slot**, and there is no `""` form, so it has always been see-through (but the background is not adjustable either) |
 | **MiniMax Code** | **Not supported** | In the installed build `""` is falsy and silently falls back to the appearance default color, so Kiseki always emits a solid color |
-| **Antigravity CLI (`agy`)** | `"colorScheme": "terminal"` | Fully inherits the terminal canvas, wallpaper, and live shaders |
+| **Antigravity CLI v1.6.1+** | `base: "terminal"`, `colors.bg: "none"`, `paintScreen: false` | Keeps the terminal background and highlights diffs and search matches. Solid mode enables `paintScreen` |
 | **GitHub Copilot CLI** | `/theme default` | Non-`github` families derive colors from the queried terminal colors |
 
 ---
@@ -245,7 +245,7 @@ Upstream may add new tokens with every release. So that you do not have to wait 
 }
 ```
 
-Passthrough is applied **after** all typed overrides, so it has the highest priority. Safety constraints: only these 11 keys are allowed — `claude-code` / `opencode` / `codex` / `pi` / `stepcode` / `gemini-cli` / `qwen-code` / `qoder` / `crush` / `kimi` / `minimax-code`; values must be JSON objects; and `codex` passthrough entries are validated one by one for scope syntax, color (3/6/8-digit hex) and `fontStyle` (`bold` / `underline` / `italic` / `normal`), with invalid entries simply dropped — because a single bad value makes syntect fail to load the whole theme and Codex silently falls back to its default theme.
+Passthrough is applied **after** all typed overrides, so it has the highest priority. Safety constraints: only these 12 keys are allowed — `claude-code` / `opencode` / `codex` / `pi` / `stepcode` / `gemini-cli` / `qwen-code` / `qoder` / `crush` / `kimi` / `minimax-code` / `agy`; values must be JSON objects; and `codex` passthrough entries are validated one by one for scope syntax, color (3/6/8-digit hex) and `fontStyle` (`bold` / `underline` / `italic` / `normal`), with invalid entries simply dropped — because a single bad value makes syntect fail to load the whole theme and Codex silently falls back to its default theme.
 
 ### 7.3 Hard limits that still apply
 
@@ -266,4 +266,5 @@ The findings below come from exercising the installed binaries (`strings -a` on 
 | **Qoder CLI** | The `CustomTheme` schema embedded in `bundle/qodercli.js` is `additionalProperties: false` at every level, and its key set is **exactly** what Kiseki emits (22 top-level keys, zero extras). `status.errorDim` / `warningDim` / `AccentYellowDim` / `AccentRedDim` / `background.surface` / `text.code` are 0 hits in that bundle — they are Qwen keys, not Qoder keys. The test `qoder_theme_matches_the_embedded_schema_exactly` locks this in. |
 | **Pi / StepCode** | Both modes pass `ajv` draft2020 validation against the upstream `theme.schema.json` (Pi's published schema and StepCode's `~/.stepcode/bin/theme/theme-schema.json`). |
 | **Qwen Code** | 34 of 36 documented keys (the two missing ones are the optional `background.surface` / `background.code`), all 6-digit uppercase hex, and `createCustomTheme()` has no empty slots. |
-| **Antigravity CLI / GitHub Copilot CLI** | Confirmed to have no custom themes: `agy`'s settings schema has no `ui` group, no `customThemes` and no `/theme` command; Copilot's `theme` is a closed enum (`default` / `github` / `dim` / `high-contrast` / `colorblind`). ANSI passthrough is the ceiling. |
+| **Antigravity CLI** | Switching from `nerv-eva` to `kyoto-sakura` in a live v1.6.1 session updated the accent color immediately. Solid mode set foreground and background via OSC 10 and 11. |
+| **GitHub Copilot CLI** | `theme` is a closed enum (`default` / `github` / `dim` / `high-contrast` / `colorblind`). Kiseki uses ANSI passthrough. |
