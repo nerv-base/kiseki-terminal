@@ -30,6 +30,13 @@ const CASES: &[(&str, bool)] = &[
     ("mcode --system-prompt exec app-server", false),
     ("mcode --continue --help", false),
     ("mcode acp", false),
+    ("agy", true),
+    ("agy -c --model test", true),
+    ("agy -i 'review this'", true),
+    ("agy -p query", false),
+    ("agy --version", false),
+    ("agy update", false),
+    ("agy --hub", false),
     ("step", true),
     ("step -r", true),
     ("step --resume id --name 'session name'", true),
@@ -50,6 +57,7 @@ fn fake_commands(root: &Path) {
     }
     fs::write(root.join("relocated/theme/step-blue.json"), "{}").unwrap();
     for path in [
+        "agy",
         "kimi",
         "mcode",
         "stepcode/step",
@@ -81,7 +89,7 @@ fn check_wrappers(shell: ShellKind) {
     }
     let dir = tempfile::tempdir().unwrap();
     fake_commands(dir.path());
-    let targets = ["kimi", "minimax-code", "stepcode"].map(str::to_owned);
+    let targets = ["agy", "kimi", "minimax-code", "stepcode"].map(str::to_owned);
     let mut wrappers = String::new();
     match shell {
         ShellKind::Pwsh => append_pwsh_agent_wrappers(&mut wrappers, &targets),

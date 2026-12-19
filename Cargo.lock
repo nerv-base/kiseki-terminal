@@ -983,6 +983,7 @@ dependencies = [
  "kiseki-platform",
  "kiseki-schema",
  "kiseki-types",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",

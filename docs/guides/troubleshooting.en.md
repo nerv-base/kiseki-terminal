@@ -87,7 +87,7 @@ Many Coding Agent TUIs paint opaque background cells (`SGR 48`) by default. Swit
 kiseki agent surface transparent
 ```
 
-OpenCode, Pi, Claude Code, Gemini CLI, and Codex will emit transparent/terminal-default canvas backgrounds. For `agy`, set `"colorScheme": "terminal"` inside `~/.gemini/antigravity-cli/settings.json` to inherit terminal colors, wallpaper, and shaders.
+This enables transparent backgrounds for OpenCode, Pi, Claude Code, Gemini CLI, Codex and agy v1.6.1+. If agy still shows the previous colors, select `agy` in `kiseki agent targets` and run `/theme kiseki` in agy. On older versions set `"colorScheme": "terminal"` in `~/.gemini/antigravity-cli/settings.json`.
 
 ### Downloads or Gallery installs feel slow on my network?
 - `kisekiterm.dev` automatically routes China traffic to EdgeOne and overseas traffic to Cloudflare R2. You can override explicitly:

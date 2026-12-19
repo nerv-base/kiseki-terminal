@@ -186,6 +186,7 @@ pub mod names {
     pub const AGENTS_QWEN_CODE_JSON: &str = "agents/qwen-code.json";
     pub const AGENTS_QODER_JSON: &str = "agents/qoder.json";
     pub const AGENTS_CRUSH_JSON: &str = "agents/crush.json";
+    pub const AGENTS_AGY_JSON: &str = "agents/agy.json";
     pub const AGENTS_KIMI_JSON: &str = "agents/kimi.json";
     pub const AGENTS_MINIMAX_CODE_JSON: &str = "agents/minimax-code.json";
     pub const AGENTS_STEPCODE_JSON: &str = "agents/stepcode.json";

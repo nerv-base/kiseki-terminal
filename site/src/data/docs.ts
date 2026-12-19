@@ -307,7 +307,7 @@ export const DOCS_CONTENT: Record<Lang, DocChapter[]> = {
           blocks: [
             {
               type: 'p',
-              text: '11 家生成原生主题文件并在已勾选时**自动激活**（取消勾选或 `rollback` / `uninstall` 时自动清理，绝不覆盖你后来手改的配置）；2 家上游无自定义主题入口，走终端色板透传：',
+              text: '12 家生成原生主题文件并在已勾选时**自动激活**（取消勾选或 `rollback` / `uninstall` 时自动清理，绝不覆盖你后来手改的配置）；GitHub Copilot CLI 使用终端色板透传：',
             },
             {
               type: 'table',
@@ -324,7 +324,7 @@ export const DOCS_CONTENT: Record<Lang, DocChapter[]> = {
                 ['**Kimi Code**', '`kimi`', '原生主题 · 自动激活；天然透底，**无热重载**需执行 `/reload-tui`'],
                 ['**MiniMax Code**', '`minimax-code`', '原生主题 · 自动激活；**不支持透底**（始终输出实心底色）'],
                 ['**StepCode**', '`stepcode`', '原生主题 · 自动激活；背景输出 `""` 全透底'],
-                ['**Antigravity CLI**', '`agy`', '终端色板透传：设置 `"colorScheme": "terminal"` 完整继承壁纸与 Shader'],
+                ['**Antigravity CLI**', '`agy`', 'v1.6.1+ 原生 JSON · 自动设置 `colorScheme` · 支持热重载和透底'],
                 ['**GitHub Copilot CLI**', '`copilot`', '终端色板透传：在会话中使用 `/theme default`'],
               ],
             },
@@ -748,7 +748,7 @@ export const DOCS_CONTENT: Record<Lang, DocChapter[]> = {
                 },
                 {
                   q: 'Coding Agent 打开后把壁纸和动态 Shader 盖住了？',
-                  a: '很多 Agent 默认刷实心底色。执行下面的命令即可让支持透底的 Agent 透出终端壁纸和 Shader；`agy` 在设置里把 `colorScheme` 设为 `"terminal"` 即可。',
+                  a: '很多 Agent 默认刷实心底色。执行下面的命令即可让支持透底的 Agent 透出终端壁纸和 Shader。`agy` v1.6.1+ 可在当前会话执行 `/theme kiseki`。',
                   code: {
                     lang: 'bash',
                     code: `kiseki agent surface transparent`,
@@ -982,7 +982,7 @@ export const DOCS_CONTENT: Record<Lang, DocChapter[]> = {
           blocks: [
             {
               type: 'p',
-              text: '11 agents receive native generated themes and **auto-activate** when selected in `agent targets` (cleanly undone on deselect, `rollback`, or `uninstall`). The remaining 2 have no upstream custom theme format and use terminal ANSI passthrough:',
+              text: '12 agents receive native generated themes and **auto-activate** when selected in `agent targets` (cleanly undone on deselect, `rollback`, or `uninstall`). GitHub Copilot CLI uses terminal ANSI passthrough:',
             },
             {
               type: 'table',
@@ -999,7 +999,7 @@ export const DOCS_CONTENT: Record<Lang, DocChapter[]> = {
                 ['**Kimi Code**', '`kimi`', 'Native theme · Auto-activated; naturally transparent, **no hot reload** (run `/reload-tui`)'],
                 ['**MiniMax Code**', '`minimax-code`', 'Native theme · Auto-activated; **solid surface only** upstream'],
                 ['**StepCode**', '`stepcode`', 'Native theme · Auto-activated; emits `""` bg slots for full pass-through'],
-                ['**Antigravity CLI**', '`agy`', 'ANSI passthrough: set `"colorScheme": "terminal"` to inherit wallpaper & shaders'],
+                ['**Antigravity CLI**', '`agy`', 'v1.6.1+ native JSON · Sets `colorScheme` automatically · Hot reload and transparency'],
                 ['**GitHub Copilot CLI**', '`copilot`', 'ANSI passthrough: use `/theme default`'],
               ],
             },
@@ -1025,7 +1025,7 @@ export const DOCS_CONTENT: Record<Lang, DocChapter[]> = {
               blocks: [
                 {
                   type: 'p',
-                  text: 'Use typed `overrides.<agent>` blocks in `tokens.json` to customize any of the 11 native agents (`claudeCode`, `opencode`, `codex`, `pi`, `crush`, etc.). For brand-new upstream keys not yet typed in Kiseki, use `overrides.passthrough` (highest priority; `null` deletes a key):',
+                  text: 'Use typed `overrides.<agent>` blocks in `tokens.json` to customize any of the 11 agents with typed overrides (`claudeCode`, `opencode`, `codex`, `pi`, `crush`, etc.). For brand-new upstream keys not yet typed in Kiseki, use `overrides.passthrough` (highest priority; `null` deletes a key):',
                 },
                 {
                   type: 'code',
@@ -1423,7 +1423,7 @@ export const DOCS_CONTENT: Record<Lang, DocChapter[]> = {
                 },
                 {
                   q: 'My Coding Agent hides the terminal wallpaper and live shader?',
-                  a: 'Many agent TUIs paint solid backgrounds by default. Switch to transparent surface mode below; for `agy`, set `"colorScheme": "terminal"` in its settings.',
+                  a: 'Many agent TUIs paint solid backgrounds by default. Switch to transparent surface mode below. For `agy` v1.6.1+, run `/theme kiseki` in the current session.',
                   code: {
                     lang: 'bash',
                     code: `kiseki agent surface transparent`,

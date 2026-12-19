@@ -2395,7 +2395,7 @@ impl Adapter for CrushAdapter {
 }
 
 // ---------------------------------------------------------------------------
-// Antigravity CLI (`agy`) (RFC-0007 §4.2 & §7 — Tier 3 ANSI passthrough)
+// Antigravity CLI (`agy`) (native schemes since 1.6.1)
 // ---------------------------------------------------------------------------
 
 pub struct AgyAdapter;
@@ -2415,6 +2415,115 @@ impl AgyAdapter {
                 .join("settings.json"),
         )
     }
+
+    const HINT: &str =
+        "Use /theme kiseki in agy 1.6.1+ or set colorScheme to terminal on older versions";
+    const CONFLICT: &str = "An existing themes/kiseki.json does not match the Kiseki theme format";
+
+    fn is_kiseki_theme(content: &str) -> bool {
+        serde_json::from_str::<serde_json::Value>(content).is_ok_and(|doc| {
+            doc["name"] == "kiseki" && doc["colors"].is_object() && doc["code"].is_object()
+        })
+    }
+
+    fn has_conflict(report: &DetectionReport) -> bool {
+        report.notes.iter().any(|note| note == Self::CONFLICT)
+    }
+
+    pub fn color_scheme(platform: &dyn Platform) -> Option<String> {
+        let raw = platform
+            .read_to_string(&Self::settings_path(platform)?)
+            .ok()??;
+        let settings = jsonc_parser::parse_to_serde_value::<serde_json::Value>(
+            &raw,
+            &jsonc_parser::ParseOptions::default(),
+        )
+        .ok()?;
+        Some(settings["colorScheme"].as_str()?.to_owned())
+    }
+
+    pub fn activation_issue(
+        report: &DetectionReport,
+        lang: kiseki_types::Lang,
+    ) -> Option<&'static str> {
+        if Self::has_conflict(report) {
+            return Some(lang.pick(
+                "themes/kiseki.json 已被其他主题占用，请先将其移到其他位置",
+                "Move the existing themes/kiseki.json before installing the Kiseki theme",
+            ));
+        }
+        if !Self::supports_themes(report) {
+            return Some(lang.pick(
+                "原生主题需要 agy 1.6.1+，请运行 agy update。旧版可设置 colorScheme = terminal",
+                "Native themes need agy 1.6.1+. Run agy update or set colorScheme to terminal on older versions",
+            ));
+        }
+        None
+    }
+
+    fn supports_themes(report: &DetectionReport) -> bool {
+        report
+            .version
+            .as_deref()
+            .and_then(|v| semver::Version::parse(v).ok())
+            .is_some_and(|v| v >= semver::Version::new(1, 6, 1))
+    }
+
+    fn inspect_host(platform: &dyn Platform, probe_version: bool) -> DetectionReport {
+        let settings = Self::settings_path(platform);
+        let config_path = settings
+            .as_ref()
+            .map(|path| path.with_file_name("themes").join("kiseki.json"));
+        let binary = platform.which("agy");
+        let installed = binary.is_some()
+            || settings.as_deref().is_some_and(|p| platform.exists(p))
+            || config_path.as_deref().is_some_and(|p| platform.exists(p));
+        let version = binary.filter(|_| probe_version).and_then(|path| {
+            let output = platform.run(path.to_str()?, &["--version"]).ok()?;
+            if !output.success() {
+                return None;
+            }
+            output
+                .stdout
+                .split_whitespace()
+                .chain(output.stderr.split_whitespace())
+                .map(|s| s.trim_start_matches('v'))
+                .find(|s| semver::Version::parse(s).is_ok())
+                .map(str::to_owned)
+        });
+        let mut notes = vec![Self::HINT.to_owned()];
+        // Uninstall visits every adapter, including hosts that were never selected.
+        if let Some(path) = &config_path {
+            if platform.exists(path)
+                && !matches!(
+                    platform.read_to_string(path), Ok(Some(text)) if Self::is_kiseki_theme(&text)
+                )
+            {
+                notes.push(Self::CONFLICT.to_owned());
+            }
+        }
+        let extra_config_paths = agent_settings_entry(
+            platform,
+            &mut notes,
+            settings,
+            AgentSettingsFormat::Json,
+            &[(&["colorScheme"], Some(serde_json::json!("kiseki")))],
+        )
+        .into_iter()
+        .collect();
+        DetectionReport {
+            installed,
+            version,
+            path_kind: config_path
+                .as_deref()
+                .map(|p| platform.inspect(p))
+                .unwrap_or(PathKind::Missing),
+            config_path,
+            extra_config_paths,
+            active_in_session: false,
+            notes,
+        }
+    }
 }
 
 impl Adapter for AgyAdapter {
@@ -2428,86 +2537,141 @@ impl Adapter for AgyAdapter {
         AdapterKind::AgentTui
     }
     fn tier(&self) -> IntegrationTier {
-        IntegrationTier::Tier3AnsiPassthrough
+        IntegrationTier::Tier2OptInArtifact
     }
 
     fn detect(&self, _env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport> {
-        let config_path = Self::settings_path(platform);
-        let path_kind = config_path
-            .as_deref()
-            .map(|p| platform.inspect(p))
-            .unwrap_or(PathKind::Missing);
-        let installed = platform.which("agy").is_some() || path_kind != PathKind::Missing;
-        let mut notes = Vec::new();
-        if installed {
-            let mut color_scheme_is_terminal = false;
-            if let Some(path) = config_path.as_deref() {
-                if let Ok(Some(raw)) = platform.read_to_string(path) {
-                    if let Ok(val) = jsonc_parser::parse_to_serde_value::<serde_json::Value>(
-                        &raw,
-                        &jsonc_parser::ParseOptions::default(),
-                    ) {
-                        color_scheme_is_terminal = val
-                            .get("colorScheme")
-                            .and_then(|v| v.as_str())
-                            .is_some_and(|s| s == "terminal");
-                    }
-                }
-            }
-            if color_scheme_is_terminal {
-                notes.push("colorScheme is set to `terminal` — inherits Kiseki palette, wallpaper & shaders automatically".to_string());
-            } else {
-                notes.push("set `\"colorScheme\": \"terminal\"` in ~/.gemini/antigravity-cli/settings.json (or enable `kiseki agent profile on`) so agy inherits Kiseki's palette & shaders".to_string());
-            }
-        } else {
-            notes.push("ANSI passthrough: inherits terminal palette & shaders when `colorScheme` is `terminal`".to_string());
-        }
-        Ok(DetectionReport {
-            installed,
-            version: None,
-            config_path,
-            path_kind,
-            extra_config_paths: Vec::new(),
-            active_in_session: false,
-            notes,
-        })
+        Ok(Self::inspect_host(platform, true))
     }
 
-    fn capabilities(&self, _d: &DetectionReport, _e: &EnvContext) -> CapabilityFlags {
-        CapabilityFlags::PALETTE_16 | CapabilityFlags::TRUECOLOR
+    fn detect_for_plan(
+        &self,
+        env: &EnvContext,
+        platform: &dyn Platform,
+        options: &crate::PlanOptions,
+    ) -> Result<DetectionReport> {
+        let probe = options.allows_agent_host_write(self.id()) && options.host_writes_allowed(env);
+        Ok(Self::inspect_host(platform, probe))
+    }
+
+    fn capabilities(&self, detection: &DetectionReport, _e: &EnvContext) -> CapabilityFlags {
+        if Self::supports_themes(detection) {
+            CapabilityFlags::TRUECOLOR | CapabilityFlags::HOT_RELOAD_WATCH
+        } else {
+            CapabilityFlags::PALETTE_16 | CapabilityFlags::TRUECOLOR
+        }
     }
 
     fn plan(
         &self,
-        _ctx: &PlanContext<'_>,
-        _d: &DetectionReport,
-        _c: CapabilityFlags,
+        ctx: &PlanContext<'_>,
+        detection: &DetectionReport,
+        _caps: CapabilityFlags,
     ) -> Result<AdapterPlan> {
-        // Tier 3 ANSI passthrough: never edits agy settings.json directly.
-        Ok(AdapterPlan::new(self.id()))
+        if ctx.options.allows_agent_host_write(self.id())
+            && ctx.options.host_writes_allowed(ctx.env)
+        {
+            let blocker = if Self::has_conflict(detection) {
+                Some(Diagnostic::warning(
+                    "adapter.agy.theme-conflict",
+                    Self::CONFLICT,
+                ))
+            } else if !Self::supports_themes(detection) {
+                let version = detection.version.as_deref().unwrap_or("unknown");
+                Some(Diagnostic::info(
+                    "adapter.agy.version",
+                    format!("Native themes require agy 1.6.1+ (detected {version}). Only agents/agy.json was generated."),
+                ).with_hint(Self::HINT))
+            } else {
+                None
+            };
+            if let Some(reason) = blocker {
+                let mut plan = AdapterPlan::new(self.id());
+                plan.add_generated(ctx.artifacts, artifact_names::AGENTS_AGY_JSON);
+                plan.render_only = true;
+                plan.diagnostic(reason);
+                return Ok(plan);
+            }
+        }
+        let mut plan = plan_agent_drop_in_theme(
+            self.id(),
+            artifact_names::AGENTS_AGY_JSON,
+            ctx,
+            detection,
+            Self::HINT,
+        );
+        if plan
+            .host_writes()
+            .any(|op| matches!(op, FileOperation::WriteHostFile { .. }))
+        {
+            let value = serde_json::json!("kiseki");
+            push_agent_setting(
+                &mut plan,
+                ctx,
+                detection,
+                self.id(),
+                agent_settings_path(detection),
+                AgentSettingsFormat::Json,
+                &["colorScheme"],
+                value.clone(),
+                Some(value),
+            );
+        }
+        Ok(plan)
     }
 
-    fn validate(&self, _p: &AdapterPlan, _pl: &dyn Platform) -> Result<ValidationReport> {
-        Ok(ValidationReport::ok())
+    fn validate(&self, plan: &AdapterPlan, _pl: &dyn Platform) -> Result<ValidationReport> {
+        let mut report = ValidationReport::ok();
+        for (path, content) in plan.generated_writes() {
+            if path == artifact_names::AGENTS_AGY_JSON && !Self::is_kiseki_theme(content) {
+                report.push(Diagnostic::error(
+                    "adapter.agy.invalid-theme",
+                    "generated agents/agy.json must contain the kiseki scheme with colors and code objects",
+                ));
+            }
+        }
+        Ok(report)
     }
 
     fn reload(
         &self,
-        _d: &DetectionReport,
-        _c: CapabilityFlags,
+        detection: &DetectionReport,
+        caps: CapabilityFlags,
         _pl: &dyn Platform,
     ) -> Result<ReloadOutcome> {
+        if Self::has_conflict(detection) {
+            return Ok(ReloadOutcome::Skipped {
+                detail: Self::CONFLICT.to_owned(),
+            });
+        }
+        if !caps.contains(CapabilityFlags::HOT_RELOAD_WATCH) {
+            return Ok(ReloadOutcome::Skipped {
+                detail: Self::HINT.to_owned(),
+            });
+        }
         Ok(ReloadOutcome::AutoReload {
-            detail: "Antigravity CLI (agy) inherits terminal palette automatically when `colorScheme` is `terminal`".to_string(),
+            detail: "agy watches active themes; run '/theme kiseki' to switch and restart for fenced Markdown code blocks".to_string(),
         })
     }
 
     fn plan_unhook(
         &self,
-        _d: &DetectionReport,
+        detection: &DetectionReport,
         _p: &kiseki_platform::KisekiPaths,
     ) -> Result<AdapterPlan> {
-        Ok(AdapterPlan::new(self.id()))
+        if Self::has_conflict(detection) || detection.path_kind == PathKind::Missing {
+            return Ok(AdapterPlan::new(self.id()));
+        }
+        let mut plan = plan_drop_in_unhook(self.id(), detection);
+        push_agent_setting_removal(
+            &mut plan,
+            detection,
+            agent_settings_path(detection),
+            AgentSettingsFormat::Json,
+            &["colorScheme"],
+            Some(serde_json::json!("kiseki")),
+        );
+        Ok(plan)
     }
 }
 

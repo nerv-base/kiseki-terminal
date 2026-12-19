@@ -2166,20 +2166,27 @@ impl App {
         let items: Vec<AgentTargetItem> = detected
             .iter()
             .map(|(id, name, report)| {
+                let issue = if id == "agy" && report.installed {
+                    kiseki_adapters::AgyAdapter::activation_issue(report, lang)
+                } else {
+                    None
+                };
                 let is_passthrough = self
                     .registry
                     .by_id(id)
                     .is_some_and(|a| a.tier() == IntegrationTier::Tier3AnsiPassthrough);
                 let selected = match saved {
                     Some(list) => list.iter().any(|s| s == id),
-                    None => report.installed && !is_passthrough,
+                    None => report.installed && !is_passthrough && issue.is_none(),
                 };
                 let detail = report
                     .config_path
                     .as_deref()
                     .map(ui::shorten_home)
                     .unwrap_or_else(|| report.notes.first().cloned().unwrap_or_default());
-                let note = agent_capability_note(id, lang).to_string();
+                let note = issue
+                    .unwrap_or_else(|| agent_capability_note(id, lang))
+                    .to_owned();
                 AgentTargetItem {
                     id: id.clone(),
                     name: (*name).to_string(),
@@ -2279,6 +2286,12 @@ impl App {
                         .into_iter()
                         .filter(|(id, _, rep)| {
                             rep.installed
+                                && (id != "agy"
+                                    || kiseki_adapters::AgyAdapter::activation_issue(
+                                        rep,
+                                        self.ui.lang(),
+                                    )
+                                    .is_none())
                                 && !saved.iter().any(|s| s == id)
                                 && self.registry.by_id(id).is_some_and(|a| {
                                     a.tier() != IntegrationTier::Tier3AnsiPassthrough
@@ -6896,10 +6909,10 @@ fn agent_capability_note(id: &str, lang: Lang) -> &'static str {
             "Native JSON 20+13 keys · auto-writes tui-settings.json theme · transparency unsupported"
         }
         ("agy", Lang::Zh) => {
-            "终端色板透传（建议配置 colorScheme = terminal）· 上游无自定义主题"
+            "v1.6.1+ 原生 JSON · 23 个界面色 + 13 个语法色 · 自动写 colorScheme · 热重载"
         }
         ("agy", Lang::En) => {
-            "ANSI terminal passthrough (set colorScheme = terminal) · no upstream custom themes"
+            "v1.6.1+ native JSON · 23 UI + 13 syntax colors · auto-writes colorScheme · hot reload"
         }
         ("copilot", Lang::Zh) => {
             "使用 /theme default · theme 为闭合枚举，上游无自定义主题"

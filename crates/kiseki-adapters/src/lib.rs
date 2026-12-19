@@ -473,6 +473,16 @@ pub trait Adapter: Send + Sync {
 
     fn detect(&self, env: &EnvContext, platform: &dyn Platform) -> Result<DetectionReport>;
 
+    /// Skip expensive probes during applies that cannot write to this host.
+    fn detect_for_plan(
+        &self,
+        env: &EnvContext,
+        platform: &dyn Platform,
+        _options: &PlanOptions,
+    ) -> Result<DetectionReport> {
+        self.detect(env, platform)
+    }
+
     fn capabilities(&self, detection: &DetectionReport, env: &EnvContext) -> CapabilityFlags;
 
     fn plan(

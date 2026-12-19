@@ -1,4 +1,4 @@
-//! Native JSON theme artefacts: Pi, StepCode, Kimi Code and MiniMax Code.
+//! Native JSON theme artefacts: Antigravity CLI, Pi, StepCode, Kimi Code and MiniMax Code.
 //!
 //! Pi, StepCode and MiniMax Code all validate their theme files with
 //! `additionalProperties: false`, and Kimi Code silently drops colour keys it
@@ -24,6 +24,65 @@ const STEPCODE_SCHEMA: &str = "./theme-schema.json";
 /// The theme id written into every native artefact. `system` is reserved by Pi,
 /// and `dark` / `light` / `auto` are reserved by Kimi Code.
 const THEME_ID: &str = "kiseki";
+
+/// Antigravity CLI 1.6.1+ loads native schemes by name. In transparent
+/// mode clear only the canvas and leave diff and search tints visible.
+pub fn render_agy(theme: &ResolvedTheme) -> String {
+    let p = &theme.palette;
+    let a = &theme.agent;
+    let d = &theme.diff;
+    let s = &theme.syntax;
+    let transparent = theme.effective_agent_surface.is_transparent();
+    let mut doc = json!({
+        "name": THEME_ID,
+        "base": if transparent { "terminal" } else { theme.appearance.as_str() },
+        "light": theme.appearance == kiseki_types::Appearance::Light,
+        "paintScreen": !transparent,
+        "cursor": p.interaction.cursor,
+        "colors": {
+            "bg": if transparent { "none".to_owned() } else { p.surfaces.base.to_hex() },
+            "fg": p.text.primary,
+            "accent": a.assistant_accent,
+            "border": a.prompt_border,
+            "userFg": a.user_message_fg,
+            "agentFg": p.semantic.success,
+            "addFg": d.add_fg,
+            "addBg": d.add_bg,
+            "addWordBg": d.inline_add_bg,
+            "removeFg": d.delete_fg,
+            "removeBg": d.delete_bg,
+            "removeWordBg": d.inline_delete_bg,
+            "lineNumFg": d.context_fg,
+            "toolFg": a.tool_title_fg,
+            "taskFg": theme.markdown.heading,
+            "errorFg": p.semantic.error,
+            "warningFg": p.semantic.warning,
+            "linkFg": theme.markdown.link,
+            "mutedFg": p.text.secondary,
+            "dimFg": p.text.muted,
+            "hoverBg": p.surfaces.surface0,
+            "searchBg": p.interaction.match_bg,
+            "searchActiveBg": p.interaction.selection_bg,
+        },
+        "code": {
+            "keyword": s.keyword,
+            "string": s.string,
+            "comment": s.comment,
+            "number": s.number,
+            "type": s.type_,
+            "func": s.function,
+            "atom": s.constant,
+            "variable": s.variable,
+            "builtin": s.method,
+            "operator": s.operator,
+            "meta": s.macro_,
+            "property": s.property,
+            "tag": s.tag,
+        }
+    });
+    merge_passthrough(&mut doc, passthrough_for(theme, "agy"));
+    pretty_theme_json(&doc)
+}
 
 /// Pi's `colors` entries, in schema order, each a `"$<var>"` reference into the
 /// flat `vars` map. 51 required + 5 optional = 56 keys.

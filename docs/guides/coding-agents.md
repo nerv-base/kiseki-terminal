@@ -10,7 +10,7 @@ Kiseki v2 落地了完整的 **双槽位 + 多 Agent 原生编译** 架构（[RF
 
 ## 1. 支持的 Coding Agent
 
-Kiseki 目前适配 **13 个 Coding Agent**：11 个走 **Tier 2 原生主题产物**，2 个（`agy`、`copilot`）走 **Tier 3 终端色板透传**。
+Kiseki 目前适配 **13 个 Coding Agent**，其中 12 个使用 **Tier 2 原生主题产物**，GitHub Copilot CLI 使用 **Tier 3 终端色板透传**。
 
 | Coding Agent | Adapter ID | 产物路径（`generated/`） | 宿主落盘路径 / 集成机制 | 启用方式 |
 | :--- | :--- | :--- | :--- | :--- |
@@ -25,17 +25,17 @@ Kiseki 目前适配 **13 个 Coding Agent**：11 个走 **Tier 2 原生主题产
 | **Kimi Code** | `kimi` | `agents/kimi.json` | `$KIMI_CODE_HOME/themes/kiseki.json`（默认 `~/.kimi-code/`） | **自动**写 `tui.toml` 的 `theme = "kiseki"`；**无热重载**，需 `/reload-tui` |
 | **MiniMax Code** | `minimax-code` | `agents/minimax-code.json` | `<data-dir>/tui/themes/kiseki.json`（`$MINIMAX_DATA_DIR` / `$MAVIS_DATA_DIR` / `~/.minimax`） | **自动**写 `tui/tui-settings.json` 的 `theme = "kiseki"` |
 | **StepCode** | `stepcode` | `agents/stepcode.json` | `$STEP_CODING_AGENT_DIR/themes/kiseki.json`（默认 `~/.stepcode/agent/`） | **自动**写 `settings.json` 的 `theme = "kiseki"`；也可 `step --use-theme kiseki` |
-| **Antigravity CLI (`agy`)** | `agy` | 终端色板 / `Kiseki Agent` Profile | Tier 3 终端色板透传（探测 `~/.gemini/antigravity-cli/settings.json`，绝不擅改） | 设为 `"colorScheme": "terminal"` 即可继承 Kiseki 色板与 Shader |
+| **Antigravity CLI v1.6.1+** | `agy` | `agents/agy.json` | `~/.gemini/antigravity-cli/themes/kiseki.json` | **自动**写 `settings.json` 的 `"colorScheme": "kiseki"`。已打开的会话可执行 `/theme kiseki` |
 | **GitHub Copilot CLI** | `copilot` | 终端色板 | Tier 3 终端色板透传 | 使用 `/theme default` |
 
 > **自动激活**只在你在 `kiseki agent targets` 里勾选了该 Agent、且宿主配置文件可写时生效；否则 Kiseki 会降级为「只生成产物」并提示你手动设置。所有写入都经过 `kiseki-tx` 事务日志，取消勾选、`kiseki rollback` 或 `kiseki uninstall` 都会把激活键与补丁块一并还原——**只会删掉 Kiseki 自己写下的值**，你后来改过的值不会被覆盖。
 
 **关于上游能力的实测结论**
 
-- `agy` 与 `copilot` 确实**没有任何自定义主题入口**（`agy` 的 `colorScheme` 只有 8 个内置枚举；`copilot` 的 `theme` 是闭合枚举），因此 Tier 3 透传已是上限。
+- 在 `kiseki agent targets` 中勾选 `agy` 后，Kiseki 会写入 23 个界面色和 13 个语法色。当前主题的界面与 Diff 配色会热重载，Markdown 围栏代码块的语法色需要重启 agy 才生效。若 `agy --version` 低于 1.6.1 或无法识别，Kiseki 仅生成产物。旧版可设置 `"colorScheme": "terminal"` 或执行 `agy update` 升级。[官方主题文档](https://antigravity.google/docs/themes/)
 - **ZCode CLI 已从 Kiseki 移除**：它的 TUI 主题是全硬编码 hex，没有主题文件加载器、没有 `themes` 目录、也没有任何自定义主题代码，只按终端调色板亮度推断明暗。原先把它列为「16 色透传 Agent」属于能力夸大。
 
-在 `kiseki agent targets` 中勾选要使用的工具，再用 `kiseki use <theme-id> --target agent` 指定 Agent 主题。运行 `kiseki agent switch on` 后，在已加载 Kiseki 的交互终端启动这些 CLI 会切换配色，退出时恢复。脚本使用的 `kimi -p`、`mcode exec`、`step -p` 直接执行。各 CLI 自行管理模型、上下文和按键设置。
+在 `kiseki agent targets` 中勾选要使用的工具，再用 `kiseki use <theme-id> --target agent` 指定 Agent 主题。运行 `kiseki agent switch on` 后，在已加载 Kiseki 的交互终端启动这些 CLI 会切换配色，退出时恢复。脚本使用的 `agy -p`、`kimi -p`、`mcode exec`、`step -p` 直接执行。各 CLI 自行管理模型、上下文和按键设置。
 
 macOS 和 Linux 均可在 Zsh、Bash 或 Fish 中使用这些 CLI。表中的 `~` 表示当前用户的主目录。StepCode 的标准命令路径是 `~/.stepcode/bin/step`；如果同机安装了 Smallstep，Shell 会按 `PATH` 的顺序启动相应程序，只有 StepCode 触发主题切换。
 
@@ -138,7 +138,7 @@ kiseki use nerv-eva --target agent --surface transparent
 | **Charm Crush** | 适配器写 `options.tui.transparent = true` | 主题文件里 `"none"` / `"transparent"` 是**非法颜色**，会让整个主题被拒并回落默认；透底只能靠这个全局开关 |
 | **Kimi Code** | 天然透底 | 上游 19 个 token 里**没有任何背景槽位**，也没有 `""` 形式，所以一直是透底的（但背景也不可调） |
 | **MiniMax Code** | **不支持** | 已安装版本里 `""` 是 falsy，会静默回退到 appearance 默认色，因此 Kiseki 始终输出实色 |
-| **Antigravity CLI (`agy`)** | `"colorScheme": "terminal"` | 完整继承终端画布、壁纸与动态 Shader |
+| **Antigravity CLI v1.6.1+** | `base: "terminal"`、`colors.bg: "none"`、`paintScreen: false` | 保留终端背景、Diff 与搜索高亮。实色模式启用 `paintScreen` |
 | **GitHub Copilot CLI** | `/theme default` | 非 `github` 家族从查询到的终端颜色派生 |
 
 ---
@@ -245,7 +245,7 @@ Kiseki 的语义层（`palette` / `syntax` / `diff` / `markdown` / `agent` / `ui
 }
 ```
 
-passthrough 在所有类型化覆写**之后**生效，所以它优先级最高。安全约束：只允许 `claude-code` / `opencode` / `codex` / `pi` / `stepcode` / `gemini-cli` / `qwen-code` / `qoder` / `crush` / `kimi` / `minimax-code` 这 11 个键；值必须是 JSON 对象；`codex` 的 passthrough 会逐条校验 scope 语法、颜色（3/6/8 位 hex）与 `fontStyle`（`bold` / `underline` / `italic` / `normal`），非法条目直接丢弃——因为 syntect 遇到一个坏值就会让整个主题加载失败、Codex 静默回落到默认主题。
+passthrough 在所有类型化覆写**之后**生效，所以它优先级最高。安全约束：只允许 `claude-code` / `opencode` / `codex` / `pi` / `stepcode` / `gemini-cli` / `qwen-code` / `qoder` / `crush` / `kimi` / `minimax-code` / `agy` 这 12 个键；值必须是 JSON 对象；`codex` 的 passthrough 会逐条校验 scope 语法、颜色（3/6/8 位 hex）与 `fontStyle`（`bold` / `underline` / `italic` / `normal`），非法条目直接丢弃——因为 syntect 遇到一个坏值就会让整个主题加载失败、Codex 静默回落到默认主题。
 
 ### 7.3 仍然存在的硬边界
 
@@ -266,4 +266,5 @@ passthrough 在所有类型化覆写**之后**生效，所以它优先级最高�
 | **Qoder CLI** | 从 `bundle/qodercli.js` 抽出的内嵌 `CustomTheme` schema 是 `additionalProperties: false`（每层都是），键集与 Kiseki 输出**完全一致、零多余键**（22 个顶层键）。`status.errorDim` / `warningDim` / `AccentYellowDim` / `AccentRedDim` / `background.surface` / `text.code` 在该 bundle 中 0 命中——它们是 Qwen 的键，不是 Qoder 的。测试 `qoder_theme_matches_the_embedded_schema_exactly` 锁定这一点。 |
 | **Pi / StepCode** | 两种模式的产物都通过 `ajv` 对上游 `theme.schema.json`（Pi 线上 schema、StepCode `~/.stepcode/bin/theme/theme-schema.json`）的 draft2020 校验。 |
 | **Qwen Code** | 34/36 个文档键（缺的两个是可选的 `background.surface` / `background.code`），全部 6 位大写 hex，`createCustomTheme()` 无空槽。 |
-| **Antigravity CLI / GitHub Copilot CLI** | 确无自定义主题：`agy` 的 settings schema 没有 `ui` 组、没有 `customThemes`、没有 `/theme` 命令；Copilot 的 `theme` 是闭合枚举（`default` / `github` / `dim` / `high-contrast` / `colorblind`）。ANSI 透传就是上限。 |
+| **Antigravity CLI** | 在 v1.6.1 交互会话中从 `nerv-eva` 切换到 `kyoto-sakura`，强调色随文件更新。实色模式通过 OSC 10、11 设置终端前景和背景。 |
+| **GitHub Copilot CLI** | `theme` 是闭合枚举（`default` / `github` / `dim` / `high-contrast` / `colorblind`），使用 ANSI 透传。 |
