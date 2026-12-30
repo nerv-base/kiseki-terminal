@@ -215,6 +215,131 @@ pub(crate) fn env_zsh_with_agent_switch(
             out.push_str("      (( $+functions[_omp_precmd] )) && _omp_precmd\n");
             out.push_str("    fi\n");
             out.push_str("  fi\n");
+            // Zsh/ZLE does not re-run `precmd` on terminal resize (windowed <->
+            // maximized, pane splits, or SSH window-change), leaving Oh My Posh's
+            // baked right-aligned prompt stranded at the previous column. Hook
+            // `TRAPWINCH` (chaining any pre-existing handler): adjust the gap in
+            // pure Zsh (zero forks) for normal unwrapped resizes, and fall back
+            // to `omp_repaint_prompt` on overflow/recovery/wrapped transitions.
+            out.push_str("  if [[ -o interactive ]]; then\n");
+            out.push_str(
+                "    (( ${+_KISEKI_PROMPT_WIDTH} )) || typeset -g _KISEKI_PROMPT_WIDTH=0\n",
+            );
+            out.push_str("    (( ${+_KISEKI_BASE_PS1} )) || typeset -g _KISEKI_BASE_PS1=''\n");
+            out.push_str("    (( ${+_KISEKI_BASE_WIDTH} )) || typeset -g _KISEKI_BASE_WIDTH=0\n");
+            out.push_str("    (( ${+_KISEKI_LAST_RENDERED_PS1} )) || typeset -g _KISEKI_LAST_RENDERED_PS1=''\n");
+            out.push_str(
+                "    (( ${+_KISEKI_MIN_RIGHT_WIDTH} )) || typeset -g _KISEKI_MIN_RIGHT_WIDTH=0\n",
+            );
+            out.push_str("    _kiseki_capture_prompt() {\n");
+            out.push_str("      emulate -L zsh\n");
+            out.push_str("      typeset -g _KISEKI_PROMPT_WIDTH=${COLUMNS:-0}\n");
+            out.push_str("      typeset -g _KISEKI_BASE_PS1=${PS1:-}\n");
+            out.push_str("      typeset -g _KISEKI_BASE_WIDTH=${COLUMNS:-0}\n");
+            out.push_str("      typeset -g _KISEKI_LAST_RENDERED_PS1=${PS1:-}\n");
+            out.push_str("      typeset -g _KISEKI_MIN_RIGHT_WIDTH=0\n");
+            out.push_str("    }\n");
+            out.push_str("    _kiseki_try_fast_rejustify() {\n");
+            out.push_str("      emulate -L zsh\n");
+            out.push_str("      setopt extendedglob\n");
+            out.push_str("      local new_w=$1\n");
+            out.push_str("      [[ -n ${_KISEKI_BASE_PS1:-} ]] && (( ${_KISEKI_BASE_WIDTH:-0} > 0 && new_w > 0 )) || return 1\n");
+            out.push_str("      local delta=$(( new_w - _KISEKI_BASE_WIDTH ))\n");
+            out.push_str("      local -a lines\n");
+            out.push_str("      lines=(\"${(@ps:\\n:)_KISEKI_BASE_PS1}\")\n");
+            out.push_str("      local count=${#lines}\n");
+            out.push_str("      (( count >= 2 )) || return 1\n");
+            out.push_str("      local i line best_start best_len plain vis_w rest offset sp_len before tail trimmed new_gap pad\n");
+            out.push_str("      local marker=$'%{\\x1b[0m%}'\n");
+            out.push_str("      local needle=\"${marker} \"\n");
+            out.push_str("      for (( i = 1; i < count; i++ )); do\n");
+            out.push_str("        line=${lines[i]}\n");
+            out.push_str("        [[ -n $line ]] || continue\n");
+            out.push_str("        plain=${(S)line//\\%\\{*\\%\\}/}\n");
+            out.push_str("        plain=${plain//\\%\\%/%}\n");
+            out.push_str("        vis_w=${(m)#plain}\n");
+            out.push_str("        (( vis_w <= _KISEKI_BASE_WIDTH )) || return 1\n");
+            out.push_str("        best_start=0\n");
+            out.push_str("        best_len=0\n");
+            out.push_str("        rest=$line\n");
+            out.push_str("        offset=0\n");
+            out.push_str("        while [[ $rest == *\"$needle\"* ]]; do\n");
+            out.push_str("          before=${rest%%\"$needle\"*}\n");
+            out.push_str("          tail=\" ${rest#*\"$needle\"}\"\n");
+            out.push_str("          trimmed=${tail## ##}\n");
+            out.push_str("          sp_len=$(( ${#tail} - ${#trimmed} ))\n");
+            out.push_str(
+                "          if [[ -n $trimmed ]] && (( sp_len >= best_len && sp_len > 0 )); then\n",
+            );
+            out.push_str("            best_len=$sp_len\n");
+            out.push_str("            best_start=$(( offset + ${#before} + ${#marker} ))\n");
+            out.push_str("          fi\n");
+            out.push_str("          offset=$(( offset + ${#before} + ${#marker} + sp_len ))\n");
+            out.push_str("          rest=$trimmed\n");
+            out.push_str("        done\n");
+            out.push_str("        if (( best_len > 1 || (best_len == 1 && vis_w >= _KISEKI_BASE_WIDTH - 2) )); then\n");
+            out.push_str("          new_gap=$(( best_len + delta ))\n");
+            out.push_str("          if (( new_gap < 1 )); then\n");
+            out.push_str("            typeset -g _KISEKI_MIN_RIGHT_WIDTH=$(( _KISEKI_BASE_WIDTH - best_len + 1 ))\n");
+            out.push_str("            return 1\n");
+            out.push_str("          fi\n");
+            out.push_str("          printf -v pad '%*s' \"$new_gap\" ''\n");
+            out.push_str("          lines[i]=\"${line[1,best_start]}${pad}${line[best_start+best_len+1,-1]}\"\n");
+            out.push_str("          REPLY=\"${(pj:\\n:)lines}\"\n");
+            out.push_str("          return 0\n");
+            out.push_str("        fi\n");
+            out.push_str("      done\n");
+            out.push_str("      return 1\n");
+            out.push_str("    }\n");
+            out.push_str("    _kiseki_on_winch() {\n");
+            out.push_str("      emulate -L zsh\n");
+            out.push_str("      zle || return 0\n");
+            out.push_str("      [[ ${CONTEXT:-} == start ]] || return 0\n");
+            out.push_str("      [[ -n ${POSH_THEME:-} && ${POSH_CONFIG:-} == \"$POSH_THEME\" ]] || return 0\n");
+            out.push_str("      local w=${COLUMNS:-0}\n");
+            out.push_str("      (( w > 0 && w != ${_KISEKI_PROMPT_WIDTH:-0} )) || return 0\n");
+            out.push_str("      if [[ ${PS1:-} != ${_KISEKI_LAST_RENDERED_PS1:-} ]]; then\n");
+            out.push_str("        typeset -g _KISEKI_BASE_PS1=${PS1:-}\n");
+            out.push_str("        typeset -g _KISEKI_BASE_WIDTH=${_KISEKI_PROMPT_WIDTH:-0}\n");
+            out.push_str("        typeset -g _KISEKI_MIN_RIGHT_WIDTH=0\n");
+            out.push_str("      fi\n");
+            out.push_str("      local REPLY=''\n");
+            out.push_str("      if _kiseki_try_fast_rejustify \"$w\"; then\n");
+            out.push_str("        PS1=$REPLY\n");
+            out.push_str("        typeset -g _KISEKI_LAST_RENDERED_PS1=$REPLY\n");
+            out.push_str("        typeset -g _KISEKI_PROMPT_WIDTH=$w\n");
+            out.push_str("        zle .reset-prompt 2>/dev/null\n");
+            out.push_str("        return 0\n");
+            out.push_str("      fi\n");
+            out.push_str("      if (( ${_KISEKI_MIN_RIGHT_WIDTH:-0} > 0 && w < _KISEKI_MIN_RIGHT_WIDTH && ${_KISEKI_PROMPT_WIDTH:-0} < _KISEKI_MIN_RIGHT_WIDTH )); then\n");
+            out.push_str("        typeset -g _KISEKI_PROMPT_WIDTH=$w\n");
+            out.push_str("        return 0\n");
+            out.push_str("      fi\n");
+            out.push_str("      if (( ${+functions[omp_repaint_prompt]} )); then\n");
+            out.push_str("        omp_repaint_prompt\n");
+            out.push_str("        typeset -g _KISEKI_PROMPT_WIDTH=$w\n");
+            out.push_str("        typeset -g _KISEKI_BASE_PS1=${PS1:-}\n");
+            out.push_str("        typeset -g _KISEKI_BASE_WIDTH=$w\n");
+            out.push_str("        typeset -g _KISEKI_LAST_RENDERED_PS1=${PS1:-}\n");
+            out.push_str("        if (( ${_KISEKI_MIN_RIGHT_WIDTH:-0} > 0 && w >= _KISEKI_MIN_RIGHT_WIDTH )); then\n");
+            out.push_str("          typeset -g _KISEKI_MIN_RIGHT_WIDTH=0\n");
+            out.push_str("        fi\n");
+            out.push_str("      fi\n");
+            out.push_str("    }\n");
+            out.push_str("    autoload -Uz add-zsh-hook\n");
+            out.push_str("    add-zsh-hook precmd _kiseki_capture_prompt\n");
+            out.push_str("    precmd_functions=(${precmd_functions[@]:#_kiseki_capture_prompt} _kiseki_capture_prompt)\n");
+            out.push_str("    if (( ! ${+_KISEKI_WINCH_INSTALLED} )); then\n");
+            out.push_str("      typeset -g _KISEKI_WINCH_INSTALLED=1\n");
+            out.push_str("      if (( ${+functions[TRAPWINCH]} )); then\n");
+            out.push_str("        functions -c TRAPWINCH _kiseki_prev_trapwinch\n");
+            out.push_str("      fi\n");
+            out.push_str("      TRAPWINCH() {\n");
+            out.push_str("        (( ${+functions[_kiseki_prev_trapwinch]} )) && _kiseki_prev_trapwinch \"$@\"\n");
+            out.push_str("        _kiseki_on_winch\n");
+            out.push_str("      }\n");
+            out.push_str("    fi\n");
+            out.push_str("  fi\n");
             out.push_str("else\n");
             out.push_str(&format!(
                 "  export STARSHIP_CONFIG={}\n",
@@ -1054,6 +1179,11 @@ pub(crate) fn env_bash_with_agent_switch(
                 "    export POSH_SESSION_ID=\"kiseki-${$}-${_KISEKI_LOADED_GEN:-$RANDOM}\"\n",
             );
             out.push_str("  fi\n");
+            // Keep COLUMNS synced across window resizes on Bash 4.x/5.x without
+            // installing a WINCH trap (which overrides Readline's COLUMNS update).
+            out.push_str(
+                "  if [[ $- == *i* ]]; then shopt -s checkwinsize 2>/dev/null || true; fi\n",
+            );
             out.push_str("else\n");
             out.push_str(&format!(
                 "  export STARSHIP_CONFIG={}\n",
@@ -1248,6 +1378,27 @@ pub(crate) fn env_fish_with_agent_switch(
             out.push_str("    end\n");
             out.push_str("  else\n");
             out.push_str("    set -gx POSH_SESSION_ID \"kiseki-$fish_pid-$_KISEKI_LOADED_GEN\"\n");
+            out.push_str("  end\n");
+            // Oh My Posh caches `_omp_current_prompt` while `_omp_new_prompt` is
+            // 0, so Fish's built-in resize repaint replays the old width. Listen
+            // on SIGWINCH and ask OMP to re-render when `$COLUMNS` changes.
+            out.push_str("  if status is-interactive\n");
+            out.push_str(
+                "    set -q _KISEKI_PROMPT_WIDTH; or set -g _KISEKI_PROMPT_WIDTH \"$COLUMNS\"\n",
+            );
+            out.push_str("    function _kiseki_capture_prompt_width --on-event fish_prompt\n");
+            out.push_str("      set -g _KISEKI_PROMPT_WIDTH \"$COLUMNS\"\n");
+            out.push_str("    end\n");
+            out.push_str("    function _kiseki_on_winch --on-signal WINCH\n");
+            out.push_str("      status is-interactive; or return\n");
+            out.push_str("      test -n \"$POSH_THEME\"; and test \"$POSH_CONFIG\" = \"$POSH_THEME\"; or return\n");
+            out.push_str("      test -n \"$COLUMNS\"; and test \"$COLUMNS\" -gt 0; or return\n");
+            out.push_str("      test \"$COLUMNS\" != \"$_KISEKI_PROMPT_WIDTH\"; or return\n");
+            out.push_str("      set -g _KISEKI_PROMPT_WIDTH \"$COLUMNS\"\n");
+            out.push_str("      if functions -q omp_repaint_prompt\n");
+            out.push_str("        omp_repaint_prompt\n");
+            out.push_str("      end\n");
+            out.push_str("    end\n");
             out.push_str("  end\n");
             out.push_str("else\n");
             out.push_str(&format!(
@@ -2675,5 +2826,178 @@ mod tests {
                 lines[2]
             );
         }
+    }
+
+    #[test]
+    fn unix_envs_emit_prompt_resize_hooks_only_for_managed_template() {
+        let zsh = env_zsh(
+            &theme(),
+            &config_dir(),
+            PromptPolicy::ManagedTemplate,
+            false,
+        );
+        assert!(zsh.contains("TRAPWINCH()"));
+        assert!(zsh.contains("_kiseki_try_fast_rejustify"));
+        assert!(zsh.contains("_kiseki_on_winch"));
+        assert!(zsh.contains("functions -c TRAPWINCH _kiseki_prev_trapwinch"));
+        assert!(zsh.contains("zle .reset-prompt"));
+        assert!(zsh.contains("omp_repaint_prompt"));
+        assert!(lint_shell_artifacts(&zsh).is_empty());
+
+        let fish = env_fish(
+            &theme(),
+            &config_dir(),
+            PromptPolicy::ManagedTemplate,
+            false,
+        );
+        assert!(fish.contains("_kiseki_on_winch --on-signal WINCH"));
+        assert!(fish.contains("_kiseki_capture_prompt_width --on-event fish_prompt"));
+        assert!(fish.contains("omp_repaint_prompt"));
+        assert!(lint_shell_artifacts(&fish).is_empty());
+
+        let bash = env_bash(
+            &theme(),
+            &config_dir(),
+            PromptPolicy::ManagedTemplate,
+            false,
+        );
+        assert!(bash.contains("shopt -s checkwinsize"));
+        assert!(!bash.contains("TRAPWINCH"));
+        assert!(!bash.contains("WINCH"));
+        assert!(lint_shell_artifacts(&bash).is_empty());
+
+        for policy in [PromptPolicy::PaletteOnly, PromptPolicy::Disabled] {
+            let z = env_zsh(&theme(), &config_dir(), policy, false);
+            assert!(!z.contains("TRAPWINCH"));
+            assert!(!z.contains("_kiseki_on_winch"));
+            let f = env_fish(&theme(), &config_dir(), policy, false);
+            assert!(!f.contains("_kiseki_on_winch"));
+            let b = env_bash(&theme(), &config_dir(), policy, false);
+            assert!(!b.contains("checkwinsize"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn zsh_resize_hook_rejustifies_chains_and_survives_strict_options() {
+        use std::{fs, io::ErrorKind, os::unix::fs::PermissionsExt, process::Command};
+
+        let dir = tempfile::tempdir().unwrap();
+        let cfg = dir.path().join("kiseki");
+        let fake_bin = dir.path().join("bin");
+        fs::create_dir_all(&cfg).unwrap();
+        fs::create_dir_all(&fake_bin).unwrap();
+
+        // Stub oh-my-posh so the test runs identically without a host binary.
+        let fake_omp = fake_bin.join("oh-my-posh");
+        fs::write(
+            &fake_omp,
+            "#!/bin/sh\n\
+             cat <<'EOF'\n\
+             export POSH_CONFIG=\"$POSH_THEME\"\n\
+             _omp_precmd() { :; }\n\
+             autoload -Uz add-zsh-hook\n\
+             add-zsh-hook precmd _omp_precmd\n\
+             omp_repaint_prompt() { (( _OMP_REPAINT_CALLS++ )); PS1=\"REPAINTED:$COLUMNS\"; }\n\
+             EOF\n",
+        )
+        .unwrap();
+        fs::set_permissions(&fake_omp, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let zsh_env = cfg.join("env.zsh");
+        fs::write(
+            &zsh_env,
+            env_zsh(&theme(), &cfg, PromptPolicy::ManagedTemplate, false),
+        )
+        .unwrap();
+
+        let script = format!(
+            r#"
+export PATH={bin}:/usr/bin:/bin
+export KISEKI_NO_FETCH=1
+if (( ${{(m)#${{:-中}}}} != 2 )); then
+  export LANG=C.UTF-8 LC_ALL=C.UTF-8
+fi
+typeset -g _USER_WINCH_HITS=0
+typeset -g _OMP_REPAINT_CALLS=0
+TRAPWINCH() {{ (( _USER_WINCH_HITS++ )); }}
+
+# Source twice to verify TRAPWINCH chaining is idempotent (no self-recursion).
+source {env}
+source {env}
+
+# Verify _kiseki_capture_prompt sits after _omp_precmd in precmd_functions.
+[[ "${{precmd_functions[-1]}}" == "_kiseki_capture_prompt" ]] || exit 10
+
+# Enable strict / non-default user options to ensure emulate -L zsh protects us.
+setopt nounset ksharrays shwordsplit
+
+# 1. Normal unwrapped prompt at width 80 (with leading newline and CJK glyphs):
+#    left = "「弐号機」" (10 cols), gap = 60 spaces, right = "「 05:31 」" (10 cols? let's make exact 80)
+#    "「弐号機」" = 2+2+2+2+2 = 10 cols; "「05:31」" = 2+5+2 = 9 cols; gap = 61 -> total = 80 cols.
+_gap61=$(printf '%*s' 61 '')
+_base=$'\n%\{{\x1b[31m%\}}「弐号機」%\{{\x1b[0m%\}}'"$_gap61"$'%\{{\x1b[33m%\}}「05:31」%\{{\x1b[0m%\}}\n%\{{\x1b[31m%\}}✦ %\{{\x1b[0m%\}}'
+PS1=$_base
+COLUMNS=80
+_kiseki_capture_prompt
+
+# Widen 80 -> 140 (delta = +60 -> gap = 121)
+REPLY=''
+_kiseki_try_fast_rejustify 140 || exit 11
+_gap121=$(printf '%*s' 121 '')
+_exp140=$'\n%\{{\x1b[31m%\}}「弐号機」%\{{\x1b[0m%\}}'"$_gap121"$'%\{{\x1b[33m%\}}「05:31」%\{{\x1b[0m%\}}\n%\{{\x1b[31m%\}}✦ %\{{\x1b[0m%\}}'
+[[ $REPLY == $_exp140 ]] || exit 12
+
+# Narrow 80 -> 20 (delta = -60 -> gap = 1, still fits!)
+REPLY=''
+_kiseki_try_fast_rejustify 20 || exit 13
+_exp20=$'\n%\{{\x1b[31m%\}}「弐号機」%\{{\x1b[0m%\}} %\{{\x1b[33m%\}}「05:31」%\{{\x1b[0m%\}}\n%\{{\x1b[31m%\}}✦ %\{{\x1b[0m%\}}'
+[[ $REPLY == $_exp20 ]] || exit 14
+
+# Narrow past minimum 80 -> 19 (new_gap = 0 -> must fail and record min width = 20)
+_kiseki_try_fast_rejustify 19 && exit 15
+(( _KISEKI_MIN_RIGHT_WIDTH == 20 )) || exit 16
+
+# 2. Wrapped base prompt (vis_w > base_width) must NOT fast-rejustify.
+_long_left=$(printf '%*s' 90 '' | tr ' ' 'a')
+PS1=$'%\{{\x1b[31m%\}}'"$_long_left"$'%\{{\x1b[0m%\}}          %\{{\x1b[33m%\}}05:31%\{{\x1b[0m%\}}\n✦ '
+COLUMNS=80
+_kiseki_capture_prompt
+_kiseki_try_fast_rejustify 140 && exit 17
+
+# 3. Narrow prompt with hidden right block and an internal 1-space separator must NOT fast-rejustify.
+PS1=$'%\{{\x1b[31m%\}}abc%\{{\x1b[0m%\}} %\{{\x1b[32m%\}}def%\{{\x1b[0m%\}}\n✦ '
+COLUMNS=80
+_kiseki_capture_prompt
+_kiseki_try_fast_rejustify 140 && exit 18
+
+# 4. Pre-existing user TRAPWINCH runs when TRAPWINCH fires (and _kiseki_on_winch is a no-op outside ZLE).
+TRAPWINCH
+(( _USER_WINCH_HITS == 1 )) || exit 19
+(( _OMP_REPAINT_CALLS == 0 )) || exit 20
+
+printf 'OK\n'
+"#,
+            bin = shell_single_quote(&fake_bin.to_string_lossy()),
+            env = shell_single_quote(&zsh_env.to_string_lossy()),
+        );
+
+        let output = match Command::new("zsh")
+            .args(["-fi", "-c", &script])
+            .env("LANG", "en_US.UTF-8")
+            .env("LC_ALL", "en_US.UTF-8")
+            .output()
+        {
+            Err(error) if error.kind() == ErrorKind::NotFound => return,
+            result => result.unwrap(),
+        };
+        assert!(
+            output.status.success(),
+            "zsh exited with {:?}\nstdout: {}\nstderr: {}",
+            output.status.code(),
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "OK");
     }
 }
