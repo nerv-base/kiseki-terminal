@@ -307,3 +307,144 @@ fn zsh_agent_hook_prunes_only_when_needed() {
 fn fish_agent_hook_prunes_only_when_needed() {
     check_agent_hook("fish", &["--no-config", "-c"]);
 }
+
+#[test]
+fn zsh_prompt_resize_hook_rejustifies_and_falls_back_on_overflow() {
+    let sandbox = Sandbox::new();
+    sandbox.run_ok(&["init", "--non-interactive", "--render-only"]);
+    let config = sandbox.kiseki_home();
+    let bin = sandbox.path("bin");
+    fs::create_dir_all(&bin).unwrap();
+
+    // Stub oh-my-posh with realistic width-dependent primary prompt & overflow:hide.
+    let fake_omp = bin.join("oh-my-posh");
+    fs::write(
+        &fake_omp,
+        r#"#!/bin/sh
+cat <<'EOF'
+export POSH_CONFIG="$POSH_THEME"
+_fake_render_ps1() {
+  local w=${COLUMNS:-80}
+  if (( w >= 20 )); then
+    local gap=$(( w - 19 ))
+    local pad
+    printf -v pad '%*s' "$gap" ''
+    PS1=$'%{\x1b[31m%}「弐号機」%{\x1b[0m%}'"$pad"$'%{\x1b[33m%}「05:31」%{\x1b[0m%}\n✦ '
+  else
+    PS1=$'%{\x1b[31m%}「弐号機」%{\x1b[0m%}\n✦ '
+  fi
+}
+_omp_precmd() { _fake_render_ps1; }
+autoload -Uz add-zsh-hook
+add-zsh-hook precmd _omp_precmd
+omp_repaint_prompt() {
+  (( _OMP_REPAINT_CALLS++ ))
+  _fake_render_ps1
+  zle .reset-prompt 2>/dev/null
+}
+EOF
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&fake_omp, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let script = r#"
+export PATH="$TEST_DIR/bin:/usr/bin:/bin"
+export LANG=en_US.UTF-8
+export LC_ALL=en_US.UTF-8
+if (( ${(m)#${:-中}} != 2 )); then
+  export LANG=C.UTF-8 LC_ALL=C.UTF-8
+fi
+typeset -g _OMP_REPAINT_CALLS=0
+typeset -g _ZLE_RESETS=0
+typeset -g _ZLE_ACTIVE=1
+zle() {
+  if (( $# == 0 )); then
+    return $(( 1 - _ZLE_ACTIVE ))
+  fi
+  if [[ $1 == .reset-prompt ]]; then
+    (( _ZLE_RESETS++ ))
+  fi
+  return 0
+}
+
+source "$ENV_SCRIPT"
+CONTEXT=start
+COLUMNS=80
+_omp_precmd
+_kiseki_capture_prompt
+
+# 1. Widen 80 -> 140: zero-subprocess fast rejustify
+COLUMNS=140
+TRAPWINCH
+(( _OMP_REPAINT_CALLS == 0 )) || exit 11
+(( _ZLE_RESETS == 1 )) || exit 12
+[[ $PS1 == *"$(printf '%*s' 121 '')"*"「05:31」"* ]] || exit 13
+
+# 2. Narrow 140 -> 40: zero-subprocess fast rejustify
+COLUMNS=40
+TRAPWINCH
+(( _OMP_REPAINT_CALLS == 0 )) || exit 14
+(( _ZLE_RESETS == 2 )) || exit 15
+[[ $PS1 == *"$(printf '%*s' 21 '')"*"「05:31」"* ]] || exit 16
+
+# 3. Overflow 40 -> 15: falls back to omp_repaint_prompt and hides right block
+COLUMNS=15
+TRAPWINCH
+(( _OMP_REPAINT_CALLS == 1 )) || exit 17
+(( _ZLE_RESETS == 3 )) || exit 18
+[[ $PS1 != *"「05:31」"* ]] || exit 19
+(( _KISEKI_MIN_RIGHT_WIDTH == 20 )) || exit 20
+
+# 4. Stay narrow 15 -> 12: skips redundant omp_repaint_prompt
+COLUMNS=12
+TRAPWINCH
+(( _OMP_REPAINT_CALLS == 1 )) || exit 21
+(( _ZLE_RESETS == 3 )) || exit 22
+
+# 5. Recover 12 -> 100: omp_repaint_prompt restores right block
+COLUMNS=100
+TRAPWINCH
+(( _OMP_REPAINT_CALLS == 2 )) || exit 23
+(( _ZLE_RESETS == 4 )) || exit 24
+[[ $PS1 == *"$(printf '%*s' 81 '')"*"「05:31」"* ]] || exit 25
+
+# 6. Widen after recovery 100 -> 120: fast rejustify works again
+COLUMNS=120
+TRAPWINCH
+(( _OMP_REPAINT_CALLS == 2 )) || exit 26
+(( _ZLE_RESETS == 5 )) || exit 27
+[[ $PS1 == *"$(printf '%*s' 101 '')"*"「05:31」"* ]] || exit 28
+
+# 7. Async streaming PS1 update at width 120, then widen 120 -> 150 preserves async segment
+_gap95=$(printf '%*s' 95 '')
+PS1=$'%{\x1b[31m%}「弐号機」 git%{\x1b[0m%}'"${_gap95}"$'%{\x1b[33m%}「05:31」%{\x1b[0m%}\n✦ '
+COLUMNS=150
+TRAPWINCH
+(( _OMP_REPAINT_CALLS == 2 )) || exit 29
+(( _ZLE_RESETS == 6 )) || exit 30
+[[ $PS1 == *"「弐号機」 git"*"$(printf '%*s' 125 '')"*"「05:31」"* ]] || exit 31
+
+# 8. Height-only resize (same COLUMNS=150), non-start CONTEXT, and non-Kiseki POSH_CONFIG are no-ops
+TRAPWINCH
+(( _ZLE_RESETS == 6 )) || exit 32
+CONTEXT=cont COLUMNS=160 TRAPWINCH
+(( _ZLE_RESETS == 6 )) || exit 33
+POSH_CONFIG=/other/theme.json COLUMNS=160 TRAPWINCH
+(( _ZLE_RESETS == 6 )) || exit 34
+
+printf 'PASS\n'
+"#;
+
+    if let Some(out) = run_shell(
+        &sandbox,
+        "zsh",
+        &["-fic", script],
+        &[
+            ("TEST_DIR", &sandbox.home()),
+            ("ENV_SCRIPT", &config.join("generated/env.zsh")),
+        ],
+    ) {
+        assert_eq!(out.trim(), "PASS");
+    }
+}
